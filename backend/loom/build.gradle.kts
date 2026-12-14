@@ -19,6 +19,7 @@ val junitVersion = project.property("junitVersion").toString()
 val mockitoVersion = project.property("mockitoVersion").toString()
 val okhttpVersion = project.property("okhttpVersion").toString()
 val assertjVersion = project.property("assertjVersion").toString()
+val acpVersion = project.property("acpVersion").toString()
 
 repositories {
     mavenCentral()
@@ -36,6 +37,10 @@ dependencies {
 
     // HTTP client for LLM providers
     implementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
+
+    // Agent Client Protocol client: drives coding agents (opencode, Gemini CLI, ...) over stdio
+    implementation("com.agentclientprotocol:acp-core:$acpVersion")
+    implementation("com.agentclientprotocol:acp-json-jackson2:$acpVersion")
 
     // Lombok dependency configuration
     compileOnly("org.projectlombok:lombok:$lombokVersion")

@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.llm.LLMGateway;
@@ -46,6 +47,8 @@ import com.loom.transport.SSEManager;
 public class Main {
     public static void main(String[] args) {
         int port = LoomEnv.LOOM_PORT.getInt();
+        String agentType = argValue(args, "--agent-type");
+        String agentPath = argValue(args, "--agent-path");
 
         // Storage
         DatabaseManager db = new DatabaseManager();
@@ -111,11 +114,47 @@ public class Main {
                         graphResolver,
                         llmConnectionRepo);
 
+        // Coding agent: connect in the background; progress is reported on /health.
+        if (agentType != null || agentPath != null) {
+            AgentConnection agentConnection = AgentConnection.create(agentType, agentPath);
+            Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
+            localServer.withAgentConnection(agentConnection);
+            agentConnection.start(hasFlag(args, "--verify-agent"));
+        }
+
         localServer.start(port);
         // Announce both port and token on stdout so the Flutter shell can read them.
         // CAUTION: These two lines are part of the process-launch protocol - do not re-order them.
         System.out.println("LOOM_PORT=" + port);
         System.out.println("LOOM_TOKEN=" + token);
         System.out.flush();
+    }
+
+    private static boolean hasFlag(String[] args, String flag) {
+        for (String arg : args) {
+            if (flag.equals(arg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns the value following {@code flag} in {@code args}, or {@code null} if the flag is
+     * absent.
+     *
+     * @throws IllegalArgumentException if the flag is present without a value (last argument, or
+     *     followed by another flag)
+     */
+    static String argValue(String[] args, String flag) {
+        for (int i = 0; i < args.length; i++) {
+            if (flag.equals(args[i])) {
+                if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
+                    throw new IllegalArgumentException("Missing value for " + flag);
+                }
+                return args[i + 1];
+            }
+        }
+        return null;
     }
 }

@@ -173,10 +173,35 @@ jobs:
             && echo "Model already cached." \
             || ollama pull qwen2.5-coder:1.5b
 
+      - name: Install opencode and point it at the Ollama model
+        run: |
+          # The runner's global npm prefix (/usr/local) is not writable without
+          # sudo, so install into a directory we own and put its bin on PATH.
+          npm install -g --prefix "$RUNNER_TEMP/npm-global" opencode-ai
+          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/npm-global/bin/opencode" --version
+          cat > "$RUNNER_TEMP/opencode-ci.json" <<'EOF'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/qwen2.5-coder:1.5b",
+            "provider": {
+              "ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Ollama",
+                "options": { "baseURL": "http://localhost:11434/v1" },
+                "models": { "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b" } }
+              }
+            }
+          }
+          EOF
+          echo "OPENCODE_CONFIG=$RUNNER_TEMP/opencode-ci.json" >> "$GITHUB_ENV"
+
       - name: Boot loom-engine.jar
         working-directory: ${{ github.workspace }}
         run: |
-          java -jar dist/loom-engine.jar > /tmp/loom.log 2>&1 &
+          java -jar dist/loom-engine.jar \
+            --agent-type opencode --agent-path opencode --verify-agent \
+            > /tmp/loom.log 2>&1 &
           echo "LOOM_ENGINE_PID=$!" >> $GITHUB_ENV
 
       - name: Wait for loom-engine and capture port + token
@@ -223,7 +248,9 @@ jobs:
 
   flutter-boot:
     name: Flutter Boot Test (Flutter + loom-engine.jar)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest now ships a clang that rejects flutter_secure_storage_linux's
+    # json.hpp under Flutter's -Werror (-Wdeprecated-literal-operator).
+    runs-on: ubuntu-24.04
     needs: integration
 
     steps:
@@ -321,7 +348,7 @@ jobs:
 
       - name: Install xvfb (virtual display for Linux Flutter)
         working-directory: ${{ github.workspace }}
-        run: sudo apt-get install -y xvfb libgtk-3-dev libsecret-1-dev libjsoncpp-dev
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-dev libsecret-1-dev libjsoncpp-dev
 
       - name: Flutter integration test (boot + /health check + widget render)
         working-directory: frontend

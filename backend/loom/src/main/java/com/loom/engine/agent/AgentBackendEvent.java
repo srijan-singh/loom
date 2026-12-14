@@ -75,7 +75,8 @@ public class AgentBackendEvent {
     private String permissionDescription;
 
     /**
-     * Permission decision ({@code "allow"} or {@code "deny"}); non-null for {@link
+     * How the permission request ended ({@code "allow"} or {@code "deny"} for a user decision,
+     * {@code "expired"} on timeout, {@code "cancelled"} if interrupted); non-null for {@link
      * Type#PERMISSION_RESOLVED}.
      */
     private String permissionDecision;

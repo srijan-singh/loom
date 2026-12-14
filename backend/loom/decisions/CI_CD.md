@@ -67,7 +67,7 @@ The `paths` filter restricts runs to changes inside `backend/loom/`, `frontend/`
 
 ### Job 2: `integration`
 
-Runs the SLM integration BVT (`SLMIntegrationBVT`) against a live `loom-engine.jar` and a local Ollama instance. Requires `build-and-test`.
+Runs the integration BVTs (`SLMIntegrationBVT`, `AgentIntegrationBVT`) against a live `loom-engine.jar` and a local Ollama instance. Requires `build-and-test`.
 
 | Step | Purpose |
 |---|---|
@@ -76,9 +76,10 @@ Runs the SLM integration BVT (`SLMIntegrationBVT`) against a live `loom-engine.j
 | Cache Ollama model | `actions/cache@v4` keyed to `ollama-qwen2.5-coder-1.5b` |
 | Start Ollama server | Background process; poll until port 11434 responds |
 | Pull model | Skipped if cache hit; pulls `qwen2.5-coder:1.5b` otherwise |
+| Install opencode | `npm install -g --prefix $RUNNER_TEMP/npm-global opencode-ai` (the default global prefix is not writable on the runner) and adds its `bin` to `PATH`; writes an `OPENCODE_CONFIG` that points opencode at the Ollama model. The engine is then booted with `--agent-type opencode --agent-path opencode --verify-agent`, and `AgentIntegrationBVT` waits for `GET /health` to report `agent.state = connected` (real ACP handshake plus a real model answer) |
 | Boot `loom-engine.jar` | `java -jar dist/loom-engine.jar` in background |
 | Wait for port + token | Polls `/tmp/loom.log` for `LOOM_PORT=` and `LOOM_TOKEN=` lines; exports both to `$GITHUB_ENV` |
-| `./gradlew integrationTest` | Runs `SLMIntegrationBVT` (selected by `includeTags("integration")` in the task definition); receives base URL + token via `LOOM_INTEGRATION_BASE_URL` / `LOOM_INTEGRATION_TOKEN` env vars |
+| `./gradlew integrationTest` | Runs the integration BVTs (selected by `includeTags("integration")` in the task definition); receives base URL + token via `LOOM_INTEGRATION_BASE_URL` / `LOOM_INTEGRATION_TOKEN` env vars |
 | Upload integration test report | `actions/upload-artifact@v4`, 7-day retention |
 
 #### Why `SLMIntegrationBVT` uses system properties, not env vars directly

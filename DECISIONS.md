@@ -187,7 +187,7 @@ Replace the provider-per-env-var model with database-managed LLM connections and
 **Context**
 The original `AgentRuntime` / `LLMGateway` stack implemented the full agent execution loop inside Loom: LLM streaming, tool-call handling, permission gating, context assembly, multi-turn follow-up, and report writing. This was necessary when no mature, local-first agent runtime existed. As of late 2026 two credible options have emerged:
 
-- **ACP (Agent Communication Protocol)** — a vendor-neutral open protocol with a Java SDK; exposes `POST /sessions`, `POST /sessions/:id/messages` (SSE), `DELETE /sessions/:id`.
+- **ACP (Agent Client Protocol)** — an open JSON-RPC-over-stdio protocol (created by Zed) between a client and a coding agent, with an official Java SDK (`com.agentclientprotocol:acp-core`). Spoken natively by OpenCode, Gemini CLI and Cursor, and through adapters by Claude Code and Codex. (Not to be confused with IBM/BeeAI's Agent Communication Protocol, a REST protocol that coding agents do not speak.)
 - **opencode** — a local agent server with a minimal HTTP `/serve` API; supports tool calls and permission requests natively.
 
 Maintaining Loom's own LLM loop means: (a) owning every edge case in multi-turn tool-call handling; (b) keeping the streaming SSE parser current with provider API changes; (c) building permission gating from scratch; (d) no path to running fully local open-weight models without custom adapter code per model family.
@@ -208,13 +208,13 @@ public interface AgentBackend {
 
 `NodeRunner` calls `abort(backendSessionId)` on timeout before cancelling the future, so the backend has a chance to clean up. `PermissionStore` holds a `CompletableFuture<PermissionDecision>` per request id; the HTTP routes `POST /sessions/:id/permissions/:requestId/allow` and `.../deny` resolve it, unblocking the agent thread.
 
-`MockAgentBackend` replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
+`MockAgentBackend` (test sources only) replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
 
 `WorktreeManager` provides per-node git worktree isolation for parallel SUPERVISOR worker nodes: `create(nodeId, executionId)` runs `git worktree add` via `ProcessBuilder`; `cleanup()` runs `git worktree remove --force`.
 
 **Deferred (pending spike result, issue #1 comment):**
 - Removal of `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`
-- Choice of first real adapter: `AcpAgentBackend` vs `OpencodeAgentBackend`
+- ~~Choice of first real adapter~~ — **resolved: `AcpAgentBackend`.** One adapter covers every agent the onboarding screen offers; `OpencodeAgentBackend` would cover only opencode. The engine owns one long-lived `AcpAgentBackend` (`AgentConnection`), initialized at startup from `--agent-type` / `--agent-path` and reported on `GET /health`; `--verify-agent` additionally requires a real model answer (used once during onboarding). Verified end to end against `opencode acp` with a local Ollama model (`AgentIntegrationBVT`); the Claude Code and Codex launch commands (`npx` ACP adapters) are not yet verified.
 
 **Consequences**
 - `AgentBackend` is the only execution API `NodeRunner` needs; it carries no knowledge of LLMs, tool schemas, or conversation history.

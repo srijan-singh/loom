@@ -21,6 +21,7 @@ import io.javalin.http.UnauthorizedResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.repository.AgentExecutionRepository;
@@ -71,6 +72,7 @@ public class LocalServer {
     private final WorkspaceRepository workspaceRepository;
     private final GraphResolver graphResolver;
     private final LLMConnectionRepository llmConnectionRepository;
+    private AgentConnection agentConnection;
     private Javalin app;
 
     public LocalServer(
@@ -100,6 +102,15 @@ public class LocalServer {
         this.workspaceRepository = workspaceRepository;
         this.graphResolver = graphResolver;
         this.llmConnectionRepository = llmConnectionRepository;
+    }
+
+    /**
+     * Reports the coding-agent connection on {@code GET /health}. Optional; call before {@link
+     * #start}.
+     */
+    public LocalServer withAgentConnection(AgentConnection connection) {
+        this.agentConnection = connection;
+        return this;
     }
 
     public void start(int port) {
@@ -145,7 +156,16 @@ public class LocalServer {
                                             });
                                     config.routes.get(
                                             "/health",
-                                            ctx -> ctx.json(java.util.Map.of("status", "ok")));
+                                            ctx -> {
+                                                var body =
+                                                        new java.util.LinkedHashMap<
+                                                                String, Object>();
+                                                body.put("status", "ok");
+                                                if (agentConnection != null) {
+                                                    body.put("agent", agentConnection.status());
+                                                }
+                                                ctx.json(body);
+                                            });
                                     agentRoutes.register(config.routes);
                                     workflowRoutes.register(config.routes);
                                     skillRoutes.register(config.routes);

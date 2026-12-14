@@ -76,7 +76,7 @@ Runs the integration BVTs (`SLMIntegrationBVT`, `AgentIntegrationBVT`) against a
 | Cache Ollama model | `actions/cache@v4` keyed to `ollama-qwen2.5-coder-1.5b` |
 | Start Ollama server | Background process; poll until port 11434 responds |
 | Pull model | Skipped if cache hit; pulls `qwen2.5-coder:1.5b` otherwise |
-| Install opencode | `npm install -g opencode-ai`; writes an `OPENCODE_CONFIG` that points opencode at the Ollama model. The engine is then booted with `--agent-type opencode --agent-path opencode --verify-agent`, and `AgentIntegrationBVT` waits for `GET /health` to report `agent.state = connected` (real ACP handshake plus a real model answer) |
+| Install opencode | `npm install -g --prefix $RUNNER_TEMP/npm-global opencode-ai` (the default global prefix is not writable on the runner) and adds its `bin` to `PATH`; writes an `OPENCODE_CONFIG` that points opencode at the Ollama model. The engine is then booted with `--agent-type opencode --agent-path opencode --verify-agent`, and `AgentIntegrationBVT` waits for `GET /health` to report `agent.state = connected` (real ACP handshake plus a real model answer) |
 | Boot `loom-engine.jar` | `java -jar dist/loom-engine.jar` in background |
 | Wait for port + token | Polls `/tmp/loom.log` for `LOOM_PORT=` and `LOOM_TOKEN=` lines; exports both to `$GITHUB_ENV` |
 | `./gradlew integrationTest` | Runs the integration BVTs (selected by `includeTags("integration")` in the task definition); receives base URL + token via `LOOM_INTEGRATION_BASE_URL` / `LOOM_INTEGRATION_TOKEN` env vars |

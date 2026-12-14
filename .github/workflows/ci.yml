@@ -175,8 +175,11 @@ jobs:
 
       - name: Install opencode and point it at the Ollama model
         run: |
-          npm install -g opencode-ai
-          opencode --version
+          # The runner's global npm prefix (/usr/local) is not writable without
+          # sudo, so install into a directory we own and put its bin on PATH.
+          npm install -g --prefix "$RUNNER_TEMP/npm-global" opencode-ai
+          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/npm-global/bin/opencode" --version
           cat > "$RUNNER_TEMP/opencode-ci.json" <<'EOF'
           {
             "$schema": "https://opencode.ai/config.json",

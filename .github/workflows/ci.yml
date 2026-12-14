@@ -248,7 +248,9 @@ jobs:
 
   flutter-boot:
     name: Flutter Boot Test (Flutter + loom-engine.jar)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest now ships a clang that rejects flutter_secure_storage_linux's
+    # json.hpp under Flutter's -Werror (-Wdeprecated-literal-operator).
+    runs-on: ubuntu-24.04
     needs: integration
 
     steps:

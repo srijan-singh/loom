@@ -49,7 +49,8 @@ public class WorktreeManager {
      *     <applicationSupportDir>/loom/worktrees/}.
      */
     public WorktreeManager(String applicationSupportDir) {
-        this.worktreeRoot = Paths.get(applicationSupportDir, "loom", WORKTREES_DIR);
+        this.worktreeRoot =
+                Paths.get(applicationSupportDir, "loom", WORKTREES_DIR).toAbsolutePath();
     }
 
     /**

@@ -228,10 +228,14 @@ class ApiClient {
     required String agentPath,
   }) async {
     try {
-      final resp = await post('/agent/test', data: {
-        'agentType': agentType,
-        'agentPath': agentPath,
-      }) as Map<String, dynamic>;
+      // The engine launches the agent and waits for a real model answer, which
+      // can take minutes when a local model has to load first.
+      final raw = await _dio.post(
+        '$_baseUrl/agent/test',
+        data: {'agentType': agentType, 'agentPath': agentPath},
+        options: _opts.copyWith(receiveTimeout: const Duration(minutes: 4)),
+      );
+      final resp = raw.data as Map<String, dynamic>;
       if (resp['ok'] != true) {
         throw AgentTestException(
             (resp['error'] as String?) ?? 'The agent did not respond.');

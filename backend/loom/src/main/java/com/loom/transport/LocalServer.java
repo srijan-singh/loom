@@ -32,6 +32,7 @@ import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.routes.AgentRoutes;
+import com.loom.transport.routes.AgentTestRoutes;
 import com.loom.transport.routes.LLMRoutes;
 import com.loom.transport.routes.MCPRoutes;
 import com.loom.transport.routes.SessionRoutes;
@@ -71,6 +72,7 @@ public class LocalServer {
     private final WorkspaceRepository workspaceRepository;
     private final GraphResolver graphResolver;
     private final LLMConnectionRepository llmConnectionRepository;
+    private AgentTestRoutes agentTestRoutes = new AgentTestRoutes(null, null);
     private Javalin app;
 
     public LocalServer(
@@ -100,6 +102,12 @@ public class LocalServer {
         this.workspaceRepository = workspaceRepository;
         this.graphResolver = graphResolver;
         this.llmConnectionRepository = llmConnectionRepository;
+    }
+
+    /** Overrides the default {@code POST /agent/test} handler. Call before {@link #start}. */
+    public LocalServer withAgentTestRoutes(AgentTestRoutes routes) {
+        this.agentTestRoutes = routes;
+        return this;
     }
 
     public void start(int port) {
@@ -147,6 +155,7 @@ public class LocalServer {
                                             "/health",
                                             ctx -> ctx.json(java.util.Map.of("status", "ok")));
                                     agentRoutes.register(config.routes);
+                                    agentTestRoutes.register(config.routes);
                                     workflowRoutes.register(config.routes);
                                     skillRoutes.register(config.routes);
                                     mcpRoutes.register(config.routes);

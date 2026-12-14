@@ -39,6 +39,7 @@ import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.LocalServer;
 import com.loom.transport.SSEManager;
+import com.loom.transport.routes.AgentTestRoutes;
 
 @Slf4j
 // Main is the composition root: it instantiates every repository by design.
@@ -46,6 +47,8 @@ import com.loom.transport.SSEManager;
 public class Main {
     public static void main(String[] args) {
         int port = LoomEnv.LOOM_PORT.getInt();
+        String agentType = argValue(args, "--agent-type");
+        String agentPath = argValue(args, "--agent-path");
 
         // Storage
         DatabaseManager db = new DatabaseManager();
@@ -110,6 +113,7 @@ public class Main {
                         workspaceRepo,
                         graphResolver,
                         llmConnectionRepo);
+        localServer.withAgentTestRoutes(new AgentTestRoutes(agentType, agentPath));
 
         localServer.start(port);
         // Announce both port and token on stdout so the Flutter shell can read them.
@@ -117,5 +121,15 @@ public class Main {
         System.out.println("LOOM_PORT=" + port);
         System.out.println("LOOM_TOKEN=" + token);
         System.out.flush();
+    }
+
+    /** Returns the value following {@code flag} in {@code args}, or {@code null} if absent. */
+    private static String argValue(String[] args, String flag) {
+        for (int i = 0; i < args.length - 1; i++) {
+            if (flag.equals(args[i])) {
+                return args[i + 1];
+            }
+        }
+        return null;
     }
 }

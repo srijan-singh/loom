@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.agent.AcpAgentBackend;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.llm.LLMGateway;
@@ -113,7 +114,8 @@ public class Main {
                         workspaceRepo,
                         graphResolver,
                         llmConnectionRepo);
-        localServer.withAgentTestRoutes(new AgentTestRoutes(agentType, agentPath));
+        localServer.withAgentTestRoutes(
+                new AgentTestRoutes(AcpAgentBackend::forAgent, agentType, agentPath));
 
         localServer.start(port);
         // Announce both port and token on stdout so the Flutter shell can read them.

@@ -21,6 +21,7 @@ import io.javalin.http.UnauthorizedResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.agent.AcpAgentBackend;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.repository.AgentExecutionRepository;
@@ -72,7 +73,8 @@ public class LocalServer {
     private final WorkspaceRepository workspaceRepository;
     private final GraphResolver graphResolver;
     private final LLMConnectionRepository llmConnectionRepository;
-    private AgentTestRoutes agentTestRoutes = new AgentTestRoutes(null, null);
+    private AgentTestRoutes agentTestRoutes =
+            new AgentTestRoutes(AcpAgentBackend::forAgent, null, null);
     private Javalin app;
 
     public LocalServer(

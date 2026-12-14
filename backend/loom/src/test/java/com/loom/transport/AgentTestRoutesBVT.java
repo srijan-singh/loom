@@ -26,13 +26,18 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 
+import com.agentclientprotocol.sdk.client.transport.AgentParameters;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.loom.engine.agent.AcpAgentBackend;
+import com.loom.engine.agent.FakeAcpAgent;
+import com.loom.engine.agent.PermissionStore;
 import com.loom.transport.routes.AgentTestRoutes;
 import org.junit.jupiter.api.*;
 
-@DisplayName("AgentTestRoutes BVT: POST /agent/test")
+@DisplayName("AgentTestRoutes BVT: POST /agent/test over a real ACP subprocess")
 class AgentTestRoutesBVT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -41,12 +46,33 @@ class AgentTestRoutesBVT {
     private int port;
     private Javalin app;
 
+    /** The "agent type" in the request picks which FakeAcpAgent mode the launcher starts. */
+    private static AcpAgentBackend launch(String mode, String path) {
+        if ("missing".equals(mode)) {
+            return new AcpAgentBackend(
+                    AgentParameters.builder("/nonexistent/loom-agent").build(),
+                    new PermissionStore(),
+                    Duration.ofSeconds(5),
+                    Duration.ofSeconds(5));
+        }
+        AgentParameters params =
+                AgentParameters.builder("java")
+                        .args(
+                                "-cp",
+                                System.getProperty("java.class.path"),
+                                FakeAcpAgent.class.getName(),
+                                mode)
+                        .build();
+        return new AcpAgentBackend(
+                params, new PermissionStore(), Duration.ofSeconds(30), Duration.ofSeconds(5));
+    }
+
     @BeforeEach
     void start() throws IOException {
         try (ServerSocket s = new ServerSocket(0)) {
             port = s.getLocalPort();
         }
-        AgentTestRoutes routes = new AgentTestRoutes(null, null);
+        AgentTestRoutes routes = new AgentTestRoutes(AgentTestRoutesBVT::launch, null, null);
         app = Javalin.create(config -> routes.register(config.routes)).start(port);
     }
 
@@ -69,17 +95,32 @@ class AgentTestRoutesBVT {
     }
 
     @Test
-    @DisplayName("working binary → ok with version")
+    @DisplayName("agent answers → ok with version")
     void ok() throws Exception {
-        JsonNode json = post("{\"agentType\":\"java\",\"agentPath\":\"java\"}");
+        JsonNode json = post("{\"agentType\":\"echo\",\"agentPath\":\"x\"}");
         assertTrue(json.get("ok").asBoolean(), json.toString());
         assertFalse(json.get("version").asText().isBlank());
     }
 
     @Test
-    @DisplayName("missing binary → ok=false with error")
-    void missingBinary() throws Exception {
-        JsonNode json = post("{\"agentPath\":\"/nonexistent/loom-agent\"}");
+    @DisplayName("agent asks for permission → denied automatically, test still passes")
+    void permissionDenied() throws Exception {
+        JsonNode json = post("{\"agentType\":\"ask-permission\",\"agentPath\":\"x\"}");
+        assertTrue(json.get("ok").asBoolean(), json.toString());
+    }
+
+    @Test
+    @DisplayName("agent returns no text → ok=false")
+    void emptyAnswer() throws Exception {
+        JsonNode json = post("{\"agentType\":\"silent\",\"agentPath\":\"x\"}");
+        assertFalse(json.get("ok").asBoolean());
+        assertTrue(json.get("error").asText().contains("empty"), json.toString());
+    }
+
+    @Test
+    @DisplayName("agent cannot be launched → ok=false with error")
+    void unlaunchable() throws Exception {
+        JsonNode json = post("{\"agentType\":\"missing\",\"agentPath\":\"x\"}");
         assertFalse(json.get("ok").asBoolean());
         assertFalse(json.get("error").asText().isBlank());
     }
@@ -88,14 +129,5 @@ class AgentTestRoutesBVT {
     @DisplayName("no type or path → ok=false")
     void noBinary() throws Exception {
         assertFalse(post("{}").get("ok").asBoolean());
-    }
-
-    @Test
-    @DisplayName("known agent type whose prompt invocation fails → ok=false with exit code")
-    void failingPrompt() throws Exception {
-        // `java run <prompt>` is a real executable that exits non-zero for the opencode invocation.
-        JsonNode json = post("{\"agentType\":\"opencode\",\"agentPath\":\"java\"}");
-        assertFalse(json.get("ok").asBoolean());
-        assertTrue(json.get("error").asText().contains("exited with code"), json.toString());
     }
 }

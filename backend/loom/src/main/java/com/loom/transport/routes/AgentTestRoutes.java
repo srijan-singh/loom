@@ -19,15 +19,20 @@ package com.loom.transport.routes;
 import io.javalin.router.JavalinDefaultRoutingApi;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.loom.engine.agent.AcpAgentBackend;
+import com.loom.engine.agent.AgentBackendException;
+import com.loom.engine.agent.AgentSessionRequest;
+import com.loom.engine.agent.PermissionDecision;
 
 /**
  * HTTP transport adapter for verifying the connected coding agent during onboarding.
@@ -35,14 +40,11 @@ import com.fasterxml.jackson.databind.JsonNode;
  * <p>Route table:
  *
  * <ul>
- *   <li>POST /agent/test — run {@code <agent> --version}, then send a one-shot prompt through the
- *       agent's own non-interactive CLI ({@code opencode run}, {@code claude -p}, {@code codex
- *       exec}) and require a non-empty answer. Always 200; failures are reported as {@code
+ *   <li>POST /agent/test — launch the agent over ACP, open a session in a scratch directory and
+ *       send a one-shot prompt through the {@link com.loom.engine.agent.AgentBackend}. Succeeds
+ *       only if the agent answers with text. Always 200; failures are reported as {@code
  *       {"ok":false,"error":..}}.
  * </ul>
- *
- * <p>The prompt round trip proves the agent is installed, signed in and can reach its model. For
- * agent types without a known one-shot invocation only the version check is performed.
  *
  * <p>The request body may carry {@code agentType} and {@code agentPath}; these override the values
  * the engine was launched with (the user picks an agent after the engine has already started).
@@ -50,30 +52,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 public class AgentTestRoutes {
 
     private static final String TEST_PROMPT = "Reply with the single word: ok";
-    private static final long VERSION_TIMEOUT_SECONDS = 10;
 
-    /** Generous: a local model may need to load into memory on the first prompt. */
-    private static final long PROMPT_TIMEOUT_SECONDS = 180;
-
-    private static final int MAX_ERROR_CHARS = 500;
-
-    /** One-shot, non-interactive CLI arguments (before the prompt) per agent type. */
-    private static final Map<String, List<String>> ONE_SHOT_ARGS =
-            Map.of(
-                    "opencode", List.of("run"),
-                    "claude", List.of("-p"),
-                    "codex", List.of("exec"));
-
+    private final BiFunction<String, String, AcpAgentBackend> launcher;
     private final String defaultAgentType;
     private final String defaultAgentPath;
 
     /**
+     * @param launcher creates a (not yet started) backend for an agent type and executable path
      * @param defaultAgentType {@code --agent-type} the engine was launched with, may be {@code
      *     null}
      * @param defaultAgentPath {@code --agent-path} the engine was launched with, may be {@code
      *     null}
      */
-    public AgentTestRoutes(String defaultAgentType, String defaultAgentPath) {
+    public AgentTestRoutes(
+            BiFunction<String, String, AcpAgentBackend> launcher,
+            String defaultAgentType,
+            String defaultAgentPath) {
+        this.launcher = launcher;
         this.defaultAgentType = defaultAgentType;
         this.defaultAgentPath = defaultAgentPath;
     }
@@ -89,85 +84,73 @@ public class AgentTestRoutes {
                         type = text(body, "agentType", type);
                         path = text(body, "agentPath", path);
                     }
-                    String binary = (path != null && !path.isBlank()) ? path : type;
-                    if (binary == null || binary.isBlank()) {
+                    if ((type == null || type.isBlank()) && (path == null || path.isBlank())) {
                         ctx.json(failure("agentType or agentPath is required"));
                         return;
                     }
-                    ctx.json(test(type, binary));
+                    ctx.json(test(type, path));
                 });
     }
 
-    private Map<String, Object> test(String type, String binary) {
-        try {
-            Result version = run(List.of(binary, "--version"), VERSION_TIMEOUT_SECONDS);
-            if (version.error != null) {
-                return failure(binary + " --version: " + version.error);
-            }
-            String versionLine = firstLine(version.output);
+    private Map<String, Object> test(String type, String path) {
+        Path scratch = null;
+        try (AcpAgentBackend backend = launcher.apply(type, path)) {
+            AcpSchema.Implementation info = backend.connect();
+            scratch = Files.createTempDirectory("loom-agent-test-");
+            String sessionId =
+                    backend.createSession(
+                            AgentSessionRequest.builder()
+                                    .agentId("onboarding-test")
+                                    .allowedMcpIds(List.of())
+                                    .worktreePath(scratch.toString())
+                                    .build());
 
-            List<String> oneShot = type == null ? null : ONE_SHOT_ARGS.get(type);
-            if (oneShot != null) {
-                List<String> command = new ArrayList<>();
-                command.add(binary);
-                command.addAll(oneShot);
-                command.add(TEST_PROMPT);
-                Result prompt = run(command, PROMPT_TIMEOUT_SECONDS);
-                if (prompt.error != null) {
-                    return failure(prompt.error);
-                }
-                if (prompt.output.isBlank()) {
-                    return failure("The agent returned an empty answer");
-                }
+            AtomicInteger answerChars = new AtomicInteger();
+            AtomicReference<String> error = new AtomicReference<>();
+            backend.sendPrompt(
+                    sessionId,
+                    TEST_PROMPT,
+                    event -> {
+                        switch (event.getType()) {
+                            case TOKEN -> answerChars.addAndGet(event.getToken().length());
+                            case PERMISSION_REQUEST ->
+                                    // Nobody is here to approve tools during a connection test.
+                                    backend.getPermissionStore()
+                                            .resolve(event.getRequestId(), PermissionDecision.DENY);
+                            case SESSION_END_ERROR -> error.set(event.getErrorMessage());
+                            default -> {}
+                        }
+                    });
+            if (error.get() != null) {
+                return failure(error.get());
             }
-            return Map.of("ok", true, "version", versionLine);
-        } catch (IOException e) {
-            return failure("Could not run " + binary + ": " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return failure("Interrupted while testing " + binary);
-        }
-    }
-
-    /** Output of a finished command, or {@code error} when it failed or timed out. */
-    private record Result(String output, String error) {}
-
-    private static Result run(List<String> command, long timeoutSeconds)
-            throws IOException, InterruptedException {
-        // Output goes to a file rather than a pipe so a chatty agent can never block on a full
-        // pipe buffer while we wait for it to exit.
-        Path out = Files.createTempFile("loom-agent-test-", ".out");
-        try {
-            Process process =
-                    new ProcessBuilder(command)
-                            .redirectErrorStream(true)
-                            .redirectOutput(out.toFile())
-                            .start();
-            process.getOutputStream().close();
-            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return new Result("", "timed out after " + timeoutSeconds + "s");
+            if (answerChars.get() == 0) {
+                return failure("The agent returned an empty answer");
             }
-            String output = Files.readString(out, StandardCharsets.UTF_8).strip();
-            if (process.exitValue() != 0) {
-                String tail =
-                        output.length() > MAX_ERROR_CHARS
-                                ? output.substring(output.length() - MAX_ERROR_CHARS)
-                                : output;
-                return new Result(output, "exited with code " + process.exitValue() + ": " + tail);
-            }
-            return new Result(output, null);
+            return Map.of("ok", true, "version", describe(info));
+        } catch (AgentBackendException | IllegalArgumentException | IOException e) {
+            return failure(e.getMessage());
         } finally {
-            Files.deleteIfExists(out);
+            deleteQuietly(scratch);
         }
     }
 
-    private static String firstLine(String output) {
-        return output.lines()
-                .map(String::strip)
-                .filter(l -> !l.isEmpty())
-                .findFirst()
-                .orElse("unknown");
+    private static String describe(AcpSchema.Implementation info) {
+        if (info == null || info.name() == null) {
+            return "unknown";
+        }
+        return info.version() == null ? info.name() : info.name() + " " + info.version();
+    }
+
+    private static void deleteQuietly(Path dir) {
+        if (dir == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(dir);
+        } catch (IOException ignored) {
+            // The agent may have left files behind; the OS temp cleaner owns them.
+        }
     }
 
     private static String text(JsonNode body, String field, String fallback) {
@@ -178,6 +161,6 @@ public class AgentTestRoutes {
     }
 
     private static Map<String, Object> failure(String message) {
-        return Map.of("ok", false, "error", message);
+        return Map.of("ok", false, "error", message == null ? "Agent test failed" : message);
     }
 }

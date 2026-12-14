@@ -15,13 +15,29 @@ class LlmTestException implements Exception {
   const LlmTestException(this.failure, {this.message});
 }
 
-class AgentTestException implements Exception {
-  /// Human-readable reason the agent check failed.
-  final String message;
-  const AgentTestException(this.message);
+enum AgentConnectionState { connecting, connected, failed }
 
-  @override
-  String toString() => message;
+/// The engine's coding-agent connection, as reported on `GET /health`.
+class AgentStatus {
+  final AgentConnectionState state;
+
+  /// Agent name and version; set when [state] is connected.
+  final String? version;
+
+  /// Why the connection failed; set when [state] is failed.
+  final String? error;
+
+  const AgentStatus(this.state, {this.version, this.error});
+
+  factory AgentStatus.fromJson(Map<String, dynamic> json) => AgentStatus(
+        switch (json['state']) {
+          'connected' => AgentConnectionState.connected,
+          'failed' => AgentConnectionState.failed,
+          _ => AgentConnectionState.connecting,
+        },
+        version: json['version'] as String?,
+        error: json['error'] as String?,
+      );
 }
 
 enum EngineState { starting, running, unreachable }
@@ -219,31 +235,11 @@ class ApiClient {
   // Agent
   // ---------------------------------------------------------------------------
 
-  /// POST /agent/test — verifies the agent can run. Returns its version string.
-  ///
-  /// The backend always returns HTTP 200; throws [AgentTestException] on
-  /// `{ok:false}` or when the engine cannot be reached.
-  Future<String> testAgent({
-    required String agentType,
-    required String agentPath,
-  }) async {
-    try {
-      // The engine launches the agent and waits for a real model answer, which
-      // can take minutes when a local model has to load first.
-      final raw = await _dio.post(
-        '$_baseUrl/agent/test',
-        data: {'agentType': agentType, 'agentPath': agentPath},
-        options: _opts.copyWith(receiveTimeout: const Duration(minutes: 4)),
-      );
-      final resp = raw.data as Map<String, dynamic>;
-      if (resp['ok'] != true) {
-        throw AgentTestException(
-            (resp['error'] as String?) ?? 'The agent did not respond.');
-      }
-      return (resp['version'] as String?) ?? 'unknown';
-    } on DioException {
-      throw const AgentTestException('Could not reach the Loom engine.');
-    }
+  /// The engine's agent connection, or `null` when it was started without an agent.
+  Future<AgentStatus?> getAgentStatus() async {
+    final health = await get('/health') as Map<String, dynamic>;
+    final agent = health['agent'];
+    return agent is Map<String, dynamic> ? AgentStatus.fromJson(agent) : null;
   }
 }
 

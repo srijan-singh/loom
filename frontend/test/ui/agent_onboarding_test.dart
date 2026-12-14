@@ -24,16 +24,27 @@ class _FakeDetector extends AgentDetector {
 }
 
 class _FakeApi extends ApiClient {
-  final Future<String> Function() onTest;
-  _FakeApi(this.onTest) : super(EngineProcessService());
+  final Future<AgentStatus?> Function() onStatus;
+  _FakeApi(this.onStatus) : super(EngineProcessService());
 
   @override
-  Future<String> testAgent({
-    required String agentType,
-    required String agentPath,
-  }) =>
-      onTest();
+  Future<AgentStatus?> getAgentStatus() => onStatus();
 }
+
+class _FakeEngine extends EngineProcessService {
+  final List<({AgentConfig agent, bool verifyAgent})> restarts = [];
+  Object? restartError;
+
+  @override
+  Future<void> restart(
+      {required AgentConfig agent, bool verifyAgent = false}) async {
+    restarts.add((agent: agent, verifyAgent: verifyAgent));
+    if (restartError != null) throw restartError!;
+  }
+}
+
+const _connected =
+    AgentStatus(AgentConnectionState.connected, version: 'OpenCode 1.2.3');
 
 Future<StorageService> _storage([Map<String, Object> initial = const {}]) async {
   SharedPreferences.setMockInitialValues(initial);
@@ -71,9 +82,12 @@ void main() {
         'opencode': const DetectedAgent(
             path: '/usr/local/bin/opencode', version: 'opencode 1.2.3'),
       });
+      final engine = _FakeEngine();
       await tester.pumpWidget(_app(storage, [
         agentDetectorProvider.overrideWithValue(detector),
-        apiClientProvider.overrideWithValue(_FakeApi(() async => '1.2.3')),
+        engineProcessServiceProvider.overrideWithValue(engine),
+        apiClientProvider
+            .overrideWithValue(_FakeApi(() async => _connected)),
       ]));
       await tester.pumpAndSettle();
 
@@ -83,10 +97,12 @@ void main() {
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
 
-      expect(storage.loadAgentConfig(),
-          const AgentConfig(type: 'opencode', path: '/usr/local/bin/opencode'));
+      const config =
+          AgentConfig(type: 'opencode', path: '/usr/local/bin/opencode');
+      expect(storage.loadAgentConfig(), config);
+      expect(engine.restarts.single, (agent: config, verifyAgent: true));
       expect(find.text('Agent connected'), findsOneWidget);
-      expect(find.text('1.2.3'), findsOneWidget);
+      expect(find.text('OpenCode 1.2.3'), findsOneWidget);
     });
 
     testWidgets('Connect is disabled when nothing is installed',
@@ -113,7 +129,9 @@ void main() {
       });
       await tester.pumpWidget(_app(storage, [
         agentDetectorProvider.overrideWithValue(detector),
-        apiClientProvider.overrideWithValue(_FakeApi(() async => 'v9')),
+        engineProcessServiceProvider.overrideWithValue(_FakeEngine()),
+        apiClientProvider
+            .overrideWithValue(_FakeApi(() async => _connected)),
       ]));
       await tester.pumpAndSettle();
 
@@ -140,19 +158,29 @@ void main() {
       'loom_agent_path': '/usr/bin/opencode',
     };
 
-    testWidgets('shows progress, then success; Continue completes onboarding',
-        (tester) async {
+    testWidgets(
+        'restarts the engine, shows progress while connecting, then success; '
+        'Continue completes onboarding', (tester) async {
       final storage = await _storage(saved);
-      final completer = Completer<String>();
+      final engine = _FakeEngine();
+      final completer = Completer<AgentStatus?>();
       await tester.pumpWidget(_app(
         storage,
-        [apiClientProvider.overrideWithValue(_FakeApi(() => completer.future))],
+        [
+          engineProcessServiceProvider.overrideWithValue(engine),
+          apiClientProvider
+              .overrideWithValue(_FakeApi(() => completer.future)),
+        ],
         initial: Routes.onboardingAgentTest,
       ));
       await tester.pump();
       expect(find.byKey(const ValueKey('agent-test-progress')), findsOneWidget);
+      expect(engine.restarts.single, (
+        agent: const AgentConfig(type: 'opencode', path: '/usr/bin/opencode'),
+        verifyAgent: true,
+      ));
 
-      completer.complete('opencode 1.2.3');
+      completer.complete(_connected);
       await tester.pumpAndSettle();
       expect(find.text('Agent connected'), findsOneWidget);
 
@@ -162,16 +190,42 @@ void main() {
       expect(find.text('dashboard'), findsOneWidget);
     });
 
-    testWidgets('shows error and retries', (tester) async {
+    testWidgets('keeps polling while connecting', (tester) async {
       final storage = await _storage(saved);
       var calls = 0;
       await tester.pumpWidget(_app(
         storage,
         [
-          apiClientProvider.overrideWithValue(_FakeApi(() async {
-            if (++calls == 1) throw const AgentTestException('not logged in');
-            return 'ok-version';
-          })),
+          engineProcessServiceProvider.overrideWithValue(_FakeEngine()),
+          apiClientProvider.overrideWithValue(_FakeApi(() async =>
+              ++calls < 3
+                  ? const AgentStatus(AgentConnectionState.connecting)
+                  : _connected)),
+        ],
+        initial: Routes.onboardingAgentTest,
+      ));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('agent-test-progress')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(calls, 3);
+      expect(find.text('Agent connected'), findsOneWidget);
+    });
+
+    testWidgets('shows the failure and retries', (tester) async {
+      final storage = await _storage(saved);
+      final engine = _FakeEngine();
+      var calls = 0;
+      await tester.pumpWidget(_app(
+        storage,
+        [
+          engineProcessServiceProvider.overrideWithValue(engine),
+          apiClientProvider.overrideWithValue(_FakeApi(() async =>
+              ++calls == 1
+                  ? const AgentStatus(AgentConnectionState.failed,
+                      error: 'not logged in')
+                  : _connected)),
         ],
         initial: Routes.onboardingAgentTest,
       ));
@@ -181,7 +235,39 @@ void main() {
 
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
-      expect(find.text('ok-version'), findsOneWidget);
+      expect(engine.restarts, hasLength(2));
+      expect(find.text('OpenCode 1.2.3'), findsOneWidget);
+    });
+
+    testWidgets('shows an error when the engine cannot be restarted',
+        (tester) async {
+      final storage = await _storage(saved);
+      final engine = _FakeEngine()..restartError = StateError('no jar');
+      await tester.pumpWidget(_app(
+        storage,
+        [
+          engineProcessServiceProvider.overrideWithValue(engine),
+          apiClientProvider.overrideWithValue(_FakeApi(() async => _connected)),
+        ],
+        initial: Routes.onboardingAgentTest,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not restart the Loom engine'),
+          findsOneWidget);
+    });
+
+    testWidgets('reports when the engine started no agent', (tester) async {
+      final storage = await _storage(saved);
+      await tester.pumpWidget(_app(
+        storage,
+        [
+          engineProcessServiceProvider.overrideWithValue(_FakeEngine()),
+          apiClientProvider.overrideWithValue(_FakeApi(() async => null)),
+        ],
+        initial: Routes.onboardingAgentTest,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('The engine did not start an agent.'), findsOneWidget);
     });
 
     testWidgets('Choose another returns to detection', (tester) async {
@@ -189,8 +275,9 @@ void main() {
       await tester.pumpWidget(_app(
         storage,
         [
-          apiClientProvider.overrideWithValue(
-              _FakeApi(() async => throw const AgentTestException('boom'))),
+          engineProcessServiceProvider.overrideWithValue(_FakeEngine()),
+          apiClientProvider.overrideWithValue(_FakeApi(() async =>
+              const AgentStatus(AgentConnectionState.failed, error: 'boom'))),
           agentDetectorProvider.overrideWithValue(_FakeDetector({})),
         ],
         initial: Routes.onboardingAgentTest,

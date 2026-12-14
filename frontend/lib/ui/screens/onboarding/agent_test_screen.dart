@@ -1,7 +1,11 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:loom_ui/models/agent_config.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/loom_button.dart';
@@ -9,8 +13,9 @@ import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 /// Route: /onboarding/agent/test  (Step 2 of 2)
 ///
-/// Runs `POST /agent/test` against the agent saved on the previous step and
-/// shows progress, success, or an actionable error.
+/// Restarts the engine with the agent saved on the previous step and
+/// `--verify-agent`, then waits for the engine to report on `/health` whether it
+/// connected (ACP handshake plus a real model answer) or failed.
 class AgentTestScreen extends ConsumerStatefulWidget {
   const AgentTestScreen({super.key});
 
@@ -19,6 +24,10 @@ class AgentTestScreen extends ConsumerStatefulWidget {
 }
 
 class _AgentTestScreenState extends ConsumerState<AgentTestScreen> {
+  static const _pollInterval = Duration(seconds: 1);
+  // A local model may need minutes to load before it answers.
+  static const _timeout = Duration(minutes: 4);
+
   bool _testing = true;
   String? _version;
   String? _error;
@@ -42,22 +51,49 @@ class _AgentTestScreenState extends ConsumerState<AgentTestScreen> {
       _testing = true;
       _error = null;
     });
+
+    final result = await _connect(config);
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _version = result.version;
+      _error = result.error;
+    });
+  }
+
+  Future<({String? version, String? error})> _connect(AgentConfig config) async {
     try {
-      final version = await ref
-          .read(apiClientProvider)
-          .testAgent(agentType: config.type, agentPath: config.path);
-      if (!mounted) return;
-      setState(() {
-        _testing = false;
-        _version = version;
-      });
-    } on AgentTestException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _testing = false;
-        _error = e.message;
-      });
+      await ref
+          .read(engineProcessServiceProvider)
+          .restart(agent: config, verifyAgent: true);
+    } catch (e) {
+      return (version: null, error: 'Could not restart the Loom engine: $e');
     }
+
+    final deadline = DateTime.now().add(_timeout);
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      try {
+        final status = await ref.read(apiClientProvider).getAgentStatus();
+        if (status == null) {
+          return (version: null, error: 'The engine did not start an agent.');
+        }
+        switch (status.state) {
+          case AgentConnectionState.connected:
+            return (version: status.version ?? 'unknown', error: null);
+          case AgentConnectionState.failed:
+            return (
+              version: null,
+              error: status.error ?? 'The agent could not be reached.'
+            );
+          case AgentConnectionState.connecting:
+            break;
+        }
+      } on DioException {
+        // Engine not answering yet; keep polling until the deadline.
+      }
+      await Future<void>.delayed(_pollInterval);
+    }
+    return (version: null, error: 'The agent did not answer in time.');
   }
 
   Future<void> _continue() async {

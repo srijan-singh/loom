@@ -18,6 +18,7 @@ class EngineProcessService {
   String? _port;
   String? _token;
   String? _logPath;
+  String? _jarPath;
   bool _startFailed = false;
 
   String? get port => _port;
@@ -60,9 +61,15 @@ class EngineProcessService {
   /// All stdout and stderr lines are written to [logPath] in real time.
   ///
   /// When [agent] is given, it is passed to the engine as `--agent-type` and
-  /// `--agent-path`.
-  Future<void> start(String jarPath, {AgentConfig? agent}) async {
+  /// `--agent-path`; [verifyAgent] adds `--verify-agent`, which makes the engine
+  /// require a real model answer from the agent before reporting it connected.
+  Future<void> start(
+    String jarPath, {
+    AgentConfig? agent,
+    bool verifyAgent = false,
+  }) async {
     if (_process != null) return;
+    _jarPath = jarPath;
 
     final resolved = resolveJarPath(jarPath);
 
@@ -78,6 +85,7 @@ class EngineProcessService {
       '-jar',
       resolved,
       if (agent != null) ...['--agent-type', agent.type, '--agent-path', agent.path],
+      if (agent != null && verifyAgent) '--verify-agent',
     ]);
 
     final portCompleter = Completer<String>();
@@ -122,6 +130,21 @@ class EngineProcessService {
           'Engine did not announce LOOM_TOKEN within ${_startupTimeout.inSeconds}s. '
           'Check $logPath for details.'),
     );
+  }
+
+  /// Stops the running engine and starts it again with [agent], so that the
+  /// engine initializes its agent connection. Port and token change.
+  Future<void> restart({required AgentConfig agent, bool verifyAgent = false}) async {
+    final jarPath = _jarPath;
+    if (jarPath == null) {
+      throw StateError('Engine was never started');
+    }
+    final old = _process;
+    dispose();
+    if (old != null) {
+      await old.exitCode.timeout(const Duration(seconds: 10), onTimeout: () => -1);
+    }
+    await start(jarPath, agent: agent, verifyAgent: verifyAgent);
   }
 
   void dispose() {

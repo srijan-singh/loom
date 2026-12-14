@@ -146,7 +146,7 @@ jobs:
         run: curl -fsSL https://ollama.com/install.sh | sh
 
       - name: Cache Ollama model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-qwen2.5-coder-1.5b
@@ -281,7 +281,7 @@ jobs:
         run: curl -fsSL https://ollama.com/install.sh | sh
 
       - name: Cache Ollama model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-qwen2.5-coder-1.5b

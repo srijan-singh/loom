@@ -100,7 +100,7 @@ jobs:
 
     steps:
       - name: Download JAR from build job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loom-engine-staging
           path: dist/
@@ -133,7 +133,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Download shadow JAR
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loom-engine-staging
           # Artifact lands at $GITHUB_WORKSPACE/dist/ (repo root), not backend/loom/dist/.
@@ -271,7 +271,7 @@ jobs:
           cache: true
 
       - name: Download shadow JAR
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loom-engine-staging
           path: ${{ github.workspace }}/dist/

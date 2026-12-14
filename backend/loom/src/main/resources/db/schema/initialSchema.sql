@@ -90,7 +90,9 @@ CREATE TABLE IF NOT EXISTS agent_executions (
     output              TEXT,
     report              TEXT,
     started_at          INTEGER NOT NULL,
-    completed_at        INTEGER
+    completed_at        INTEGER,
+    backend_session_id  TEXT,
+    worktree_path       TEXT
 );
 
 -- Workspace Knowledge table

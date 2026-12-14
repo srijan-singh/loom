@@ -72,7 +72,28 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ---
 
-## Iteration 7 — Hardening & Shipping
+## Iteration 7 — AgentBackend Real Adapter + Tech-Debt Removal
+
+**Goal:** Replace the internal LLM execution loop with a real `AgentBackend` adapter (ACP or opencode, as decided by the spike in issue #1). Delete the entire obsolete LLM stack.
+
+> This iteration is blocked on the spike result. See D-009 and [issue #36](https://github.com/srijan-singh/loom/issues/36).
+
+- [ ] Wire the chosen real adapter (`AcpAgentBackend` or `OpencodeAgentBackend`) and pass the manual smoke test: stream a prompt, receive tokens, cancel mid-run
+- [ ] **Delete obsolete production classes** (after real adapter passes smoke test):
+  - `LLMGateway`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `LLMProviderFactory`, `ProviderConfig`
+  - `OpenAICompatibleProvider`, `MockLLMProvider`
+  - `AgentRuntime`, `AgentRunner`, `ContextBuilder`
+  - LLM-connection routes (`LLMRoutes.java`) and `llm_connections` table (or repurpose as agent-backend configuration)
+- [ ] **Delete obsolete tests** that target the removed classes:
+  - `AgentRuntimeToolContinuationTest`, `LLMProviderFactoryTest`, `OpenAICompatibleProviderTest`, `LLMRoutesBVT`, `SLMIntegrationBVT`
+- [ ] Update `Main.java` to wire the real adapter and remove all `LLMGateway`/`AgentRuntime` construction
+- [ ] Update `ARCHITECTURE.md §4` to remove all `[TECH DEBT]` markers
+
+**Done when:** No reference to `LLMGateway`, `ClaudeProvider`, `GPTProvider`, `AgentRuntime`, or `MockLLMProvider` remains in production code. All tests pass. The smoke test passes end-to-end with the real adapter.
+
+---
+
+## Iteration 8 — Hardening & Shipping
 
 **Goal:** A product that is reliable enough to put in front of real users.
 

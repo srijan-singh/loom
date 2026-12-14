@@ -32,6 +32,29 @@ One sentence. The thing to remember next time.
 
 <!-- Add new entries below, newest first -->
 
+## LL-005 — Build the execution loop yourself only until a mature runtime exists; then delegate
+
+**Date:** 2026-12-14
+**Area:** Architecture
+**Related:** D-009, [issue #36](https://github.com/srijan-singh/loom/issues/36), ROADMAP.md Iteration 7
+
+**What happened**
+Loom shipped a hand-rolled agent execution loop inside `AgentRuntime`: LLM streaming via `OkHttpClient`, multi-turn tool-call continuation, permission gating, context assembly, follow-up turns, and conversation history management. By late 2026, two production-ready local agent runtimes had emerged — ACP (with a Java SDK) and opencode (with a minimal HTTP API) — that handle all of this. Loom now carries ~600 lines of execution-loop code that is strictly worse than what a dedicated runtime provides: it cannot run fully local open-weight models without a new provider class, it has no native permission UI, and every OpenAI API schema change requires a patch.
+
+**Why it happened**
+When the LLM layer was first designed (D-008), no mature local agent runtime existed. Building the loop in-house was the only viable option. The decision to replace it was not made at the time because "wait for the ecosystem to mature" is a hard call to make on a fixed timeline. The loop also accumulated tests that verified its internals (multi-turn tool-call continuation, gateway resolution), which created inertia: replacing the loop meant deleting tests, which feels like regression even when it is progress.
+
+**What changed**
+- `AgentBackend` port interface introduced (issue #36); `NodeRunner` now calls `abort()` on timeout via the port.
+- `MockAgentBackend` replaces `MockLLMProvider` for offline tests; test coverage no longer depends on the LLM internals.
+- `EventTranslator` is the single mapping layer between raw backend events and Loom SSE events.
+- The entire obsolete LLM stack (`LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`) is marked `[TECH DEBT]` in ARCHITECTURE.md and scheduled for deletion in Roadmap Iteration 7, once the spike (issue #1) confirms which real adapter to ship.
+
+**Takeaway**
+When you build a subsystem from scratch because the ecosystem has no mature option, write it behind a port (interface) from day one — not after the fact. When a mature library eventually covers the subsystem, swapping the implementation is a one-class change. Building it directly into the calling layer makes the swap a multi-week refactor that touches tests, documentation, and production wiring simultaneously.
+
+---
+
 ## LL-004 — Per-provider implementations are an anti-pattern; use the unified OpenAI-compatible API
 
 **Date:** 2026-10-14

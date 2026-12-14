@@ -152,33 +152,44 @@ com.loom
  │    │                                  status transitions, timeout enforcement, SSE node
  │    │                                  events; used by ChainExecutor and SupervisorExecutor
  │    │
- │    └── agent/                  → Agent-level: LLM loop, context assembly, reporting
- │         ├── AgentRuntime.java       → Executes one workflow node: loads skill, fetches
- │         │                             knowledge, resolves per-execution LLM provider
- │         │                             (findById → findDefault → startup fallback),
- │         │                             calls LLM, handles tool loop,
- │         │                             persists execution record, writes report
- │         ├── AgentRunner.java        → Standalone single-agent LLM loop (no workflow
- │         │                             context); used for direct agent invocations
- │         ├── ContextBuilder.java     → Assembles LLMRequest from agent definition,
- │         │                             session, skill content, and workspace knowledge
+ │    └── agent/                  → Agent-level: execution port, event translation, reporting
+ │         ├── AgentBackend.java       → Port interface: createSession / sendPrompt / abort /
+ │         │                             persistExecution; NodeRunner is the only caller
+ │         ├── AgentSessionRequest.java→ Immutable value: agentId, skillContent,
+ │         │                             allowedMcpIds, worktreePath
+ │         ├── AgentEventSubscriber.java → @FunctionalInterface; receives AgentBackendEvents
+ │         ├── AgentBackendEvent.java  → Raw event emitted by any AgentBackend impl;
+ │         │                             Type enum: TOKEN | TOOL_CALL | TOOL_RESULT |
+ │         │                             PERMISSION_REQUEST | PERMISSION_RESOLVED |
+ │         │                             SESSION_END_SUCCESS | SESSION_END_ERROR
+ │         ├── AgentBackendException.java → Checked exception from createSession
+ │         ├── PermissionDecision.java → ALLOW | DENY enum
+ │         ├── PermissionStore.java    → Holds CompletableFuture<PermissionDecision> per
+ │         │                             requestId; resolved by /sessions/:id/permissions
+ │         │                             HTTP routes
+ │         ├── EventTranslator.java    → Maps AgentBackendEvent → WorkflowEvent (SSE);
+ │         │                             unknown types logged and dropped
+ │         ├── MockAgentBackend.java   → Deterministic test double; replaces MockLLMProvider;
+ │         │                             setEventSequence / failOnSessionId / wasAborted hooks
+ │         │
+ │         │   ── OBSOLETE (pending removal after spike, D-009) ──────────────────────────
+ │         ├── AgentRuntime.java       → [TECH DEBT] LLM-based node executor; will be removed
+ │         │                             once a real AgentBackend adapter is wired
+ │         ├── AgentRunner.java        → [TECH DEBT] Standalone LLM loop; will be removed
+ │         ├── ContextBuilder.java     → [TECH DEBT] LLMRequest assembler; will be removed
  │         └── ReportWriter.java       → Persists agent output as WorkspaceKnowledge record
  │
- ├── llm
- │    ├── LLMGateway.java              → Interface
- │    ├── LLMRequest.java              → Shared request model
- │    ├── LLMResponse.java             → Shared response model
- │    ├── LLMConnection.java           → Persisted connection record (name, baseUrl, model,
- │    │                                  apiKey, isDefault, createdAt)
- │    ├── ProviderConfig.java          → Immutable value object (baseUrl, apiKey, model);
- │    │                                  resolved at execution time from LLMConnection
- │    ├── OpenAICompatibleProvider.java → LLMGateway implementation; constructor-injected
- │    │                                  ProviderConfig; supports any OpenAI Chat
- │    │                                  Completions-compatible endpoint
- │    ├── LLMProviderFactory.java      → Startup check: loads default LLMConnection from
- │    │                                  DB → OpenAICompatibleProvider; fallback →
- │    │                                  MockLLMProvider
- │    └── MockLLMProvider.java         → No-op provider for local dev / no connection
+ ├── llm                         ── OBSOLETE (pending removal after spike, D-009) ────────
+ │    ├── LLMGateway.java              → [TECH DEBT] will be removed
+ │    ├── LLMRequest.java              → [TECH DEBT] will be removed
+ │    ├── LLMResponse.java             → [TECH DEBT] will be removed
+ │    ├── LLMMessage.java              → [TECH DEBT] will be removed
+ │    ├── LLMConnection.java           → Persisted connection record — keep until UI-managed
+ │    │                                  LLM connections are retired from UX
+ │    ├── ProviderConfig.java          → [TECH DEBT] will be removed
+ │    ├── OpenAICompatibleProvider.java → [TECH DEBT] will be removed
+ │    ├── LLMProviderFactory.java      → [TECH DEBT] will be removed
+ │    └── MockLLMProvider.java         → [TECH DEBT] replaced by MockAgentBackend; will be removed
  │
  ├── mcp
  │    ├── MCPClient.java          → Interface
@@ -194,16 +205,21 @@ com.loom
  │         ├── MCPCondition.java
  │         └── SkillCondition.java
  │
+ ├── engine/WorktreeManager.java  → Per-node git worktree isolation for parallel SUPERVISOR
+ │                                  worker nodes; create/cleanup/find via ProcessBuilder
+ │
  ├── domain
  │    ├── Skill.java
  │    ├── MCPConnection.java
- │    ├── AgentDefinition.java         → now carries nullable llmConnectionId
+ │    ├── AgentDefinition.java         → carries nullable llmConnectionId (tech debt: will be
+ │    │                                  repurposed or removed when LLM connections retire)
  │    ├── WorkflowDefinition.java
  │    ├── WorkflowNode.java
  │    ├── WorkflowEdge.java
  │    ├── Workspace.java
  │    ├── Session.java
- │    └── AgentExecution.java
+ │    └── AgentExecution.java          → carries backendSessionId + worktreePath for crash
+ │                                       recovery
  │
  ├── storage
  │    ├── DatabaseManager.java    → SQLite connection, migrations
@@ -297,39 +313,44 @@ The internal DTO for a workflow. The canvas serializes to this format; the engin
 
 ## 7. Agent Execution Flow
 
-The sequence inside `AgentRuntime.execute(agentDefinition, session, inputContext)`:
+The sequence through the `AgentBackend` port (see D-009):
 
 ```text
-1. Load skill markdown from storage
+1. NodeRunner calls AgentBackend.createSession(AgentSessionRequest)
+      └── Returns opaque backendSessionId
+      └── NodeRunner registers backendSessionId for abort-on-timeout
 
-2. Fetch workspace context
-      └── Previous agent reports relevant to this task
-      └── Scoped to current workspace only
+2. NodeRunner calls AgentBackend.sendPrompt(backendSessionId, prompt, subscriber)
+      └── Blocks until backend stream ends
+      └── AgentEventSubscriber receives events:
+           ├── TOKEN              → EventTranslator → AGENT_TOKEN SSE
+           ├── TOOL_CALL          → EventTranslator → AGENT_TOOL_CALL SSE
+           ├── TOOL_RESULT        → EventTranslator → AGENT_TOOL_RESULT SSE
+           ├── PERMISSION_REQUEST → EventTranslator → AGENT_PERMISSION_REQUEST SSE
+           │                        PermissionStore.register(requestId) blocks agent thread
+           │                        HTTP POST /sessions/:id/permissions/:requestId/allow|deny
+           │                        resolves the CompletableFuture, unblocking the thread
+           ├── PERMISSION_RESOLVED→ EventTranslator → AGENT_PERMISSION_RESOLVED SSE
+           ├── SESSION_END_SUCCESS→ NodeRunner emits NODE_COMPLETED
+           └── SESSION_END_ERROR  → NodeRunner emits NODE_FAILED
 
-3. ContextBuilder.build()
-      └── System prompt  = skill markdown
-      └── User prompt    = task description + input context
-      └── Available tools = agent's allowed MCPs
+3. On timeout or interruption:
+      └── AgentBackend.abort(backendSessionId)   ← backend cleans up
+      └── Future.cancel(true)                    ← thread is interrupted
+      └── Emits NODE_FAILED with reason="timeout"
 
-4. LLMGateway.send(request)
-      └── Streams response back
-      └── Emits SSE AGENT_TOKEN events to Flutter
-      └── On tool_use response:
-           └── MCPClient.call(tool, params)
-           └── Result fed back to LLM
-           └── Loop until no more tool calls
+4. AgentBackend.persistExecution(backendSessionId, worktreePath)
+      └── Stored in agent_executions.backend_session_id + worktree_path
+      └── Enables crash recovery on restart
 
 5. ReportWriter.write()
-      └── What was the task
-      └── What tools were called
-      └── What was the result
-      └── Status (success/failure)
-      └── Saved to workspace_knowledge
-
-6. Emit AGENT_COMPLETED via SSE
-      └── StateManager updates session
-      └── WorkflowEngine resolves next nodes
+      └── Persists output as WorkspaceKnowledge record
+      └── Emits AGENT_REPORT_WRITTEN SSE
 ```
+
+> **Note:** Steps 1–4 above describe the target flow once a real adapter is wired. While the
+> spike (issue #1) is in progress, `AgentRuntime` / `LLMGateway` still runs the execution
+> loop. The `AgentBackend` port is in place and `MockAgentBackend` covers offline tests.
 
 ---
 
@@ -339,21 +360,23 @@ Flutter opens a single SSE connection and reacts to all events on it. Every sign
 
 ### Event Types
 
-| Event | Description |
-|-------|-------------|
-| `SESSION_STARTED` | A new session has begun |
-| `SESSION_COMPLETED` | Session finished successfully |
-| `SESSION_FAILED` | Session terminated with error |
-| `NODE_WAITING` | Node is blocked on dependencies |
-| `NODE_QUEUED` | Node is activated and submitted to the executor, awaiting a thread |
-| `NODE_RUNNING` | Node's agent has started |
-| `NODE_COMPLETED` | Node's agent finished successfully |
-| `NODE_FAILED` | Node's agent failed |
-| `AGENT_TOKEN` | Single streaming LLM output token |
-| `AGENT_TOOL_CALL` | Agent is invoking an MCP tool |
-| `AGENT_TOOL_RESULT` | MCP tool returned its result |
-| `AGENT_REPORT_WRITTEN` | Death report saved to workspace |
-| `WORKFLOW_STATE_CHANGE` | General workflow state update |
+| Event | Source | Description |
+|-------|--------|-------------|
+| `SESSION_STARTED` | WorkflowEngine | A new session has begun |
+| `SESSION_COMPLETED` | WorkflowEngine | Session finished successfully |
+| `SESSION_FAILED` | WorkflowEngine | Session terminated with error |
+| `NODE_WAITING` | StateManager | Node is blocked on dependencies |
+| `NODE_QUEUED` | NodeRunner | Node activated and submitted to executor |
+| `NODE_RUNNING` | NodeRunner | Node's agent has started |
+| `NODE_COMPLETED` | NodeRunner | Node's agent finished successfully |
+| `NODE_FAILED` | NodeRunner | Node's agent failed or timed out |
+| `AGENT_TOKEN` | EventTranslator | Single streaming output token from the backend |
+| `AGENT_TOOL_CALL` | EventTranslator | Backend is invoking a tool |
+| `AGENT_TOOL_RESULT` | EventTranslator | Tool returned its result |
+| `AGENT_PERMISSION_REQUEST` | EventTranslator | Backend requests user permission before proceeding |
+| `AGENT_PERMISSION_RESOLVED` | EventTranslator | Permission decision (allow/deny) confirmed |
+| `AGENT_REPORT_WRITTEN` | ReportWriter | Death report saved to workspace knowledge |
+| `WORKFLOW_STATE_CHANGE` | WorkflowEngine | General workflow state update |
 
 ### Event Payload Shape
 
@@ -486,6 +509,8 @@ agent_executions
   report                TEXT    -- death report markdown
   started_at            INTEGER
   completed_at          INTEGER
+  backend_session_id    TEXT    -- opaque id from AgentBackend; nullable; for crash recovery
+  worktree_path         TEXT    -- git worktree path for parallel nodes; nullable
 
 workspace_knowledge
   id                    TEXT PRIMARY KEY
@@ -553,4 +578,5 @@ App
 | 9–10 | Flutter UI — library screens |
 | 11–12 | Canvas + SSE live visualization |
 | 13–14 | UX template + knowledge store |
-| 15–16 | Polish, packaging, testing |
+| 15–16 | **AgentBackend spike** — select adapter (ACP or opencode), wire real adapter, delete obsolete LLM stack |
+| 17–18 | Polish, packaging, testing |

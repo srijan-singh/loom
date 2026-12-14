@@ -27,6 +27,8 @@ import com.loom.domain.AgentExecution;
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.agent.PermissionDecision;
+import com.loom.engine.agent.PermissionStore;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.SessionRepository;
 
@@ -48,6 +50,7 @@ public class SessionRoutes {
     private final SessionRepository sessionRepository;
     private final WorkflowEngine workflowEngine;
     private final AgentExecutionRepository executionRepository;
+    private final PermissionStore permissionStore;
 
     /**
      * Constructs a SessionRoutes with the required collaborators.
@@ -55,14 +58,27 @@ public class SessionRoutes {
      * @param sessionRepository repository for reading, creating, and deleting session records
      * @param workflowEngine engine used to submit and track async workflow runs
      * @param executionRepository repository for reading agent execution records
+     * @param permissionStore store for pending agent permission request futures
+     */
+    public SessionRoutes(
+            SessionRepository sessionRepository,
+            WorkflowEngine workflowEngine,
+            AgentExecutionRepository executionRepository,
+            PermissionStore permissionStore) {
+        this.sessionRepository = sessionRepository;
+        this.workflowEngine = workflowEngine;
+        this.executionRepository = executionRepository;
+        this.permissionStore = permissionStore;
+    }
+
+    /**
+     * Backward-compatible constructor without permission store (permission routes will return 503).
      */
     public SessionRoutes(
             SessionRepository sessionRepository,
             WorkflowEngine workflowEngine,
             AgentExecutionRepository executionRepository) {
-        this.sessionRepository = sessionRepository;
-        this.workflowEngine = workflowEngine;
-        this.executionRepository = executionRepository;
+        this(sessionRepository, workflowEngine, executionRepository, new PermissionStore());
     }
 
     /**
@@ -127,6 +143,44 @@ public class SessionRoutes {
                     }
                     sessionRepository.delete(id);
                     ctx.status(204);
+                });
+
+        // ── permission allow/deny ─────────────────────────────────────────────
+
+        router.post(
+                "/sessions/{id}/permissions/{requestId}/allow",
+                ctx -> {
+                    String sessionId = ctx.pathParam("id");
+                    String requestId = ctx.pathParam("requestId");
+                    Optional<Session> sessionOpt = sessionRepository.findById(sessionId);
+                    if (sessionOpt.isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    boolean resolved = permissionStore.resolve(requestId, PermissionDecision.ALLOW);
+                    if (!resolved) {
+                        ctx.status(404).json(RouteHelper.error("permission request not found: " + requestId));
+                        return;
+                    }
+                    ctx.status(200).json(Map.of("status", "allowed", "requestId", requestId));
+                });
+
+        router.post(
+                "/sessions/{id}/permissions/{requestId}/deny",
+                ctx -> {
+                    String sessionId = ctx.pathParam("id");
+                    String requestId = ctx.pathParam("requestId");
+                    Optional<Session> sessionOpt = sessionRepository.findById(sessionId);
+                    if (sessionOpt.isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    boolean resolved = permissionStore.resolve(requestId, PermissionDecision.DENY);
+                    if (!resolved) {
+                        ctx.status(404).json(RouteHelper.error("permission request not found: " + requestId));
+                        return;
+                    }
+                    ctx.status(200).json(Map.of("status", "denied", "requestId", requestId));
                 });
 
         router.post(

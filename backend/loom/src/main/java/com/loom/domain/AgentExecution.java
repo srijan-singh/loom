@@ -33,6 +33,10 @@ public class AgentExecution {
     private String report;
     private long startedAt;
     private Long completedAt;
+    /** Opaque session id assigned by the {@link com.loom.engine.agent.AgentBackend}. Used for crash recovery. */
+    private String backendSessionId;
+    /** Absolute path of the git worktree for this execution, or {@code null} for chain nodes. */
+    private String worktreePath;
 
     public AgentExecution() {
         this.id = UUID.randomUUID().toString();

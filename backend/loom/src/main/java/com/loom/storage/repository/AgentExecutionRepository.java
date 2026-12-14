@@ -37,6 +37,8 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
     private static final String COL_REPORT = "report";
     private static final String COL_STARTED_AT = "started_at";
     private static final String COL_COMPLETED_AT = "completed_at";
+    private static final String COL_BACKEND_SESSION_ID = "backend_session_id";
+    private static final String COL_WORKTREE_PATH = "worktree_path";
 
     // queries
     private static final String TABLE = "agent_executions";
@@ -62,7 +64,9 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
                     COL_OUTPUT,
                     COL_REPORT,
                     COL_STARTED_AT,
-                    COL_COMPLETED_AT);
+                    COL_COMPLETED_AT,
+                    COL_BACKEND_SESSION_ID,
+                    COL_WORKTREE_PATH);
 
     public AgentExecutionRepository(DatabaseManager db) {
         super(db, TABLE);
@@ -96,6 +100,8 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
                             if (exec.getCompletedAt() != null)
                                 ps.setLong(10, exec.getCompletedAt());
                             else ps.setNull(10, Types.INTEGER);
+                            ps.setString(11, exec.getBackendSessionId());
+                            ps.setString(12, exec.getWorktreePath());
                         });
     }
 
@@ -112,6 +118,8 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
         e.setReport(rs.getString(COL_REPORT));
         e.setStartedAt(rs.getLong(COL_STARTED_AT));
         e.setCompletedAt(getLongOrNull(rs, COL_COMPLETED_AT));
+        e.setBackendSessionId(rs.getString(COL_BACKEND_SESSION_ID));
+        e.setWorktreePath(rs.getString(COL_WORKTREE_PATH));
         return e;
     }
 }

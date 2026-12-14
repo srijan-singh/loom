@@ -173,8 +173,57 @@ Replace the provider-per-env-var model with database-managed LLM connections and
 - `ClaudeProvider.java` and `GPTProvider.java` are deleted; `OpenAICompatibleProvider` replaces both.
 - Known deferred issue: each execution creates a new `OkHttpClient` (thread pool + connection pool). Under sustained load this leaks threads. A shared client injected into `AgentRuntime` is planned for v2.
 
-**Alternatives considered**  
+**Alternatives considered**
 - *Keep env-var model, add hot-reload* — could not support per-agent provider selection and still required process configuration changes.
 - *Abstract `ProviderFactory` with registered implementations* — adds indirection with no benefit; all supported providers today use the same OpenAI-compatible wire format.
+
+---
+
+## D-009 — Replace custom LLM execution loop with an `AgentBackend` port delegating to a mature agent runtime
+
+**Status:** Accepted
+**Supersedes:** D-008 (the per-execution `LLMGateway` resolution is replaced in the node-execution path)
+
+**Context**
+The original `AgentRuntime` / `LLMGateway` stack implemented the full agent execution loop inside Loom: LLM streaming, tool-call handling, permission gating, context assembly, multi-turn follow-up, and report writing. This was necessary when no mature, local-first agent runtime existed. As of late 2026 two credible options have emerged:
+
+- **ACP (Agent Communication Protocol)** — a vendor-neutral open protocol with a Java SDK; exposes `POST /sessions`, `POST /sessions/:id/messages` (SSE), `DELETE /sessions/:id`.
+- **opencode** — a local agent server with a minimal HTTP `/serve` API; supports tool calls and permission requests natively.
+
+Maintaining Loom's own LLM loop means: (a) owning every edge case in multi-turn tool-call handling; (b) keeping the streaming SSE parser current with provider API changes; (c) building permission gating from scratch; (d) no path to running fully local open-weight models without custom adapter code per model family.
+
+**Decision**
+Introduce an `AgentBackend` port that the workflow engine calls per node execution. All agent intelligence — LLM calls, tool execution, permission flows — is delegated to the backend implementation. Loom becomes the orchestration and observability layer; it no longer owns the agent execution loop.
+
+The interface:
+
+```java
+public interface AgentBackend {
+    String createSession(AgentSessionRequest request) throws AgentBackendException;
+    void sendPrompt(String sessionId, String prompt, AgentEventSubscriber subscriber);
+    void abort(String sessionId);
+    void persistExecution(String sessionId, String worktreePath);
+}
+```
+
+`NodeRunner` calls `abort(backendSessionId)` on timeout before cancelling the future, so the backend has a chance to clean up. `PermissionStore` holds a `CompletableFuture<PermissionDecision>` per request id; the HTTP routes `POST /sessions/:id/permissions/:requestId/allow` and `.../deny` resolve it, unblocking the agent thread.
+
+`MockAgentBackend` replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
+
+`WorktreeManager` provides per-node git worktree isolation for parallel SUPERVISOR worker nodes: `create(nodeId, executionId)` runs `git worktree add` via `ProcessBuilder`; `cleanup()` runs `git worktree remove --force`.
+
+**Deferred (pending spike result, issue #1 comment):**
+- Removal of `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`
+- Choice of first real adapter: `AcpAgentBackend` vs `OpencodeAgentBackend`
+
+**Consequences**
+- `AgentBackend` is the only execution API `NodeRunner` needs; it carries no knowledge of LLMs, tool schemas, or conversation history.
+- `EventTranslator` is the single place that maps raw backend events to Loom SSE event types — unknown types are logged and dropped; no crash.
+- The LLM-based stack remains in production code until the spike (issue #1) confirms which real adapter to ship. The tech-debt removal is tracked on the roadmap.
+- `AgentExecution` gains `backendSessionId` and `worktreePath` for crash recovery.
+
+**Alternatives considered**
+- *Keep the internal loop, add an adapter layer* — defers the problem; still requires maintaining the LLM streaming parser and tool-call multi-turn logic.
+- *Embed a local Python agent (e.g. LangChain)* — heavy runtime dependency; cross-platform packaging complexity; no clean Java API.
 
 ---

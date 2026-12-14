@@ -24,11 +24,11 @@ import static com.loom.domain.AgentExecutionStatus.TIMED_OUT;
 import static com.loom.event.EventType.NODE_QUEUED;
 import static com.loom.event.EventType.NODE_RUNNING;
 
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -38,12 +38,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.domain.AgentExecutionStatus;
 import com.loom.domain.WorkflowNode;
 import com.loom.engine.StateManager;
+import com.loom.engine.agent.AgentBackend;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 import com.loom.transport.SSEManager;
 
-@AllArgsConstructor
 @Slf4j
 public class NodeRunner {
     private final AgentRuntime agentRuntime;
@@ -51,6 +51,64 @@ public class NodeRunner {
     private final ExecutorService executorService;
     private final SSEManager sseManager;
     private final ObjectMapper mapper = new ObjectMapper();
+
+    /**
+     * Optional AgentBackend used for abort-on-timeout. When set, a timeout triggers
+     * {@link AgentBackend#abort} on the backend session id tracked for each running node.
+     */
+    private final AgentBackend agentBackend;
+
+    /**
+     * Maps "{sessionId}::{nodeId}" → backend session id while a node is running, so the timeout
+     * handler can call {@link AgentBackend#abort}.
+     */
+    private final ConcurrentHashMap<String, String> activeBackendSessions = new ConcurrentHashMap<>();
+
+    /**
+     * Constructs a NodeRunner without AgentBackend integration (backward-compatible constructor).
+     * Abort-on-timeout falls back to {@link Future#cancel}.
+     */
+    public NodeRunner(
+            AgentRuntime agentRuntime,
+            StateManager stateManager,
+            ExecutorService executorService,
+            SSEManager sseManager) {
+        this(agentRuntime, stateManager, executorService, sseManager, null);
+    }
+
+    /**
+     * Constructs a NodeRunner with AgentBackend integration. When a timeout occurs the backend
+     * session is aborted via {@link AgentBackend#abort} in addition to cancelling the future.
+     */
+    public NodeRunner(
+            AgentRuntime agentRuntime,
+            StateManager stateManager,
+            ExecutorService executorService,
+            SSEManager sseManager,
+            AgentBackend agentBackend) {
+        this.agentRuntime = agentRuntime;
+        this.stateManager = stateManager;
+        this.executorService = executorService;
+        this.sseManager = sseManager;
+        this.agentBackend = agentBackend;
+    }
+
+    /**
+     * Registers a backend session id for abort-on-timeout. Called by the execution task before
+     * delegating to the agent runtime so that the timeout handler has an id to abort.
+     *
+     * @param sessionId the Loom session id
+     * @param nodeId the workflow node id
+     * @param backendSessionId the opaque id returned by {@link AgentBackend#createSession}
+     */
+    public void registerBackendSession(String sessionId, String nodeId, String backendSessionId) {
+        activeBackendSessions.put(sessionId + "::" + nodeId, backendSessionId);
+    }
+
+    /** Removes the backend session registration when a node finishes (success or failure). */
+    public void unregisterBackendSession(String sessionId, String nodeId) {
+        activeBackendSessions.remove(sessionId + "::" + nodeId);
+    }
 
     /**
      * TODO
@@ -80,6 +138,9 @@ public class NodeRunner {
             broadcast(sessionId, EventType.NODE_COMPLETED, Map.of("nodeId", node.getId()));
             return new NodeResult(COMPLETED, output);
         } catch (TimeoutException te) {
+            // Abort the backend session before cancelling the future so the backend
+            // has a chance to clean up before the thread is interrupted.
+            abortBackendSession(sessionId, node.getId());
             if (future != null) {
                 future.cancel(true);
             }
@@ -90,6 +151,7 @@ public class NodeRunner {
                     Map.of("nodeId", node.getId(), "reason", "timeout"));
             return new NodeResult(TIMED_OUT, null);
         } catch (InterruptedException ie) {
+            abortBackendSession(sessionId, node.getId());
             if (future != null) {
                 future.cancel(true);
             }
@@ -112,6 +174,27 @@ public class NodeRunner {
                     EventType.NODE_FAILED,
                     Map.of("nodeId", node.getId(), "reason", reason));
             return new NodeResult(FAILED, target.getMessage());
+        }
+    }
+
+    /**
+     * Calls {@link AgentBackend#abort} for the backend session currently registered for this node,
+     * if an {@link AgentBackend} is wired and a session id is registered. Never throws.
+     */
+    private void abortBackendSession(String sessionId, String nodeId) {
+        if (agentBackend == null) return;
+        String backendSessionId = activeBackendSessions.remove(sessionId + "::" + nodeId);
+        if (backendSessionId != null) {
+            try {
+                agentBackend.abort(backendSessionId);
+            } catch (Exception e) {
+                log.warn(
+                        "AgentBackend.abort threw for backendSession={} session={} node={}: {}",
+                        backendSessionId,
+                        sessionId,
+                        nodeId,
+                        e.getMessage());
+            }
         }
     }
 

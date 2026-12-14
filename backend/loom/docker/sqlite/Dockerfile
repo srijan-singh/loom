@@ -10,7 +10,7 @@
 #   Run a SQL script file (mount it alongside the db):
 #     docker compose run --rm -v ./scripts:/scripts sqlite /data/loom.db < /scripts/query.sql
 #
-FROM alpine:3.20
+FROM alpine:3.25
 
 RUN apk add --no-cache sqlite
 

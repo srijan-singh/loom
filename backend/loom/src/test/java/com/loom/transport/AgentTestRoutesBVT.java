@@ -89,4 +89,13 @@ class AgentTestRoutesBVT {
     void noBinary() throws Exception {
         assertFalse(post("{}").get("ok").asBoolean());
     }
+
+    @Test
+    @DisplayName("known agent type whose prompt invocation fails → ok=false with exit code")
+    void failingPrompt() throws Exception {
+        // `java run <prompt>` is a real executable that exits non-zero for the opencode invocation.
+        JsonNode json = post("{\"agentType\":\"opencode\",\"agentPath\":\"java\"}");
+        assertFalse(json.get("ok").asBoolean());
+        assertTrue(json.get("error").asText().contains("exited with code"), json.toString());
+    }
 }

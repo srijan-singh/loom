@@ -20,6 +20,9 @@ import io.javalin.router.JavalinDefaultRoutingApi;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -32,19 +35,34 @@ import com.fasterxml.jackson.databind.JsonNode;
  * <p>Route table:
  *
  * <ul>
- *   <li>POST /agent/test — run {@code <agent> --version}. Always 200; failures are reported as
- *       {@code {"ok":false,"error":..}}.
+ *   <li>POST /agent/test — run {@code <agent> --version}, then send a one-shot prompt through the
+ *       agent's own non-interactive CLI ({@code opencode run}, {@code claude -p}, {@code codex
+ *       exec}) and require a non-empty answer. Always 200; failures are reported as {@code
+ *       {"ok":false,"error":..}}.
  * </ul>
  *
- * <p>This only proves the executable runs. A prompt round trip (sign-in check) needs a real {@code
- * AgentBackend} adapter and is out of scope here.
+ * <p>The prompt round trip proves the agent is installed, signed in and can reach its model. For
+ * agent types without a known one-shot invocation only the version check is performed.
  *
  * <p>The request body may carry {@code agentType} and {@code agentPath}; these override the values
  * the engine was launched with (the user picks an agent after the engine has already started).
  */
 public class AgentTestRoutes {
 
+    private static final String TEST_PROMPT = "Reply with the single word: ok";
     private static final long VERSION_TIMEOUT_SECONDS = 10;
+
+    /** Generous: a local model may need to load into memory on the first prompt. */
+    private static final long PROMPT_TIMEOUT_SECONDS = 180;
+
+    private static final int MAX_ERROR_CHARS = 500;
+
+    /** One-shot, non-interactive CLI arguments (before the prompt) per agent type. */
+    private static final Map<String, List<String>> ONE_SHOT_ARGS =
+            Map.of(
+                    "opencode", List.of("run"),
+                    "claude", List.of("-p"),
+                    "codex", List.of("exec"));
 
     private final String defaultAgentType;
     private final String defaultAgentPath;
@@ -76,44 +94,80 @@ public class AgentTestRoutes {
                         ctx.json(failure("agentType or agentPath is required"));
                         return;
                     }
-                    ctx.json(test(binary));
+                    ctx.json(test(type, binary));
                 });
     }
 
-    private Map<String, Object> test(String binary) {
-        String version;
+    private Map<String, Object> test(String type, String binary) {
         try {
-            version = probeVersion(binary);
+            Result version = run(List.of(binary, "--version"), VERSION_TIMEOUT_SECONDS);
+            if (version.error != null) {
+                return failure(binary + " --version: " + version.error);
+            }
+            String versionLine = firstLine(version.output);
+
+            List<String> oneShot = type == null ? null : ONE_SHOT_ARGS.get(type);
+            if (oneShot != null) {
+                List<String> command = new ArrayList<>();
+                command.add(binary);
+                command.addAll(oneShot);
+                command.add(TEST_PROMPT);
+                Result prompt = run(command, PROMPT_TIMEOUT_SECONDS);
+                if (prompt.error != null) {
+                    return failure(prompt.error);
+                }
+                if (prompt.output.isBlank()) {
+                    return failure("The agent returned an empty answer");
+                }
+            }
+            return Map.of("ok", true, "version", versionLine);
         } catch (IOException e) {
             return failure("Could not run " + binary + ": " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return failure("Interrupted while probing " + binary);
+            return failure("Interrupted while testing " + binary);
         }
-        if (version == null) {
-            return failure(binary + " --version failed or timed out");
-        }
-
-        return Map.of("ok", true, "version", version);
     }
 
-    /**
-     * Runs {@code <binary> --version}; returns the first output line, or {@code null} on failure.
-     */
-    private String probeVersion(String binary) throws IOException, InterruptedException {
-        Process process =
-                new ProcessBuilder(List.of(binary, "--version")).redirectErrorStream(true).start();
-        if (!process.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
-            return null;
+    /** Output of a finished command, or {@code error} when it failed or timed out. */
+    private record Result(String output, String error) {}
+
+    private static Result run(List<String> command, long timeoutSeconds)
+            throws IOException, InterruptedException {
+        // Output goes to a file rather than a pipe so a chatty agent can never block on a full
+        // pipe buffer while we wait for it to exit.
+        Path out = Files.createTempFile("loom-agent-test-", ".out");
+        try {
+            Process process =
+                    new ProcessBuilder(command)
+                            .redirectErrorStream(true)
+                            .redirectOutput(out.toFile())
+                            .start();
+            process.getOutputStream().close();
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                return new Result("", "timed out after " + timeoutSeconds + "s");
+            }
+            String output = Files.readString(out, StandardCharsets.UTF_8).strip();
+            if (process.exitValue() != 0) {
+                String tail =
+                        output.length() > MAX_ERROR_CHARS
+                                ? output.substring(output.length() - MAX_ERROR_CHARS)
+                                : output;
+                return new Result(output, "exited with code " + process.exitValue() + ": " + tail);
+            }
+            return new Result(output, null);
+        } finally {
+            Files.deleteIfExists(out);
         }
-        if (process.exitValue() != 0) {
-            return null;
-        }
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        String first =
-                output.lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("");
-        return first.isEmpty() ? "unknown" : first;
+    }
+
+    private static String firstLine(String output) {
+        return output.lines()
+                .map(String::strip)
+                .filter(l -> !l.isEmpty())
+                .findFirst()
+                .orElse("unknown");
     }
 
     private static String text(JsonNode body, String field, String fallback) {

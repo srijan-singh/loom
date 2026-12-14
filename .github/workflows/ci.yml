@@ -173,6 +173,26 @@ jobs:
             && echo "Model already cached." \
             || ollama pull qwen2.5-coder:1.5b
 
+      - name: Install opencode and point it at the Ollama model
+        run: |
+          npm install -g opencode-ai
+          opencode --version
+          cat > "$RUNNER_TEMP/opencode-ci.json" <<'EOF'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/qwen2.5-coder:1.5b",
+            "provider": {
+              "ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Ollama",
+                "options": { "baseURL": "http://localhost:11434/v1" },
+                "models": { "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b" } }
+              }
+            }
+          }
+          EOF
+          echo "OPENCODE_CONFIG=$RUNNER_TEMP/opencode-ci.json" >> "$GITHUB_ENV"
+
       - name: Boot loom-engine.jar
         working-directory: ${{ github.workspace }}
         run: |

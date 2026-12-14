@@ -39,7 +39,9 @@ import org.junit.jupiter.api.*;
 class AgentIntegrationBVT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Duration CONNECT_TIMEOUT = Duration.ofMinutes(4);
+    // Worst case: initialize (60 s) + session/new (60 s) + the verification prompt (3 min).
+    private static final Duration CONNECT_TIMEOUT = Duration.ofMinutes(6);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private static String baseUrl;
     private static String token;
@@ -55,13 +57,15 @@ class AgentIntegrationBVT {
                 !token.isBlank(), "loom.integration.token not set — skipping integration tests");
     }
 
-    private static JsonNode agentStatus() throws Exception {
+    /** One /health request that is abandoned after {@code timeout}. */
+    private static JsonNode agentStatus(Duration timeout) throws Exception {
         HttpResponse<String> resp =
                 HttpClient.newHttpClient()
                         .send(
                                 HttpRequest.newBuilder()
                                         .uri(URI.create(baseUrl + "/health"))
                                         .header("X-Loom-Token", token)
+                                        .timeout(timeout)
                                         .GET()
                                         .build(),
                                 HttpResponse.BodyHandlers.ofString());
@@ -73,10 +77,18 @@ class AgentIntegrationBVT {
     @DisplayName("engine connects to opencode and verifies a real model answer")
     void opencodeConnected() throws Exception {
         long deadline = System.nanoTime() + CONNECT_TIMEOUT.toNanos();
-        JsonNode agent = agentStatus();
-        while ("connecting".equals(agent.path("state").asText()) && System.nanoTime() < deadline) {
+        JsonNode agent;
+        while (true) {
+            // A request in flight never outlives the overall deadline.
+            Duration remaining = Duration.ofNanos(Math.max(1, deadline - System.nanoTime()));
+            agent =
+                    agentStatus(
+                            remaining.compareTo(REQUEST_TIMEOUT) < 0 ? remaining : REQUEST_TIMEOUT);
+            if (!"connecting".equals(agent.path("state").asText())
+                    || System.nanoTime() >= deadline) {
+                break;
+            }
             Thread.sleep(1000);
-            agent = agentStatus();
         }
         assertEquals("connected", agent.path("state").asText(), agent.toString());
         assertFalse(agent.path("version").asText().isBlank());

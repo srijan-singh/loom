@@ -139,10 +139,19 @@ public class Main {
         return false;
     }
 
-    /** Returns the value following {@code flag} in {@code args}, or {@code null} if absent. */
-    private static String argValue(String[] args, String flag) {
-        for (int i = 0; i < args.length - 1; i++) {
+    /**
+     * Returns the value following {@code flag} in {@code args}, or {@code null} if the flag is
+     * absent.
+     *
+     * @throws IllegalArgumentException if the flag is present without a value (last argument, or
+     *     followed by another flag)
+     */
+    static String argValue(String[] args, String flag) {
+        for (int i = 0; i < args.length; i++) {
             if (flag.equals(args[i])) {
+                if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
+                    throw new IllegalArgumentException("Missing value for " + flag);
+                }
                 return args[i + 1];
             }
         }

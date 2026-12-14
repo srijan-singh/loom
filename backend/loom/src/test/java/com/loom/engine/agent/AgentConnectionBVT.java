@@ -19,6 +19,7 @@ package com.loom.engine.agent;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import com.agentclientprotocol.sdk.client.transport.AgentParameters;
@@ -26,6 +27,8 @@ import org.junit.jupiter.api.*;
 
 @DisplayName("AgentConnection BVT: initialization against a real ACP subprocess")
 class AgentConnectionBVT {
+
+    private static final Duration LONG = Duration.ofSeconds(30);
 
     private AgentConnection connection;
 
@@ -64,7 +67,8 @@ class AgentConnectionBVT {
     @DisplayName(
             "verify prompt: tool permission is denied automatically and the agent still answers")
     void verifyDeniesPermission() {
-        connection = AgentConnection.of(AcpAgentBackendBVT.fakeAgent("ask-permission"));
+        // "deny-required" fails its turn if the permission is ever approved.
+        connection = AgentConnection.of(AcpAgentBackendBVT.fakeAgent("deny-required", LONG));
         assertEquals("connected", run(connection, true).get("state"));
     }
 
@@ -75,6 +79,68 @@ class AgentConnectionBVT {
         Map<String, Object> status = run(connection, true);
         assertEquals("failed", status.get("state"));
         assertTrue(status.get("error").toString().contains("empty"), status.toString());
+    }
+
+    @Test
+    @DisplayName("verify prompt answered with whitespace only → failed, 'empty answer'")
+    void verifyBlank() {
+        connection = AgentConnection.of(AcpAgentBackendBVT.fakeAgent("blank"));
+        Map<String, Object> status = run(connection, true);
+        assertEquals("failed", status.get("state"));
+        assertTrue(status.get("error").toString().contains("empty"), status.toString());
+    }
+
+    @Test
+    @DisplayName("a failed startup closes the backend so no agent process is left behind")
+    void failedStartupClosesBackend() {
+        connection = AgentConnection.of(AcpAgentBackendBVT.fakeAgent("silent"));
+        assertEquals("failed", run(connection, true).get("state"));
+        assertThrows(
+                AgentBackendException.class,
+                () ->
+                        connection
+                                .backend()
+                                .createSession(
+                                        AgentSessionRequest.builder()
+                                                .agentId("a")
+                                                .allowedMcpIds(List.of())
+                                                .build()));
+    }
+
+    @Test
+    @DisplayName("close during startup is final: the connection never reports connected")
+    void closedConnectionStaysClosed() {
+        connection = AgentConnection.of(AcpAgentBackendBVT.fakeAgent("echo"));
+        connection.close();
+        Map<String, Object> status = run(connection, true);
+        assertEquals("failed", status.get("state"));
+    }
+
+    @Test
+    @DisplayName("agent process dying after connect → health reports failed, not connected")
+    void agentDiesAfterConnect() throws Exception {
+        connection = AgentConnection.of(AcpAgentBackendBVT.fakeAgent("exit-on-prompt"));
+        assertEquals("connected", run(connection, false).get("state"));
+
+        String session =
+                connection
+                        .backend()
+                        .createSession(
+                                AgentSessionRequest.builder()
+                                        .agentId("a")
+                                        .allowedMcpIds(List.of())
+                                        .build());
+        connection.backend().sendPrompt(session, "go", event -> {});
+
+        long deadline = System.currentTimeMillis() + 15_000;
+        while ("connected".equals(connection.status().get("state"))
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        Map<String, Object> status = connection.status();
+        assertEquals("failed", status.get("state"));
+        assertNull(status.get("version"));
+        assertFalse(status.get("error").toString().isBlank());
     }
 
     @Test

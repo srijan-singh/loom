@@ -16,21 +16,45 @@
  */
 package com.loom.engine.agent;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.agentclientprotocol.sdk.agent.AcpAgent;
+import com.agentclientprotocol.sdk.agent.SyncPromptContext;
 import com.agentclientprotocol.sdk.agent.transport.StdioAcpAgentTransport;
 import com.agentclientprotocol.sdk.spec.AcpSchema.InitializeResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.NewSessionResponse;
+import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionOption;
+import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionOptionKind;
+import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionSelected;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
+import com.agentclientprotocol.sdk.spec.AcpSchema.RequestPermissionRequest;
+import com.agentclientprotocol.sdk.spec.AcpSchema.TextContent;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCall;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallContentBlock;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallStatus;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdate;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolKind;
 
 /**
  * A real ACP agent process for tests: speaks the protocol over stdio using the ACP SDK's agent
  * side. Launched as a subprocess by the backend under test, so the whole transport is exercised.
  *
- * <p>Mode (first CLI arg): {@code echo} answers {@code "ok: <prompt>"}; {@code silent} answers
- * nothing; {@code ask-permission} asks the client for permission and answers {@code allowed} or
- * {@code denied}.
+ * <p>Mode (first CLI arg):
+ *
+ * <ul>
+ *   <li>{@code echo} answers {@code "ok: <prompt>"}
+ *   <li>{@code silent} answers nothing; {@code blank} answers whitespace only
+ *   <li>{@code ask-permission} asks for permission, answers {@code allowed} or {@code denied}
+ *   <li>{@code permission-outcome} offers allow and reject options, answers the raw outcome: {@code
+ *       selected:<optionId>} or {@code cancelled}
+ *   <li>{@code deny-required} asks for permission and fails the turn if it is approved
+ *   <li>{@code tool} runs one tool call whose completion update omits the tool name and rawOutput
+ *   <li>{@code fail-first} rejects the first prompt before doing anything, then behaves like echo
+ *   <li>{@code exit-on-prompt} dies as soon as a prompt arrives
+ * </ul>
  */
 public final class FakeAcpAgent {
 
@@ -38,6 +62,7 @@ public final class FakeAcpAgent {
 
     public static void main(String[] args) {
         String mode = args.length > 0 ? args[0] : "echo";
+        AtomicInteger prompts = new AtomicInteger();
         AcpAgent.sync(new StdioAcpAgentTransport())
                 .initializeHandler(req -> InitializeResponse.ok())
                 .newSessionHandler(
@@ -46,16 +71,86 @@ public final class FakeAcpAgent {
                         (req, ctx) -> {
                             switch (mode) {
                                 case "silent" -> {}
+                                case "blank" -> ctx.sendMessage("  \n");
                                 case "ask-permission" ->
                                         ctx.sendMessage(
                                                 ctx.askPermission("run a tool")
                                                         ? "allowed"
                                                         : "denied");
+                                case "permission-outcome" -> ctx.sendMessage(outcome(ctx));
+                                case "deny-required" -> {
+                                    if (ctx.askPermission("run a tool")) {
+                                        throw new IllegalStateException("permission was approved");
+                                    }
+                                    ctx.sendMessage("denied");
+                                }
+                                case "tool" -> runTool(ctx);
+                                case "fail-first" -> {
+                                    if (prompts.getAndIncrement() == 0) {
+                                        throw new IllegalStateException("rejected up front");
+                                    }
+                                    ctx.sendMessage("ok: " + req.text());
+                                }
+                                case "exit-on-prompt" -> Runtime.getRuntime().halt(3);
                                 default -> ctx.sendMessage("ok: " + req.text());
                             }
                             return PromptResponse.endTurn();
                         })
                 .build()
                 .run();
+    }
+
+    private static String outcome(SyncPromptContext ctx) {
+        var response =
+                ctx.client()
+                        .requestPermission(
+                                new RequestPermissionRequest(
+                                        ctx.getSessionId(),
+                                        new ToolCallUpdate(
+                                                "perm-1",
+                                                "run a tool",
+                                                ToolKind.EXECUTE,
+                                                ToolCallStatus.PENDING),
+                                        List.of(
+                                                new PermissionOption(
+                                                        "allow",
+                                                        "Allow",
+                                                        PermissionOptionKind.ALLOW_ONCE),
+                                                new PermissionOption(
+                                                        "reject",
+                                                        "Reject",
+                                                        PermissionOptionKind.REJECT_ONCE))));
+        return response.outcome() instanceof PermissionSelected selected
+                ? "selected:" + selected.optionId()
+                : "cancelled";
+    }
+
+    private static void runTool(SyncPromptContext ctx) {
+        ctx.sendSessionUpdate(
+                new ToolCall(
+                        "tool_call",
+                        "call-1",
+                        "Run ls",
+                        "bash",
+                        ToolKind.EXECUTE,
+                        ToolCallStatus.IN_PROGRESS,
+                        null,
+                        null,
+                        java.util.Map.of("command", "ls"),
+                        null,
+                        null));
+        ctx.sendSessionUpdate(
+                new ToolCallUpdateNotification(
+                        "tool_call_update",
+                        "call-1",
+                        "Ran ls",
+                        null,
+                        null,
+                        ToolCallStatus.COMPLETED,
+                        List.of(new ToolCallContentBlock("content", new TextContent("a.txt"))),
+                        null,
+                        null,
+                        null,
+                        null));
     }
 }

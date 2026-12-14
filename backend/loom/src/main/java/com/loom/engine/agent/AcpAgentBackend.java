@@ -20,11 +20,13 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
@@ -44,6 +46,8 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.RequestPermissionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.SessionNotification;
 import com.agentclientprotocol.sdk.spec.AcpSchema.TextContent;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCall;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallContent;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallContentBlock;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallStatus;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
 
@@ -79,8 +83,14 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     private final ConcurrentHashMap<String, String> pendingSkill = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> worktrees = new ConcurrentHashMap<>();
 
-    private AcpSyncClient client;
+    /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
+    private final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> toolNames =
+            new ConcurrentHashMap<>();
+
+    private volatile AcpSyncClient client;
     private AcpSchema.Implementation agentInfo;
+    private boolean closed;
+    private volatile Consumer<String> terminationListener = reason -> {};
 
     public AcpAgentBackend(
             AgentParameters launch,
@@ -138,10 +148,30 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         return permissionStore;
     }
 
-    /** Starts the agent and returns its reported identity; idempotent. */
+    /**
+     * Registers a listener told when the agent process ends without {@link #close()} having been
+     * called. It is invoked once per unexpected exit, from a transport thread.
+     */
+    public void onTerminated(Consumer<String> listener) {
+        this.terminationListener = listener;
+    }
+
+    /**
+     * Starts the agent and returns its reported identity; idempotent.
+     *
+     * @throws AgentBackendException if the agent cannot be started, or this backend was closed
+     */
     public synchronized AcpSchema.Implementation connect() throws AgentBackendException {
+        connectedClient();
+        return agentInfo;
+    }
+
+    private synchronized AcpSyncClient connectedClient() throws AgentBackendException {
+        if (closed) {
+            throw new AgentBackendException("ACP agent connection is closed");
+        }
         if (client != null) {
-            return agentInfo;
+            return client;
         }
         AcpSyncClient created = null;
         try {
@@ -156,7 +186,14 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             AcpSchema.InitializeResponse init = created.initialize();
             agentInfo = init.agentInfo();
             client = created;
-            return agentInfo;
+            AcpSyncClient started = created;
+            transport
+                    .awaitTermination()
+                    .subscribe(
+                            ignored -> {},
+                            error -> handleTermination(started, error.getMessage()),
+                            () -> handleTermination(started, null));
+            return created;
         } catch (RuntimeException e) {
             if (created != null) {
                 created.close();
@@ -167,15 +204,29 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         }
     }
 
+    private void handleTermination(AcpSyncClient ended, String detail) {
+        synchronized (this) {
+            if (client != ended) {
+                return; // closed on purpose, or already replaced
+            }
+            client = null;
+        }
+        log.warn("ACP agent '{}' exited unexpectedly: {}", launch.getCommand(), detail);
+        terminationListener.accept(
+                detail == null
+                        ? "The agent process exited"
+                        : "The agent process exited: " + detail);
+    }
+
     @Override
     public String createSession(AgentSessionRequest request) throws AgentBackendException {
-        connect();
+        AcpSyncClient active = connectedClient();
         String cwd =
                 request.getWorktreePath() != null
                         ? request.getWorktreePath()
                         : System.getProperty("user.dir");
         try {
-            String sessionId = client.newSession(new NewSessionRequest(cwd, List.of())).sessionId();
+            String sessionId = active.newSession(new NewSessionRequest(cwd, List.of())).sessionId();
             if (request.getSkillContent() != null && !request.getSkillContent().isBlank()) {
                 // ACP has no system-prompt field; the skill is prepended to the first prompt.
                 pendingSkill.put(sessionId, request.getSkillContent());
@@ -188,11 +239,19 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
     @Override
     public void sendPrompt(String sessionId, String prompt, AgentEventSubscriber subscriber) {
+        AcpSyncClient active = client;
+        if (active == null) {
+            subscriber.onEvent(AgentBackendEvent.sessionEndError("The agent is not connected"));
+            return;
+        }
         subscribers.put(sessionId, subscriber);
         try {
-            String skill = pendingSkill.remove(sessionId);
+            // The skill stays pending until the agent accepts the turn (first update or response),
+            // so a request rejected up front can be retried with it.
+            String skill = pendingSkill.get(sessionId);
             String text = skill == null ? prompt : skill + "\n\n" + prompt;
-            AcpSchema.PromptResponse response = client.prompt(PromptRequest.text(sessionId, text));
+            AcpSchema.PromptResponse response = active.prompt(PromptRequest.text(sessionId, text));
+            pendingSkill.remove(sessionId);
             if (AcpSchema.StopReason.END_TURN.equals(response.stopReason())) {
                 subscriber.onEvent(AgentBackendEvent.sessionEndSuccess());
             } else {
@@ -205,14 +264,16 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             subscriber.onEvent(AgentBackendEvent.sessionEndError(String.valueOf(e.getMessage())));
         } finally {
             subscribers.remove(sessionId);
+            toolNames.remove(sessionId);
         }
     }
 
     @Override
     public void abort(String sessionId) {
         try {
-            if (client != null) {
-                client.cancel(new CancelNotification(sessionId));
+            AcpSyncClient active = client;
+            if (active != null) {
+                active.cancel(new CancelNotification(sessionId));
             }
         } catch (RuntimeException e) {
             log.warn("ACP cancel failed for session {}: {}", sessionId, e.getMessage());
@@ -224,38 +285,68 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         worktrees.put(sessionId, worktreePath == null ? "" : worktreePath);
     }
 
+    /** Stops the agent. Terminal: a closed backend never starts a new agent process. */
     @Override
     public synchronized void close() {
-        if (client != null) {
-            client.close();
-            client = null;
+        closed = true;
+        AcpSyncClient active = client;
+        client = null; // cleared first so the transport's exit is not reported as unexpected
+        if (active != null) {
+            active.close();
         }
     }
 
     // ── ACP → AgentBackendEvent ──────────────────────────────────────────────
 
     private void onSessionUpdate(SessionNotification notification) {
-        AgentEventSubscriber subscriber = subscribers.get(notification.sessionId());
+        String sessionId = notification.sessionId();
+        AgentEventSubscriber subscriber = subscribers.get(sessionId);
         if (subscriber == null) {
             return;
         }
+        pendingSkill.remove(sessionId); // the agent is working on the turn: the skill was delivered
         Object update = notification.update();
         if (update instanceof AgentMessageChunk chunk) {
             if (chunk.content() instanceof TextContent text) {
                 subscriber.onEvent(AgentBackendEvent.token(text.text()));
             }
         } else if (update instanceof ToolCall call) {
-            subscriber.onEvent(
-                    AgentBackendEvent.toolCall(
-                            toolName(call.name(), call.title()), toMap(call.rawInput())));
+            String name = toolName(call.name(), call.title());
+            toolNames
+                    .computeIfAbsent(sessionId, id -> new ConcurrentHashMap<>())
+                    .put(String.valueOf(call.toolCallId()), name);
+            subscriber.onEvent(AgentBackendEvent.toolCall(name, toMap(call.rawInput())));
         } else if (update instanceof ToolCallUpdateNotification result
                 && (ToolCallStatus.COMPLETED.equals(result.status())
                         || ToolCallStatus.FAILED.equals(result.status()))) {
-            subscriber.onEvent(
-                    AgentBackendEvent.toolResult(
-                            toolName(result.name(), result.title()),
-                            String.valueOf(result.rawOutput())));
+            Map<String, String> known = toolNames.get(sessionId);
+            String remembered =
+                    known == null ? null : known.remove(String.valueOf(result.toolCallId()));
+            String name =
+                    result.name() != null && !result.name().isBlank()
+                            ? result.name()
+                            : remembered != null ? remembered : toolName(null, result.title());
+            subscriber.onEvent(AgentBackendEvent.toolResult(name, resultText(result)));
         }
+    }
+
+    /** The tool's raw output when it has one, otherwise the text of its content blocks. */
+    private static String resultText(ToolCallUpdateNotification result) {
+        if (result.rawOutput() != null) {
+            return String.valueOf(result.rawOutput());
+        }
+        StringBuilder text = new StringBuilder();
+        List<ToolCallContent> content = result.content();
+        if (content != null) {
+            for (ToolCallContent item : content) {
+                if (item instanceof ToolCallContentBlock block
+                        && block.content() instanceof TextContent part
+                        && part.text() != null) {
+                    text.append(part.text());
+                }
+            }
+        }
+        return text.toString();
     }
 
     private RequestPermissionResponse onPermissionRequest(RequestPermissionRequest request) {
@@ -263,24 +354,47 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         if (subscriber == null) {
             return new RequestPermissionResponse(new PermissionCancelled());
         }
+        pendingSkill.remove(request.sessionId());
         String requestId = UUID.randomUUID().toString();
         var decisionFuture = permissionStore.register(requestId);
-        String title = request.toolCall() == null ? null : request.toolCall().title();
-        subscriber.onEvent(
-                AgentBackendEvent.permissionRequest(
-                        requestId, title == null ? "Agent requests permission" : title));
         try {
+            String title = request.toolCall() == null ? null : request.toolCall().title();
+            subscriber.onEvent(
+                    AgentBackendEvent.permissionRequest(
+                            requestId, title == null ? "Agent requests permission" : title));
             PermissionDecision decision =
                     decisionFuture.get(permissionTimeout.toMillis(), TimeUnit.MILLISECONDS);
             subscriber.onEvent(
-                    AgentBackendEvent.permissionResolved(requestId, decision.name().toLowerCase()));
+                    AgentBackendEvent.permissionResolved(
+                            requestId, decision.name().toLowerCase(Locale.ROOT)));
             return responseFor(decision, request.options());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            announceUnanswered(subscriber, requestId, "cancelled");
             return new RequestPermissionResponse(new PermissionCancelled());
-        } catch (TimeoutException | java.util.concurrent.ExecutionException e) {
+        } catch (TimeoutException e) {
+            announceUnanswered(subscriber, requestId, "expired");
+            return new RequestPermissionResponse(new PermissionCancelled());
+        } catch (java.util.concurrent.ExecutionException e) {
+            announceUnanswered(subscriber, requestId, "cancelled");
+            return new RequestPermissionResponse(new PermissionCancelled());
+        } finally {
+            // No-op once resolved; otherwise drops the request nobody will answer any more.
             permissionStore.resolve(requestId, PermissionDecision.DENY);
-            return new RequestPermissionResponse(new PermissionCancelled());
+        }
+    }
+
+    /** Tells the subscriber an announced permission request ended without a user decision. */
+    private void announceUnanswered(
+            AgentEventSubscriber subscriber, String requestId, String reason) {
+        try {
+            subscriber.onEvent(AgentBackendEvent.permissionResolved(requestId, reason));
+        } catch (RuntimeException e) {
+            log.warn(
+                    "Could not report permission request {} as {}: {}",
+                    requestId,
+                    reason,
+                    e.getMessage());
         }
     }
 

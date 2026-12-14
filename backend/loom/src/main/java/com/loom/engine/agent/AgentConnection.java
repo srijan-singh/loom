@@ -23,8 +23,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.agentclientprotocol.sdk.spec.AcpSchema;
@@ -55,6 +56,9 @@ public class AgentConnection implements AutoCloseable {
     private volatile String version;
     private volatile String error;
 
+    /** Set under the lock once the connection was closed or the agent process died. */
+    private boolean ended;
+
     /**
      * @param backend the long-lived backend, or {@code null} if it could not be built
      */
@@ -62,6 +66,9 @@ public class AgentConnection implements AutoCloseable {
         this.backend = backend;
         this.state = initialError == null ? State.CONNECTING : State.FAILED;
         this.error = initialError;
+        if (backend != null) {
+            backend.onTerminated(this::agentExited);
+        }
     }
 
     /**
@@ -99,6 +106,7 @@ public class AgentConnection implements AutoCloseable {
     /** Runs the connection steps on the calling thread. Visible for tests. */
     void connect(boolean verifyPrompt) {
         Path scratch = null;
+        boolean connected = false;
         try {
             AcpSchema.Implementation info = backend.connect();
             String described = describe(info);
@@ -110,14 +118,32 @@ public class AgentConnection implements AutoCloseable {
                     return;
                 }
             }
-            version = described;
-            state = State.CONNECTED;
-            log.info("Connected to agent {}", described);
+            connected = publishConnected(described);
         } catch (AgentBackendException | IOException e) {
             fail(e.getMessage());
         } finally {
+            if (!connected) {
+                backend.close(); // do not leave an agent process behind a failed connection
+            }
             deleteQuietly(scratch);
         }
+    }
+
+    /** Publishes CONNECTED unless the connection was closed or the agent died meanwhile. */
+    private synchronized boolean publishConnected(String described) {
+        if (ended) {
+            return false;
+        }
+        version = described;
+        state = State.CONNECTED;
+        log.info("Connected to agent {}", described);
+        return true;
+    }
+
+    /** The agent process ended without us closing it: stop reporting the stale connection. */
+    private synchronized void agentExited(String reason) {
+        ended = true;
+        fail(reason);
     }
 
     /** Sends the verification prompt; returns a failure message, or {@code null} on success. */
@@ -129,14 +155,18 @@ public class AgentConnection implements AutoCloseable {
                                 .allowedMcpIds(List.of())
                                 .worktreePath(scratch.toString())
                                 .build());
-        AtomicInteger answerChars = new AtomicInteger();
+        AtomicBoolean answered = new AtomicBoolean();
         AtomicReference<String> failure = new AtomicReference<>();
         backend.sendPrompt(
                 sessionId,
                 VERIFY_PROMPT,
                 event -> {
                     switch (event.getType()) {
-                        case TOKEN -> answerChars.addAndGet(event.getToken().length());
+                        case TOKEN -> {
+                            if (event.getToken() != null && !event.getToken().isBlank()) {
+                                answered.set(true);
+                            }
+                        }
                         case PERMISSION_REQUEST ->
                                 // Nobody is present to approve tools during verification.
                                 backend.getPermissionStore()
@@ -148,7 +178,7 @@ public class AgentConnection implements AutoCloseable {
         if (failure.get() != null) {
             return failure.get();
         }
-        return answerChars.get() == 0 ? "The agent returned an empty answer" : null;
+        return answered.get() ? null : "The agent returned an empty answer";
     }
 
     private void fail(String message) {
@@ -160,7 +190,7 @@ public class AgentConnection implements AutoCloseable {
     /** Snapshot for {@code GET /health}: {@code state}, plus {@code version} or {@code error}. */
     public Map<String, Object> status() {
         Map<String, Object> status = new LinkedHashMap<>();
-        status.put("state", state.name().toLowerCase());
+        status.put("state", state.name().toLowerCase(Locale.ROOT));
         if (state == State.CONNECTED) {
             status.put("version", version);
         } else if (state == State.FAILED) {
@@ -171,6 +201,9 @@ public class AgentConnection implements AutoCloseable {
 
     @Override
     public void close() {
+        synchronized (this) {
+            ended = true;
+        }
         if (backend != null) {
             backend.close();
         }

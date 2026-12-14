@@ -22,9 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Holds pending {@link CompletableFuture}&lt;{@link PermissionDecision}&gt; instances keyed by
- * permission request id. The agent thread registers a future before emitting
- * {@link AgentBackendEvent.Type#PERMISSION_REQUEST}; the HTTP handler (allow/deny routes) completes
- * it, unblocking the agent thread.
+ * permission request id. The agent thread registers a future before emitting {@link
+ * AgentBackendEvent.Type#PERMISSION_REQUEST}; the HTTP handler (allow/deny routes) completes it,
+ * unblocking the agent thread.
  */
 public class PermissionStore {
 

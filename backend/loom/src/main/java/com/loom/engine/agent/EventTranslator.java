@@ -54,8 +54,8 @@ public class EventTranslator {
      *
      * <p>Returns {@code null} for event types that do not map to a standalone SSE event (i.e.,
      * {@link AgentBackendEvent.Type#SESSION_END_SUCCESS} and {@link
-     * AgentBackendEvent.Type#SESSION_END_ERROR} — these contribute to NODE_COMPLETED /
-     * NODE_FAILED, which the caller is responsible for emitting).
+     * AgentBackendEvent.Type#SESSION_END_ERROR} — these contribute to NODE_COMPLETED / NODE_FAILED,
+     * which the caller is responsible for emitting).
      *
      * @param rawEvent the raw event from the backend
      * @param nodeId the workflow node id executing this session
@@ -81,7 +81,9 @@ public class EventTranslator {
 
             case TOOL_CALL:
                 data.put("toolName", rawEvent.getToolName());
-                data.put("toolInput", rawEvent.getToolInput() != null ? rawEvent.getToolInput() : Map.of());
+                data.put(
+                        "toolInput",
+                        rawEvent.getToolInput() != null ? rawEvent.getToolInput() : Map.of());
                 eventType = EventType.AGENT_TOOL_CALL;
                 break;
 

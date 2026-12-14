@@ -31,8 +31,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies {@link MockAgentBackend} behaviour used for offline tests that exercise the
- * {@link com.loom.engine.agent.AgentBackend} port.
+ * Verifies {@link MockAgentBackend} behaviour used for offline tests that exercise the {@link
+ * com.loom.engine.agent.AgentBackend} port.
  */
 class AgentBackendAdapterTest {
 
@@ -47,12 +47,13 @@ class AgentBackendAdapterTest {
 
     @Test
     void createSession_returnsDeterministicId() throws AgentBackendException {
-        AgentSessionRequest req = AgentSessionRequest.builder()
-                .agentId("agent-1")
-                .skillContent("Be helpful.")
-                .allowedMcpIds(Collections.emptyList())
-                .worktreePath(null)
-                .build();
+        AgentSessionRequest req =
+                AgentSessionRequest.builder()
+                        .agentId("agent-1")
+                        .skillContent("Be helpful.")
+                        .allowedMcpIds(Collections.emptyList())
+                        .worktreePath(null)
+                        .build();
 
         String id1 = backend.createSession(req);
         String id2 = backend.createSession(req);
@@ -115,10 +116,11 @@ class AgentBackendAdapterTest {
 
     @Test
     void setEventSequence_customSequenceIsEmitted() throws AgentBackendException {
-        List<AgentBackendEvent> custom = List.of(
-                AgentBackendEvent.token("custom-token"),
-                AgentBackendEvent.toolCall("my-tool", Collections.emptyMap()),
-                AgentBackendEvent.sessionEndSuccess());
+        List<AgentBackendEvent> custom =
+                List.of(
+                        AgentBackendEvent.token("custom-token"),
+                        AgentBackendEvent.toolCall("my-tool", Collections.emptyMap()),
+                        AgentBackendEvent.sessionEndSuccess());
         backend.setEventSequence(custom);
 
         String sessionId = backend.createSession(sessionReq());
@@ -169,11 +171,13 @@ class AgentBackendAdapterTest {
     // ── permission events ─────────────────────────────────────────────────────
 
     @Test
-    void sendPrompt_withPermissionRequestEvent_isDeliveredToSubscriber() throws AgentBackendException {
-        backend.setEventSequence(List.of(
-                AgentBackendEvent.permissionRequest("req-1", "access filesystem"),
-                AgentBackendEvent.permissionResolved("req-1", "allow"),
-                AgentBackendEvent.sessionEndSuccess()));
+    void sendPrompt_withPermissionRequestEvent_isDeliveredToSubscriber()
+            throws AgentBackendException {
+        backend.setEventSequence(
+                List.of(
+                        AgentBackendEvent.permissionRequest("req-1", "access filesystem"),
+                        AgentBackendEvent.permissionResolved("req-1", "allow"),
+                        AgentBackendEvent.sessionEndSuccess()));
 
         String sessionId = backend.createSession(sessionReq());
         List<AgentBackendEvent> received = new ArrayList<>();

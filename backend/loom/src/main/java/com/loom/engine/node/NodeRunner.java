@@ -53,8 +53,8 @@ public class NodeRunner {
     private final ObjectMapper mapper = new ObjectMapper();
 
     /**
-     * Optional AgentBackend used for abort-on-timeout. When set, a timeout triggers
-     * {@link AgentBackend#abort} on the backend session id tracked for each running node.
+     * Optional AgentBackend used for abort-on-timeout. When set, a timeout triggers {@link
+     * AgentBackend#abort} on the backend session id tracked for each running node.
      */
     private final AgentBackend agentBackend;
 
@@ -62,7 +62,8 @@ public class NodeRunner {
      * Maps "{sessionId}::{nodeId}" → backend session id while a node is running, so the timeout
      * handler can call {@link AgentBackend#abort}.
      */
-    private final ConcurrentHashMap<String, String> activeBackendSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> activeBackendSessions =
+            new ConcurrentHashMap<>();
 
     /**
      * Constructs a NodeRunner without AgentBackend integration (backward-compatible constructor).

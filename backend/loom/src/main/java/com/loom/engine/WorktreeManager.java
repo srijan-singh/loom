@@ -18,8 +18,8 @@ package com.loom.engine;
 
 import lombok.extern.slf4j.Slf4j;
 
-import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
@@ -44,9 +44,9 @@ public class WorktreeManager {
     /**
      * Constructs a WorktreeManager that places worktrees under the given root directory.
      *
-     * @param applicationSupportDir base directory for Loom application data (e.g.
-     *     {@code ~/.loom} or the macOS Application Support path). Worktrees will be created under
-     *     {@code <applicationSupportDir>/loom/worktrees/}.
+     * @param applicationSupportDir base directory for Loom application data (e.g. {@code ~/.loom}
+     *     or the macOS Application Support path). Worktrees will be created under {@code
+     *     <applicationSupportDir>/loom/worktrees/}.
      */
     public WorktreeManager(String applicationSupportDir) {
         this.worktreeRoot = Paths.get(applicationSupportDir, "loom", WORKTREES_DIR);
@@ -56,25 +56,43 @@ public class WorktreeManager {
      * Creates a new git worktree for the given node execution. Returns the absolute path of the new
      * worktree.
      *
+     * <p>Git is invoked with {@code -C repoPath} so the operation is scoped to the correct
+     * repository regardless of the JVM working directory.
+     *
      * @param nodeId the workflow node id
      * @param executionId the agent execution id
+     * @param repoPath absolute path of the source repository (the directory containing {@code
+     *     .git})
      * @return the absolute path of the newly created worktree
      * @throws WorktreeException if the worktree cannot be created
      */
-    public String create(String nodeId, String executionId) throws WorktreeException {
+    public String create(String nodeId, String executionId, String repoPath)
+            throws WorktreeException {
         String dirName = executionId + "-" + nodeId;
         Path worktreePath = worktreeRoot.resolve(dirName);
 
-        // Ensure parent directory exists
-        File parent = worktreeRoot.toFile();
-        if (!parent.exists() && !parent.mkdirs()) {
+        // createDirectories is idempotent: it succeeds even when another concurrent worker
+        // created the directory between our existence check and the mkdir call.
+        try {
+            Files.createDirectories(worktreeRoot);
+        } catch (IOException e) {
             throw new WorktreeException(
-                    "Failed to create worktree root directory: " + worktreeRoot);
+                    "Failed to create worktree root directory: "
+                            + worktreeRoot
+                            + ": "
+                            + e.getMessage(),
+                    e);
         }
 
         try {
             int exit =
-                    new ProcessBuilder("git", "worktree", "add", worktreePath.toString())
+                    new ProcessBuilder(
+                                    "git",
+                                    "-C",
+                                    repoPath,
+                                    "worktree",
+                                    "add",
+                                    worktreePath.toString())
                             .inheritIO()
                             .start()
                             .waitFor();
@@ -97,16 +115,28 @@ public class WorktreeManager {
     /**
      * Removes the worktree for the given node execution after it completes or fails.
      *
+     * <p>Git is invoked with {@code -C repoPath} so the operation is scoped to the correct
+     * repository regardless of the JVM working directory.
+     *
      * @param nodeId the workflow node id
      * @param executionId the agent execution id
+     * @param repoPath absolute path of the source repository (the directory containing {@code
+     *     .git})
      */
-    public void cleanup(String nodeId, String executionId) {
+    public void cleanup(String nodeId, String executionId, String repoPath) {
         String dirName = executionId + "-" + nodeId;
         Path worktreePath = worktreeRoot.resolve(dirName);
 
         try {
             int exit =
-                    new ProcessBuilder("git", "worktree", "remove", "--force", worktreePath.toString())
+                    new ProcessBuilder(
+                                    "git",
+                                    "-C",
+                                    repoPath,
+                                    "worktree",
+                                    "remove",
+                                    "--force",
+                                    worktreePath.toString())
                             .inheritIO()
                             .start()
                             .waitFor();

@@ -33,11 +33,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Default behaviour (no configuration):
  *
  * <ul>
- *   <li>{@link #createSession} returns a deterministic fake session id:
- *       {@code mock-session-<counter>}
+ *   <li>{@link #createSession} returns a deterministic fake session id: {@code
+ *       mock-session-<counter>}
  *   <li>{@link #sendPrompt} emits a short fixed token sequence, then {@code SESSION_END_SUCCESS}
- *   <li>{@link #abort} marks the session as cancelled; subsequent sendPrompt calls for that id
- *       emit {@code SESSION_END_ERROR} immediately
+ *   <li>{@link #abort} marks the session as cancelled; subsequent sendPrompt calls for that id emit
+ *       {@code SESSION_END_ERROR} immediately
  * </ul>
  *
  * <p>Test customisation hooks:
@@ -45,8 +45,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <ul>
  *   <li>{@link #setEventSequence(List)} — replace the default token list with a custom event
  *       sequence (tool calls, permission requests, etc.)
- *   <li>{@link #failOnSessionId(String)} — make {@link #sendPrompt} emit
- *       {@code SESSION_END_ERROR} for a specific session id
+ *   <li>{@link #failOnSessionId(String)} — make {@link #sendPrompt} emit {@code SESSION_END_ERROR}
+ *       for a specific session id
  * </ul>
  */
 @Slf4j
@@ -56,7 +56,8 @@ public class MockAgentBackend implements AgentBackend {
 
     static {
         List<AgentBackendEvent> defaults = new ArrayList<>();
-        for (String tok : List.of("Hello", "!", " I", " am", " Loom", "'s", " mock", " agent", ".")) {
+        for (String tok :
+                List.of("Hello", "!", " I", " am", " Loom", "'s", " mock", " agent", ".")) {
             defaults.add(AgentBackendEvent.token(tok));
         }
         defaults.add(AgentBackendEvent.sessionEndSuccess());
@@ -79,10 +80,10 @@ public class MockAgentBackend implements AgentBackend {
     // ── configuration hooks ───────────────────────────────────────────────────
 
     /**
-     * Replace the default event sequence that {@link #sendPrompt} emits. The sequence must end
-     * with either {@link AgentBackendEvent#sessionEndSuccess()} or
-     * {@link AgentBackendEvent#sessionEndError(String)}; if it does not, a {@code
-     * SESSION_END_SUCCESS} is appended automatically.
+     * Replace the default event sequence that {@link #sendPrompt} emits. The sequence must end with
+     * either {@link AgentBackendEvent#sessionEndSuccess()} or {@link
+     * AgentBackendEvent#sessionEndError(String)}; if it does not, a {@code SESSION_END_SUCCESS} is
+     * appended automatically.
      *
      * @param events the ordered sequence to emit; must not be null or empty
      */
@@ -141,7 +142,13 @@ public class MockAgentBackend implements AgentBackend {
             }
         }
         if (!hasTerminal) {
-            subscriber.onEvent(AgentBackendEvent.sessionEndSuccess());
+            // Re-check abort: abort() may have been called after the last event was emitted
+            // but before we reach this implicit SESSION_END_SUCCESS.
+            if (abortedSessions.contains(sessionId)) {
+                subscriber.onEvent(AgentBackendEvent.sessionEndError("aborted"));
+            } else {
+                subscriber.onEvent(AgentBackendEvent.sessionEndSuccess());
+            }
         }
     }
 
@@ -175,7 +182,7 @@ public class MockAgentBackend implements AgentBackend {
      */
     public String getPersistedWorktreePath(String sessionId) {
         String value = persistedExecutions.get(sessionId);
-        if (value == null) return null;      // never called
+        if (value == null) return null; // never called
         return value.isEmpty() ? null : value; // null was passed as worktreePath
     }
 }

@@ -21,8 +21,8 @@ import lombok.Value;
 import java.util.Map;
 
 /**
- * A single raw event emitted by an {@link AgentBackend} implementation during a
- * {@link AgentBackend#sendPrompt} call.
+ * A single raw event emitted by an {@link AgentBackend} implementation during a {@link
+ * AgentBackend#sendPrompt} call.
  *
  * <p>Use the static factory methods to construct events, and {@link #getType()} to dispatch on
  * event kind.
@@ -48,31 +48,40 @@ public class AgentBackendEvent {
         SESSION_END_ERROR,
     }
 
-    Type type;
+    private Type type;
 
     /** Token text; non-null only for {@link Type#TOKEN}. */
-    String token;
+    private String token;
 
     /** Tool name; non-null for {@link Type#TOOL_CALL} and {@link Type#TOOL_RESULT}. */
-    String toolName;
+    private String toolName;
 
     /** Tool input; non-null for {@link Type#TOOL_CALL}. */
-    Map<String, Object> toolInput;
+    private Map<String, Object> toolInput;
 
     /** Tool result text; non-null for {@link Type#TOOL_RESULT}. */
-    String toolResult;
+    private String toolResult;
 
-    /** Permission request id; non-null for {@link Type#PERMISSION_REQUEST} and {@link Type#PERMISSION_RESOLVED}. */
-    String requestId;
+    /**
+     * Permission request id; non-null for {@link Type#PERMISSION_REQUEST} and {@link
+     * Type#PERMISSION_RESOLVED}.
+     */
+    private String requestId;
 
-    /** Human-readable description of the permission being requested; non-null for {@link Type#PERMISSION_REQUEST}. */
-    String permissionDescription;
+    /**
+     * Human-readable description of the permission being requested; non-null for {@link
+     * Type#PERMISSION_REQUEST}.
+     */
+    private String permissionDescription;
 
-    /** Permission decision ({@code "allow"} or {@code "deny"}); non-null for {@link Type#PERMISSION_RESOLVED}. */
-    String permissionDecision;
+    /**
+     * Permission decision ({@code "allow"} or {@code "deny"}); non-null for {@link
+     * Type#PERMISSION_RESOLVED}.
+     */
+    private String permissionDecision;
 
     /** Error message; non-null for {@link Type#SESSION_END_ERROR}. */
-    String errorMessage;
+    private String errorMessage;
 
     // ── static factory methods ────────────────────────────────────────────────
 
@@ -81,26 +90,40 @@ public class AgentBackendEvent {
     }
 
     public static AgentBackendEvent toolCall(String toolName, Map<String, Object> toolInput) {
-        return new AgentBackendEvent(Type.TOOL_CALL, null, toolName, toolInput, null, null, null, null, null);
+        return new AgentBackendEvent(
+                Type.TOOL_CALL, null, toolName, toolInput, null, null, null, null, null);
     }
 
     public static AgentBackendEvent toolResult(String toolName, String toolResult) {
-        return new AgentBackendEvent(Type.TOOL_RESULT, null, toolName, null, toolResult, null, null, null, null);
+        return new AgentBackendEvent(
+                Type.TOOL_RESULT, null, toolName, null, toolResult, null, null, null, null);
     }
 
     public static AgentBackendEvent permissionRequest(String requestId, String description) {
-        return new AgentBackendEvent(Type.PERMISSION_REQUEST, null, null, null, null, requestId, description, null, null);
+        return new AgentBackendEvent(
+                Type.PERMISSION_REQUEST,
+                null,
+                null,
+                null,
+                null,
+                requestId,
+                description,
+                null,
+                null);
     }
 
     public static AgentBackendEvent permissionResolved(String requestId, String decision) {
-        return new AgentBackendEvent(Type.PERMISSION_RESOLVED, null, null, null, null, requestId, null, decision, null);
+        return new AgentBackendEvent(
+                Type.PERMISSION_RESOLVED, null, null, null, null, requestId, null, decision, null);
     }
 
     public static AgentBackendEvent sessionEndSuccess() {
-        return new AgentBackendEvent(Type.SESSION_END_SUCCESS, null, null, null, null, null, null, null, null);
+        return new AgentBackendEvent(
+                Type.SESSION_END_SUCCESS, null, null, null, null, null, null, null, null);
     }
 
     public static AgentBackendEvent sessionEndError(String errorMessage) {
-        return new AgentBackendEvent(Type.SESSION_END_ERROR, null, null, null, null, null, null, null, errorMessage);
+        return new AgentBackendEvent(
+                Type.SESSION_END_ERROR, null, null, null, null, null, null, null, errorMessage);
     }
 }

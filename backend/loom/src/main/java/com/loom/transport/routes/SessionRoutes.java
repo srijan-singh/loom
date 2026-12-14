@@ -159,7 +159,10 @@ public class SessionRoutes {
                     }
                     boolean resolved = permissionStore.resolve(requestId, PermissionDecision.ALLOW);
                     if (!resolved) {
-                        ctx.status(404).json(RouteHelper.error("permission request not found: " + requestId));
+                        ctx.status(404)
+                                .json(
+                                        RouteHelper.error(
+                                                "permission request not found: " + requestId));
                         return;
                     }
                     ctx.status(200).json(Map.of("status", "allowed", "requestId", requestId));
@@ -177,7 +180,10 @@ public class SessionRoutes {
                     }
                     boolean resolved = permissionStore.resolve(requestId, PermissionDecision.DENY);
                     if (!resolved) {
-                        ctx.status(404).json(RouteHelper.error("permission request not found: " + requestId));
+                        ctx.status(404)
+                                .json(
+                                        RouteHelper.error(
+                                                "permission request not found: " + requestId));
                         return;
                     }
                     ctx.status(200).json(Map.of("status", "denied", "requestId", requestId));

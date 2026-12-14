@@ -27,23 +27,23 @@ import java.util.List;
 public class AgentSessionRequest {
 
     /** Loom agent definition id (for logging / auditing). */
-    String agentId;
+    private String agentId;
 
     /**
      * System prompt / skill content that describes what the agent should do. May be {@code null} if
      * no skill is attached to the agent.
      */
-    String skillContent;
+    private String skillContent;
 
     /**
      * MCP server ids the agent is allowed to call. The backend restricts tool access to servers in
      * this list.
      */
-    List<String> allowedMcpIds;
+    private List<String> allowedMcpIds;
 
     /**
      * Absolute path of the git worktree allocated for this node execution, or {@code null} for
      * sequential (chain) nodes that share the main working directory.
      */
-    String worktreePath;
+    private String worktreePath;
 }

@@ -196,7 +196,9 @@ jobs:
       - name: Boot loom-engine.jar
         working-directory: ${{ github.workspace }}
         run: |
-          java -jar dist/loom-engine.jar > /tmp/loom.log 2>&1 &
+          java -jar dist/loom-engine.jar \
+            --agent-type opencode --agent-path opencode --verify-agent \
+            > /tmp/loom.log 2>&1 &
           echo "LOOM_ENGINE_PID=$!" >> $GITHUB_ENV
 
       - name: Wait for loom-engine and capture port + token

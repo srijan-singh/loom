@@ -21,7 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
-import com.loom.engine.agent.AcpAgentBackend;
+import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.llm.LLMGateway;
@@ -40,7 +40,6 @@ import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.LocalServer;
 import com.loom.transport.SSEManager;
-import com.loom.transport.routes.AgentTestRoutes;
 
 @Slf4j
 // Main is the composition root: it instantiates every repository by design.
@@ -114,8 +113,14 @@ public class Main {
                         workspaceRepo,
                         graphResolver,
                         llmConnectionRepo);
-        localServer.withAgentTestRoutes(
-                new AgentTestRoutes(AcpAgentBackend::forAgent, agentType, agentPath));
+
+        // Coding agent: connect in the background; progress is reported on /health.
+        if (agentType != null || agentPath != null) {
+            AgentConnection agentConnection = AgentConnection.create(agentType, agentPath);
+            Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
+            localServer.withAgentConnection(agentConnection);
+            agentConnection.start(hasFlag(args, "--verify-agent"));
+        }
 
         localServer.start(port);
         // Announce both port and token on stdout so the Flutter shell can read them.
@@ -123,6 +128,15 @@ public class Main {
         System.out.println("LOOM_PORT=" + port);
         System.out.println("LOOM_TOKEN=" + token);
         System.out.flush();
+    }
+
+    private static boolean hasFlag(String[] args, String flag) {
+        for (String arg : args) {
+            if (flag.equals(arg)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Returns the value following {@code flag} in {@code args}, or {@code null} if absent. */

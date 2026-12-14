@@ -208,13 +208,13 @@ public interface AgentBackend {
 
 `NodeRunner` calls `abort(backendSessionId)` on timeout before cancelling the future, so the backend has a chance to clean up. `PermissionStore` holds a `CompletableFuture<PermissionDecision>` per request id; the HTTP routes `POST /sessions/:id/permissions/:requestId/allow` and `.../deny` resolve it, unblocking the agent thread.
 
-`MockAgentBackend` replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
+`MockAgentBackend` (test sources only) replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
 
 `WorktreeManager` provides per-node git worktree isolation for parallel SUPERVISOR worker nodes: `create(nodeId, executionId)` runs `git worktree add` via `ProcessBuilder`; `cleanup()` runs `git worktree remove --force`.
 
 **Deferred (pending spike result, issue #1 comment):**
 - Removal of `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`
-- ~~Choice of first real adapter~~ — **resolved: `AcpAgentBackend`.** One adapter covers every agent the onboarding screen offers; `OpencodeAgentBackend` would cover only opencode. Verified end to end against `opencode acp` with a local Ollama model (`AgentIntegrationBVT`); the Claude Code and Codex launch commands (`npx` ACP adapters) are not yet verified.
+- ~~Choice of first real adapter~~ — **resolved: `AcpAgentBackend`.** One adapter covers every agent the onboarding screen offers; `OpencodeAgentBackend` would cover only opencode. The engine owns one long-lived `AcpAgentBackend` (`AgentConnection`), initialized at startup from `--agent-type` / `--agent-path` and reported on `GET /health`; `--verify-agent` additionally requires a real model answer (used once during onboarding). Verified end to end against `opencode acp` with a local Ollama model (`AgentIntegrationBVT`); the Claude Code and Codex launch commands (`npx` ACP adapters) are not yet verified.
 
 **Consequences**
 - `AgentBackend` is the only execution API `NodeRunner` needs; it carries no knowledge of LLMs, tool schemas, or conversation history.

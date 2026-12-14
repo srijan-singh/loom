@@ -21,7 +21,7 @@ import io.javalin.http.UnauthorizedResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import com.loom.engine.WorkflowEngine;
-import com.loom.engine.agent.AcpAgentBackend;
+import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.AgentRuntime;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.repository.AgentExecutionRepository;
@@ -33,7 +33,6 @@ import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.routes.AgentRoutes;
-import com.loom.transport.routes.AgentTestRoutes;
 import com.loom.transport.routes.LLMRoutes;
 import com.loom.transport.routes.MCPRoutes;
 import com.loom.transport.routes.SessionRoutes;
@@ -73,8 +72,7 @@ public class LocalServer {
     private final WorkspaceRepository workspaceRepository;
     private final GraphResolver graphResolver;
     private final LLMConnectionRepository llmConnectionRepository;
-    private AgentTestRoutes agentTestRoutes =
-            new AgentTestRoutes(AcpAgentBackend::forAgent, null, null);
+    private AgentConnection agentConnection;
     private Javalin app;
 
     public LocalServer(
@@ -106,9 +104,12 @@ public class LocalServer {
         this.llmConnectionRepository = llmConnectionRepository;
     }
 
-    /** Overrides the default {@code POST /agent/test} handler. Call before {@link #start}. */
-    public LocalServer withAgentTestRoutes(AgentTestRoutes routes) {
-        this.agentTestRoutes = routes;
+    /**
+     * Reports the coding-agent connection on {@code GET /health}. Optional; call before {@link
+     * #start}.
+     */
+    public LocalServer withAgentConnection(AgentConnection connection) {
+        this.agentConnection = connection;
         return this;
     }
 
@@ -155,9 +156,17 @@ public class LocalServer {
                                             });
                                     config.routes.get(
                                             "/health",
-                                            ctx -> ctx.json(java.util.Map.of("status", "ok")));
+                                            ctx -> {
+                                                var body =
+                                                        new java.util.LinkedHashMap<
+                                                                String, Object>();
+                                                body.put("status", "ok");
+                                                if (agentConnection != null) {
+                                                    body.put("agent", agentConnection.status());
+                                                }
+                                                ctx.json(body);
+                                            });
                                     agentRoutes.register(config.routes);
-                                    agentTestRoutes.register(config.routes);
                                     workflowRoutes.register(config.routes);
                                     skillRoutes.register(config.routes);
                                     mcpRoutes.register(config.routes);

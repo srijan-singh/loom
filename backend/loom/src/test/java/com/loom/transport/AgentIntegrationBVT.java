@@ -29,15 +29,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 
 /**
- * Live check of {@code POST /agent/test}: a real opencode installation prompting a real Ollama
- * model through the running engine. CI installs opencode and pulls the model (see the integration
- * job); locally, point {@code OPENCODE_CONFIG} at a config that uses the Ollama provider.
+ * Live check of the engine's agent initialization: the engine must have been booted with {@code
+ * --agent-type opencode --agent-path opencode --verify-agent}, so that a real opencode talks to a
+ * real Ollama model over ACP. CI installs opencode and pulls the model (see the integration job);
+ * locally, point {@code OPENCODE_CONFIG} at a config that uses the Ollama provider.
  */
 @Tag("integration")
-@DisplayName("Agent Integration BVT: opencode + Ollama through POST /agent/test")
+@DisplayName("Agent Integration BVT: opencode + Ollama over ACP, reported on /health")
 class AgentIntegrationBVT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Duration CONNECT_TIMEOUT = Duration.ofMinutes(4);
 
     private static String baseUrl;
     private static String token;
@@ -53,26 +55,30 @@ class AgentIntegrationBVT {
                 !token.isBlank(), "loom.integration.token not set — skipping integration tests");
     }
 
-    @Test
-    @DisplayName("opencode answers a prompt via the local model → ok with version")
-    void opencodeRoundTrip() throws Exception {
+    private static JsonNode agentStatus() throws Exception {
         HttpResponse<String> resp =
                 HttpClient.newHttpClient()
                         .send(
                                 HttpRequest.newBuilder()
-                                        .uri(URI.create(baseUrl + "/agent/test"))
-                                        .timeout(Duration.ofSeconds(240))
-                                        .header("Content-Type", "application/json")
+                                        .uri(URI.create(baseUrl + "/health"))
                                         .header("X-Loom-Token", token)
-                                        .POST(
-                                                HttpRequest.BodyPublishers.ofString(
-                                                        "{\"agentType\":\"opencode\","
-                                                                + "\"agentPath\":\"opencode\"}"))
+                                        .GET()
                                         .build(),
                                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, resp.statusCode());
-        JsonNode json = MAPPER.readTree(resp.body());
-        assertTrue(json.get("ok").asBoolean(), resp.body());
-        assertFalse(json.get("version").asText().isBlank());
+        return MAPPER.readTree(resp.body()).path("agent");
+    }
+
+    @Test
+    @DisplayName("engine connects to opencode and verifies a real model answer")
+    void opencodeConnected() throws Exception {
+        long deadline = System.nanoTime() + CONNECT_TIMEOUT.toNanos();
+        JsonNode agent = agentStatus();
+        while ("connecting".equals(agent.path("state").asText()) && System.nanoTime() < deadline) {
+            Thread.sleep(1000);
+            agent = agentStatus();
+        }
+        assertEquals("connected", agent.path("state").asText(), agent.toString());
+        assertFalse(agent.path("version").asText().isBlank());
     }
 }

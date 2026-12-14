@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:loom_ui/models/agent_config.dart';
+
 /// Manages the Java engine subprocess lifecycle.
 ///
 /// Launches the JAR, parses LOOM_PORT and LOOM_TOKEN from the process stdout,
@@ -56,7 +58,10 @@ class EngineProcessService {
   ///
   /// Resolves once LOOM_PORT and LOOM_TOKEN have been read from stdout.
   /// All stdout and stderr lines are written to [logPath] in real time.
-  Future<void> start(String jarPath) async {
+  ///
+  /// When [agent] is given, it is passed to the engine as `--agent-type` and
+  /// `--agent-path`.
+  Future<void> start(String jarPath, {AgentConfig? agent}) async {
     if (_process != null) return;
 
     final resolved = resolveJarPath(jarPath);
@@ -69,7 +74,11 @@ class EngineProcessService {
       throw FileSystemException('JAR not found', resolved);
     }
 
-    _process = await Process.start('java', ['-jar', resolved]);
+    _process = await Process.start('java', [
+      '-jar',
+      resolved,
+      if (agent != null) ...['--agent-type', agent.type, '--agent-path', agent.path],
+    ]);
 
     final portCompleter = Completer<String>();
     final tokenCompleter = Completer<String>();

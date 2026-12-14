@@ -1,3 +1,4 @@
+import 'package:loom_ui/models/agent_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Manages local persistence for app flags.
@@ -7,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// non-sensitive onboarding state.
 class StorageService {
   static const _keyOnboardingDone = 'loom_onboarding_done';
+  static const _keyAgentType = 'loom_agent_type';
+  static const _keyAgentPath = 'loom_agent_path';
 
   final SharedPreferences _prefs;
 
@@ -22,5 +25,21 @@ class StorageService {
 
   Future<void> resetOnboarding() async {
     await _prefs.setBool(_keyOnboardingDone, false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Selected coding agent (non-sensitive)
+  // ---------------------------------------------------------------------------
+
+  AgentConfig? loadAgentConfig() {
+    final type = _prefs.getString(_keyAgentType);
+    final path = _prefs.getString(_keyAgentPath);
+    if (type == null || path == null) return null;
+    return AgentConfig(type: type, path: path);
+  }
+
+  Future<void> saveAgentConfig(AgentConfig config) async {
+    await _prefs.setString(_keyAgentType, config.type);
+    await _prefs.setString(_keyAgentPath, config.path);
   }
 }

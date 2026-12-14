@@ -15,6 +15,15 @@ class LlmTestException implements Exception {
   const LlmTestException(this.failure, {this.message});
 }
 
+class AgentTestException implements Exception {
+  /// Human-readable reason the agent check failed.
+  final String message;
+  const AgentTestException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 enum EngineState { starting, running, unreachable }
 
 /// Thin Dio wrapper that injects the per-launch token on every request.
@@ -203,6 +212,33 @@ class ApiClient {
       );
     } catch (_) {
       throw const LlmTestException(LlmTestFailure.unreachable);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agent
+  // ---------------------------------------------------------------------------
+
+  /// POST /agent/test — verifies the agent can run. Returns its version string.
+  ///
+  /// The backend always returns HTTP 200; throws [AgentTestException] on
+  /// `{ok:false}` or when the engine cannot be reached.
+  Future<String> testAgent({
+    required String agentType,
+    required String agentPath,
+  }) async {
+    try {
+      final resp = await post('/agent/test', data: {
+        'agentType': agentType,
+        'agentPath': agentPath,
+      }) as Map<String, dynamic>;
+      if (resp['ok'] != true) {
+        throw AgentTestException(
+            (resp['error'] as String?) ?? 'The agent did not respond.');
+      }
+      return (resp['version'] as String?) ?? 'unknown';
+    } on DioException {
+      throw const AgentTestException('Could not reach the Loom engine.');
     }
   }
 }

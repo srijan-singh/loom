@@ -46,7 +46,7 @@ jobs:
 
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-report
           path: backend/loom/build/reports/tests/test/
@@ -59,7 +59,7 @@ jobs:
         run: ./gradlew shadowJar --no-daemon
 
       - name: Upload JAR (staging)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: loom-engine-staging
           path: backend/loom/build/libs/loom-engine.jar
@@ -106,7 +106,7 @@ jobs:
           path: dist/
 
       - name: Upload JAR (release artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: loom-engine
           path: dist/loom-engine.jar
@@ -240,7 +240,7 @@ jobs:
 
       - name: Upload integration test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: integration-test-report
           path: backend/loom/build/reports/tests/integrationTest/
@@ -360,7 +360,7 @@ jobs:
 
       - name: Upload flutter-boot test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: flutter-boot-test-report
           path: frontend/build/flutter_test/

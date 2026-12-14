@@ -189,11 +189,12 @@ public class AgentConnection implements AutoCloseable {
 
     /** Snapshot for {@code GET /health}: {@code state}, plus {@code version} or {@code error}. */
     public Map<String, Object> status() {
+        State observed = state; // one read, so the payload matches the reported state
         Map<String, Object> status = new LinkedHashMap<>();
-        status.put("state", state.name().toLowerCase(Locale.ROOT));
-        if (state == State.CONNECTED) {
+        status.put("state", observed.name().toLowerCase(Locale.ROOT));
+        if (observed == State.CONNECTED) {
             status.put("version", version);
-        } else if (state == State.FAILED) {
+        } else if (observed == State.FAILED) {
             status.put("error", error);
         }
         return status;

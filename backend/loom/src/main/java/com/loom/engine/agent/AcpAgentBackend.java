@@ -209,8 +209,22 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             if (client != ended) {
                 return; // closed on purpose, or already replaced
             }
-            client = null;
+            client = null; // cleared before closing so this is not mistaken for a close() again
         }
+        // Release the dead client's resources, off the transport callback and the monitor.
+        Thread cleanup =
+                new Thread(
+                        () -> {
+                            try {
+                                ended.close();
+                            } catch (RuntimeException e) {
+                                log.debug(
+                                        "Closing the exited ACP client failed: {}", e.getMessage());
+                            }
+                        },
+                        "acp-client-cleanup");
+        cleanup.setDaemon(true);
+        cleanup.start();
         log.warn("ACP agent '{}' exited unexpectedly: {}", launch.getCommand(), detail);
         terminationListener.accept(
                 detail == null

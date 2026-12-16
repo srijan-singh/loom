@@ -36,6 +36,7 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
   DetectedAgent? _otherResult;
   bool _otherPending = false;
   bool _saveFailed = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -106,9 +107,14 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
 
   Future<void> _connect() async {
     final config = _config;
-    if (config == null) return;
-    final saved =
-        await ref.read(storageServiceProvider).saveAgentConfig(config);
+    if (config == null || _saving) return;
+    _saving = true;
+    final bool saved;
+    try {
+      saved = await ref.read(storageServiceProvider).saveAgentConfig(config);
+    } finally {
+      _saving = false;
+    }
     if (!mounted) return;
     if (!saved) {
       setState(() => _saveFailed = true);

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:loom_ui/models/agent_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// non-sensitive onboarding state.
 class StorageService {
   static const _keyOnboardingDone = 'loom_onboarding_done';
+  static const _keyAgent = 'loom_agent';
+  // Legacy: type and path were stored under separate keys.
   static const _keyAgentType = 'loom_agent_type';
   static const _keyAgentPath = 'loom_agent_path';
 
@@ -31,27 +35,38 @@ class StorageService {
   // Selected coding agent (non-sensitive)
   // ---------------------------------------------------------------------------
 
+  /// Loads the saved selection. Type and path live in one preference value so
+  /// they can never be read as a mismatched pair; selections saved under the
+  /// legacy separate keys are still honoured until the next save.
   AgentConfig? loadAgentConfig() {
+    final combined = _prefs.getString(_keyAgent);
+    if (combined != null) {
+      try {
+        final json = jsonDecode(combined);
+        if (json is Map && json['type'] is String && json['path'] is String) {
+          return AgentConfig(
+              type: json['type'] as String, path: json['path'] as String);
+        }
+      } on FormatException {
+        // Corrupt value: treat as no selection.
+      }
+      return null;
+    }
     final type = _prefs.getString(_keyAgentType);
     final path = _prefs.getString(_keyAgentPath);
     if (type == null || path == null) return null;
     return AgentConfig(type: type, path: path);
   }
 
-  /// Persists [config]. Returns `false` (leaving any previously saved
-  /// selection in place) if either write fails.
+  /// Persists [config] in a single write. Returns `false` (leaving any
+  /// previously saved selection in place) if the write fails.
   Future<bool> saveAgentConfig(AgentConfig config) async {
-    final previous = loadAgentConfig();
-    final ok = await _prefs.setString(_keyAgentType, config.type) &&
-        await _prefs.setString(_keyAgentPath, config.path);
-    if (ok) return true;
-    if (previous == null) {
-      await _prefs.remove(_keyAgentType);
-      await _prefs.remove(_keyAgentPath);
-    } else {
-      await _prefs.setString(_keyAgentType, previous.type);
-      await _prefs.setString(_keyAgentPath, previous.path);
-    }
-    return false;
+    final ok = await _prefs.setString(
+        _keyAgent, jsonEncode({'type': config.type, 'path': config.path}));
+    if (!ok) return false;
+    // The combined value now takes precedence; drop the legacy keys.
+    await _prefs.remove(_keyAgentType);
+    await _prefs.remove(_keyAgentPath);
+    return true;
   }
 }

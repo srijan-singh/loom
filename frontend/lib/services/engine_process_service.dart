@@ -16,6 +16,10 @@ class EngineProcessService {
   static const _startupTimeout = Duration(seconds: 30);
 
   Process? _process;
+
+  /// A process that [dispose] has signalled but whose exit is not yet
+  /// confirmed. No new engine is launched until it has exited.
+  Process? _stopping;
   String? _port;
   String? _token;
   String? _logPath;
@@ -86,6 +90,7 @@ class EngineProcessService {
     bool verifyAgent = false,
   }) async {
     if (_process != null) return;
+    await _awaitStopped();
     _jarPath = jarPath;
 
     final resolved = resolveJarPath(jarPath);
@@ -164,23 +169,38 @@ class EngineProcessService {
         if (jarPath == null) {
           throw StateError('Engine was never started');
         }
-        final old = _process;
         dispose();
-        if (old != null && !await _exited(old, const Duration(seconds: 10))) {
-          old.kill(ProcessSignal.sigkill);
-          if (!await _exited(old, const Duration(seconds: 5))) {
-            throw StateError('The previous engine did not exit.');
-          }
-        }
         await _start(jarPath, agent: agent, verifyAgent: verifyAgent);
       });
+
+  /// Waits for the process being stopped by [dispose] to exit, killing it if
+  /// needed. The handle is kept until the exit is confirmed, so a failed
+  /// attempt can be retried.
+  Future<void> _awaitStopped() async {
+    final old = _stopping;
+    if (old == null) return;
+    if (!await _exited(old, const Duration(seconds: 10))) {
+      old.kill(ProcessSignal.sigkill);
+      if (!await _exited(old, const Duration(seconds: 5))) {
+        throw StateError('The previous engine did not exit.');
+      }
+    }
+    if (identical(_stopping, old)) _stopping = null;
+  }
 
   Future<bool> _exited(Process process, Duration timeout) => process.exitCode
       .then((_) => true)
       .timeout(timeout, onTimeout: () => false);
 
   void dispose() {
-    _process?.kill();
+    final process = _process;
+    if (process != null) {
+      _stopping = process;
+      process.kill();
+      process.exitCode.then((_) {
+        if (identical(_stopping, process)) _stopping = null;
+      });
+    }
     _process = null;
     _port = null;
     _token = null;

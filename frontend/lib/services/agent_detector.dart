@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 /// A coding agent Loom knows how to look for on the user's machine.
@@ -51,8 +50,11 @@ String loginShell() {
   return '/bin/sh';
 }
 
-/// Runs [executable] and kills it if it outlives [timeout], throwing
-/// [TimeoutException]. On Windows the whole process tree is killed.
+/// Runs [executable] and throws [TimeoutException] if it has not exited, with
+/// both output streams fully read, within [timeout]. Output is decoded with
+/// [systemEncoding], like [Process.run]. On timeout (or any failure) the
+/// process is killed, the output readers are cancelled, and on Windows the
+/// whole process tree is killed.
 Future<ProcessResult> runWithTimeout(
   String executable,
   List<String> arguments, {
@@ -60,18 +62,38 @@ Future<ProcessResult> runWithTimeout(
 }) async {
   final process = await Process.start(executable, arguments,
       runInShell: Platform.isWindows);
-  final stdout = utf8.decodeStream(process.stdout);
-  final stderr = utf8.decodeStream(process.stderr);
+  final subscriptions = <StreamSubscription<String>>[];
+  Future<String> read(Stream<List<int>> stream) {
+    final buffer = StringBuffer();
+    final done = Completer<String>();
+    subscriptions.add(stream.transform(systemEncoding.decoder).listen(
+          buffer.write,
+          onDone: () => done.complete(buffer.toString()),
+          onError: done.completeError,
+          cancelOnError: true,
+        ));
+    return done.future;
+  }
+
   try {
-    final code = await process.exitCode.timeout(timeout);
-    return ProcessResult(process.pid, code, await stdout, await stderr);
-  } on TimeoutException {
+    final results = await Future.wait<Object>([
+      process.exitCode,
+      read(process.stdout),
+      read(process.stderr),
+    ]).timeout(timeout);
+    return ProcessResult(
+        process.pid, results[0] as int, results[1], results[2]);
+  } on Object {
     if (Platform.isWindows) {
       await Process.run('taskkill', ['/T', '/F', '/PID', '${process.pid}']);
     } else {
       process.kill(ProcessSignal.sigkill);
     }
     rethrow;
+  } finally {
+    for (final s in subscriptions) {
+      unawaited(s.cancel());
+    }
   }
 }
 
@@ -93,6 +115,8 @@ Future<String?> loginShellPath() async {
   } on TimeoutException {
     return null;
   } on ProcessException {
+    return null;
+  } on FormatException {
     return null;
   }
   return null;
@@ -151,6 +175,8 @@ class AgentDetector {
     } on TimeoutException {
       return null;
     } on ProcessException {
+      return null;
+    } on FormatException {
       return null;
     }
   }

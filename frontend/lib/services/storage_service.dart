@@ -25,6 +25,13 @@ class StorageService {
 
   bool isOnboardingComplete() => _prefs.getBool(_keyOnboardingDone) ?? false;
 
+  /// Onboarding finished *and* a coding agent is configured. A completed flag
+  /// from before agent setup existed does not count, so those installs are
+  /// sent through agent setup (existing LLM connections live in the backend
+  /// and are untouched).
+  bool isAgentSetupComplete() =>
+      isOnboardingComplete() && loadAgentConfig() != null;
+
   Future<void> completeOnboarding() => _prefs.setBool(_keyOnboardingDone, true);
 
   Future<void> resetOnboarding() async {

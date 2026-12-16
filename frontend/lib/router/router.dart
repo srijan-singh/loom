@@ -42,7 +42,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: Routes.dashboard,
     redirect: (context, state) {
-      final onboarded = storage.isOnboardingComplete();
+      final onboarded = storage.isAgentSetupComplete();
       final inOnboarding = state.uri.path.startsWith('/onboarding');
 
       if (!onboarded && !inOnboarding) {

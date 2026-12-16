@@ -100,7 +100,7 @@ jobs:
 
     steps:
       - name: Download JAR from build job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loom-engine-staging
           path: dist/
@@ -133,7 +133,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Download shadow JAR
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loom-engine-staging
           # Artifact lands at $GITHUB_WORKSPACE/dist/ (repo root), not backend/loom/dist/.
@@ -143,7 +143,11 @@ jobs:
 
       - name: Install Ollama
         working-directory: ${{ github.workspace }}
-        run: curl -fsSL https://ollama.com/install.sh | sh
+        # install.sh falls back to a .tgz (now 404) when its .tar.zst HEAD probe fails
+        # transiently; fetch the .tar.zst directly with retries instead.
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors https://ollama.com/download/ollama-linux-amd64.tar.zst \
+            | zstd -d | sudo tar -xf - -C /usr/local
 
       - name: Cache Ollama model
         uses: actions/cache@v6
@@ -271,14 +275,18 @@ jobs:
           cache: true
 
       - name: Download shadow JAR
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loom-engine-staging
           path: ${{ github.workspace }}/dist/
 
       - name: Install Ollama
         working-directory: ${{ github.workspace }}
-        run: curl -fsSL https://ollama.com/install.sh | sh
+        # install.sh falls back to a .tgz (now 404) when its .tar.zst HEAD probe fails
+        # transiently; fetch the .tar.zst directly with retries instead.
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors https://ollama.com/download/ollama-linux-amd64.tar.zst \
+            | zstd -d | sudo tar -xf - -C /usr/local
 
       - name: Cache Ollama model
         uses: actions/cache@v6

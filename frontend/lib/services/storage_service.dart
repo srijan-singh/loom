@@ -38,8 +38,20 @@ class StorageService {
     return AgentConfig(type: type, path: path);
   }
 
-  Future<void> saveAgentConfig(AgentConfig config) async {
-    await _prefs.setString(_keyAgentType, config.type);
-    await _prefs.setString(_keyAgentPath, config.path);
+  /// Persists [config]. Returns `false` (leaving any previously saved
+  /// selection in place) if either write fails.
+  Future<bool> saveAgentConfig(AgentConfig config) async {
+    final previous = loadAgentConfig();
+    final ok = await _prefs.setString(_keyAgentType, config.type) &&
+        await _prefs.setString(_keyAgentPath, config.path);
+    if (ok) return true;
+    if (previous == null) {
+      await _prefs.remove(_keyAgentType);
+      await _prefs.remove(_keyAgentPath);
+    } else {
+      await _prefs.setString(_keyAgentType, previous.type);
+      await _prefs.setString(_keyAgentPath, previous.path);
+    }
+    return false;
   }
 }

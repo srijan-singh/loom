@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 /// A coding agent Loom knows how to look for on the user's machine.
@@ -33,19 +34,82 @@ class DetectedAgent {
 typedef ProcessRunner = Future<ProcessResult> Function(
     String executable, List<String> arguments);
 
+/// Marks the resolved-path line in probe output, so anything a login profile
+/// prints beforehand cannot be mistaken for the path.
+const _pathMarker = 'LOOM_AGENT_PATH=';
+
+/// Marks the PATH line printed by [loginShellPath].
+const _envPathMarker = 'LOOM_LOGIN_PATH=';
+
+/// Shell used to load the user's login profile. zsh matters on macOS, where
+/// `/bin/sh -l` does not read `~/.zprofile`.
+String loginShell() {
+  final shell = Platform.environment['SHELL'];
+  if (shell != null && (shell.endsWith('/zsh') || shell.endsWith('/bash'))) {
+    return shell;
+  }
+  return '/bin/sh';
+}
+
+/// Runs [executable] and kills it if it outlives [timeout], throwing
+/// [TimeoutException]. On Windows the whole process tree is killed.
+Future<ProcessResult> runWithTimeout(
+  String executable,
+  List<String> arguments, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final process = await Process.start(executable, arguments,
+      runInShell: Platform.isWindows);
+  final stdout = utf8.decodeStream(process.stdout);
+  final stderr = utf8.decodeStream(process.stderr);
+  try {
+    final code = await process.exitCode.timeout(timeout);
+    return ProcessResult(process.pid, code, await stdout, await stderr);
+  } on TimeoutException {
+    if (Platform.isWindows) {
+      await Process.run('taskkill', ['/T', '/F', '/PID', '${process.pid}']);
+    } else {
+      process.kill(ProcessSignal.sigkill);
+    }
+    rethrow;
+  }
+}
+
+/// PATH as seen by the user's login shell, or `null` if it cannot be read.
+/// Lets processes spawned from a Finder-launched app find tools such as
+/// `java`, `node` and `npx`.
+Future<String?> loginShellPath() async {
+  if (Platform.isWindows) return null;
+  try {
+    final result = await runWithTimeout(
+        loginShell(), ['-lc', 'printf "\\n$_envPathMarker%s\\n" "\$PATH"']);
+    if (result.exitCode != 0) return null;
+    for (final line in result.stdout.toString().split('\n')) {
+      if (line.startsWith(_envPathMarker)) {
+        final path = line.substring(_envPathMarker.length).trim();
+        return path.isEmpty ? null : path;
+      }
+    }
+  } on TimeoutException {
+    return null;
+  } on ProcessException {
+    return null;
+  }
+  return null;
+}
+
 /// Probes for an agent executable by running `<binary> --version`.
 ///
 /// On macOS/Linux the probe runs through a login shell so that PATH entries
 /// added by the user's profile are visible even when Loom is launched from
 /// Finder / a desktop launcher (which only provides a minimal PATH).
 class AgentDetector {
-  static const _timeout = Duration(seconds: 10);
-
   final ProcessRunner _run;
   final bool _windows;
+  final String? shell;
 
-  AgentDetector({ProcessRunner? runner, bool? isWindows})
-      : _run = runner ?? ((exe, args) => Process.run(exe, args, runInShell: Platform.isWindows)),
+  AgentDetector({ProcessRunner? runner, bool? isWindows, this.shell})
+      : _run = runner ?? runWithTimeout,
         _windows = isWindows ?? Platform.isWindows;
 
   /// Returns the detected agent, or `null` if [binary] cannot be found or
@@ -56,14 +120,16 @@ class AgentDetector {
     try {
       final ProcessResult result;
       if (_windows) {
-        result = await _run(trimmed, ['--version']).timeout(_timeout);
+        result = await _run(trimmed, ['--version']);
       } else {
-        // $0 carries the binary so no quoting/injection is needed.
-        result = await _run('/bin/sh', [
+        // $0 carries the binary so no quoting/injection is needed. `exec`
+        // replaces the shell with the agent so a timeout kill reaches it.
+        result = await _run(shell ?? loginShell(), [
           '-lc',
-          'p=\$(command -v "\$0") || exit 1; echo "\$p"; "\$p" --version',
+          'p=\$(command -v "\$0") || exit 1; '
+              'printf "\\n$_pathMarker%s\\n" "\$p"; exec "\$p" --version',
           trimmed,
-        ]).timeout(_timeout);
+        ]);
       }
       if (result.exitCode != 0) return null;
       final lines = result.stdout
@@ -77,8 +143,11 @@ class AgentDetector {
             ? null
             : DetectedAgent(path: trimmed, version: lines.first);
       }
-      if (lines.length < 2) return null;
-      return DetectedAgent(path: lines[0], version: lines[1]);
+      final i = lines.indexWhere((l) => l.startsWith(_pathMarker));
+      if (i < 0 || i + 1 >= lines.length) return null;
+      final path = lines[i].substring(_pathMarker.length).trim();
+      if (path.isEmpty) return null;
+      return DetectedAgent(path: path, version: lines[i + 1]);
     } on TimeoutException {
       return null;
     } on ProcessException {

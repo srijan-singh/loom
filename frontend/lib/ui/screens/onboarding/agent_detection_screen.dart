@@ -35,6 +35,7 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
   String? _selected;
   DetectedAgent? _otherResult;
   bool _otherPending = false;
+  bool _saveFailed = false;
 
   @override
   void initState() {
@@ -82,10 +83,22 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
     });
   }
 
+  /// A manually entered executable named like a supported agent that honours a
+  /// custom path (OpenCode) keeps that type; anything else is assumed to speak
+  /// ACP on stdio with no arguments.
+  static String _typeForPath(String path) {
+    final name = path
+        .split(RegExp(r'[\\/]'))
+        .last
+        .toLowerCase()
+        .replaceFirst(RegExp(r'\.(exe|cmd|bat)$'), '');
+    return name == 'opencode' ? 'opencode' : otherAgentId;
+  }
+
   AgentConfig? get _config {
     if (_selected == otherAgentId) {
       final r = _otherResult;
-      return r == null ? null : AgentConfig(type: otherAgentId, path: r.path);
+      return r == null ? null : AgentConfig(type: _typeForPath(r.path), path: r.path);
     }
     final r = _results[_selected];
     return r == null ? null : AgentConfig(type: _selected!, path: r.path);
@@ -94,8 +107,13 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
   Future<void> _connect() async {
     final config = _config;
     if (config == null) return;
-    await ref.read(storageServiceProvider).saveAgentConfig(config);
+    final saved =
+        await ref.read(storageServiceProvider).saveAgentConfig(config);
     if (!mounted) return;
+    if (!saved) {
+      setState(() => _saveFailed = true);
+      return;
+    }
     context.go(Routes.onboardingAgentTest);
   }
 
@@ -199,10 +217,15 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
                                 TextStyle(fontSize: 12, color: colors.danger)),
                     ],
                     const SizedBox(height: 24),
+                    if (_saveFailed) ...[
+                      Text('Could not save your selection. Try again.',
+                          style: TextStyle(fontSize: 12, color: colors.danger)),
+                      const SizedBox(height: 8),
+                    ],
                     SizedBox(
                       width: double.infinity,
                       child: LoomButton(
-                        label: 'Connect',
+                        label: _saveFailed ? 'Retry' : 'Connect',
                         onPressed: canConnect ? _connect : null,
                       ),
                     ),

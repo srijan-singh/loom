@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:loom_ui/models/agent_config.dart';
+import 'package:loom_ui/services/agent_detector.dart';
 
 /// Manages the Java engine subprocess lifecycle.
 ///
@@ -20,6 +21,7 @@ class EngineProcessService {
   String? _logPath;
   String? _jarPath;
   bool _startFailed = false;
+  Future<void> _queue = Future.value();
 
   String? get port => _port;
   String? get token => _token;
@@ -67,6 +69,21 @@ class EngineProcessService {
     String jarPath, {
     AgentConfig? agent,
     bool verifyAgent = false,
+  }) =>
+      _serialize(() => _start(jarPath, agent: agent, verifyAgent: verifyAgent));
+
+  /// Chains [op] after any start/restart already in flight, so launches never
+  /// overlap and a superseded launch cannot publish its port/token late.
+  Future<void> _serialize(Future<void> Function() op) {
+    final run = _queue.then((_) => op());
+    _queue = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> _start(
+    String jarPath, {
+    AgentConfig? agent,
+    bool verifyAgent = false,
   }) async {
     if (_process != null) return;
     _jarPath = jarPath;
@@ -81,12 +98,19 @@ class EngineProcessService {
       throw FileSystemException('JAR not found', resolved);
     }
 
-    _process = await Process.start('java', [
-      '-jar',
-      resolved,
-      if (agent != null) ...['--agent-type', agent.type, '--agent-path', agent.path],
-      if (agent != null && verifyAgent) '--verify-agent',
-    ]);
+    // A Finder-launched app has a minimal PATH; the agent adapters (npx/node)
+    // and java live in directories added by the user's login profile.
+    final loginPath = agent == null ? null : await loginShellPath();
+    _process = await Process.start(
+      'java',
+      [
+        '-jar',
+        resolved,
+        if (agent != null) ...['--agent-type', agent.type, '--agent-path', agent.path],
+        if (agent != null && verifyAgent) '--verify-agent',
+      ],
+      environment: loginPath == null ? null : {'PATH': loginPath},
+    );
 
     final portCompleter = Completer<String>();
     final tokenCompleter = Completer<String>();
@@ -134,18 +158,26 @@ class EngineProcessService {
 
   /// Stops the running engine and starts it again with [agent], so that the
   /// engine initializes its agent connection. Port and token change.
-  Future<void> restart({required AgentConfig agent, bool verifyAgent = false}) async {
-    final jarPath = _jarPath;
-    if (jarPath == null) {
-      throw StateError('Engine was never started');
-    }
-    final old = _process;
-    dispose();
-    if (old != null) {
-      await old.exitCode.timeout(const Duration(seconds: 10), onTimeout: () => -1);
-    }
-    await start(jarPath, agent: agent, verifyAgent: verifyAgent);
-  }
+  Future<void> restart({required AgentConfig agent, bool verifyAgent = false}) =>
+      _serialize(() async {
+        final jarPath = _jarPath;
+        if (jarPath == null) {
+          throw StateError('Engine was never started');
+        }
+        final old = _process;
+        dispose();
+        if (old != null && !await _exited(old, const Duration(seconds: 10))) {
+          old.kill(ProcessSignal.sigkill);
+          if (!await _exited(old, const Duration(seconds: 5))) {
+            throw StateError('The previous engine did not exit.');
+          }
+        }
+        await _start(jarPath, agent: agent, verifyAgent: verifyAgent);
+      });
+
+  Future<bool> _exited(Process process, Duration timeout) => process.exitCode
+      .then((_) => true)
+      .timeout(timeout, onTimeout: () => false);
 
   void dispose() {
     _process?.kill();

@@ -31,7 +31,7 @@ dependencies:
 
   # Markdown rendering
   flutter_markdown: ^0.7.0
-  marionette_flutter: ^0.6.0
+  marionette_flutter: ^1.0.0
 
 dev_dependencies:
   flutter_test:

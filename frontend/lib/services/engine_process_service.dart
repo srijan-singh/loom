@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:loom_ui/models/agent_config.dart';
+import 'package:loom_ui/services/agent_detector.dart';
+
 /// Manages the Java engine subprocess lifecycle.
 ///
 /// Launches the JAR, parses LOOM_PORT and LOOM_TOKEN from the process stdout,
@@ -13,10 +16,16 @@ class EngineProcessService {
   static const _startupTimeout = Duration(seconds: 30);
 
   Process? _process;
+
+  /// A process that [dispose] has signalled but whose exit is not yet
+  /// confirmed. No new engine is launched until it has exited.
+  Process? _stopping;
   String? _port;
   String? _token;
   String? _logPath;
+  String? _jarPath;
   bool _startFailed = false;
+  Future<void> _queue = Future.value();
 
   String? get port => _port;
   String? get token => _token;
@@ -56,8 +65,33 @@ class EngineProcessService {
   ///
   /// Resolves once LOOM_PORT and LOOM_TOKEN have been read from stdout.
   /// All stdout and stderr lines are written to [logPath] in real time.
-  Future<void> start(String jarPath) async {
+  ///
+  /// When [agent] is given, it is passed to the engine as `--agent-type` and
+  /// `--agent-path`; [verifyAgent] adds `--verify-agent`, which makes the engine
+  /// require a real model answer from the agent before reporting it connected.
+  Future<void> start(
+    String jarPath, {
+    AgentConfig? agent,
+    bool verifyAgent = false,
+  }) =>
+      _serialize(() => _start(jarPath, agent: agent, verifyAgent: verifyAgent));
+
+  /// Chains [op] after any start/restart already in flight, so launches never
+  /// overlap and a superseded launch cannot publish its port/token late.
+  Future<void> _serialize(Future<void> Function() op) {
+    final run = _queue.then((_) => op());
+    _queue = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> _start(
+    String jarPath, {
+    AgentConfig? agent,
+    bool verifyAgent = false,
+  }) async {
     if (_process != null) return;
+    await _awaitStopped();
+    _jarPath = jarPath;
 
     final resolved = resolveJarPath(jarPath);
 
@@ -69,7 +103,19 @@ class EngineProcessService {
       throw FileSystemException('JAR not found', resolved);
     }
 
-    _process = await Process.start('java', ['-jar', resolved]);
+    // A Finder-launched app has a minimal PATH; the agent adapters (npx/node)
+    // and java live in directories added by the user's login profile.
+    final loginPath = agent == null ? null : await loginShellPath();
+    _process = await Process.start(
+      'java',
+      [
+        '-jar',
+        resolved,
+        if (agent != null) ...['--agent-type', agent.type, '--agent-path', agent.path],
+        if (agent != null && verifyAgent) '--verify-agent',
+      ],
+      environment: loginPath == null ? null : {'PATH': loginPath},
+    );
 
     final portCompleter = Completer<String>();
     final tokenCompleter = Completer<String>();
@@ -115,8 +161,46 @@ class EngineProcessService {
     );
   }
 
+  /// Stops the running engine and starts it again with [agent], so that the
+  /// engine initializes its agent connection. Port and token change.
+  Future<void> restart({required AgentConfig agent, bool verifyAgent = false}) =>
+      _serialize(() async {
+        final jarPath = _jarPath;
+        if (jarPath == null) {
+          throw StateError('Engine was never started');
+        }
+        dispose();
+        await _start(jarPath, agent: agent, verifyAgent: verifyAgent);
+      });
+
+  /// Waits for the process being stopped by [dispose] to exit, killing it if
+  /// needed. The handle is kept until the exit is confirmed, so a failed
+  /// attempt can be retried.
+  Future<void> _awaitStopped() async {
+    final old = _stopping;
+    if (old == null) return;
+    if (!await _exited(old, const Duration(seconds: 10))) {
+      old.kill(ProcessSignal.sigkill);
+      if (!await _exited(old, const Duration(seconds: 5))) {
+        throw StateError('The previous engine did not exit.');
+      }
+    }
+    if (identical(_stopping, old)) _stopping = null;
+  }
+
+  Future<bool> _exited(Process process, Duration timeout) => process.exitCode
+      .then((_) => true)
+      .timeout(timeout, onTimeout: () => false);
+
   void dispose() {
-    _process?.kill();
+    final process = _process;
+    if (process != null) {
+      _stopping = process;
+      process.kill();
+      process.exitCode.then((_) {
+        if (identical(_stopping, process)) _stopping = null;
+      });
+    }
     _process = null;
     _port = null;
     _token = null;

@@ -73,7 +73,7 @@ class OnboardingWelcomeScreen extends StatelessWidget {
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 340),
                       child: Text(
-                        'Bring your own AI provider. Connect your tools. We handle the rest.',
+                        'Loom drives the coding agent you already use. Pick it, check it works, and you are ready.',
                         style: TextStyle(fontSize: 14, color: colors.ink2),
                         textAlign: TextAlign.center,
                       ),
@@ -83,12 +83,12 @@ class OnboardingWelcomeScreen extends StatelessWidget {
                       width: double.infinity,
                       child: LoomButton(
                         label: 'Get started',
-                        onPressed: () => context.go(Routes.onboardingApiKey),
+                        onPressed: () => context.go(Routes.onboardingAgent),
                       ),
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      'Data goes only to the AI provider and tools you choose.',
+                      'Your agent keeps its own sign-in. Loom never sees your API keys.',
                       style: TextStyle(fontSize: 12, color: colors.ink3),
                       textAlign: TextAlign.center,
                     ),

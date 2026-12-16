@@ -37,7 +37,10 @@ Future<void> main() async {
   // The AppShell overlay covers the UI during this window so the user sees
   // "Starting the Loom engine…" rather than a blank/broken dashboard.
   final engine = EngineProcessService();
-  engine.start(_resolveJarPath()).catchError((e) {
+  // Only an agent that passed the onboarding test is launched at startup; a
+  // saved but untested (or rejected) candidate is not.
+  final agent = storage.isAgentSetupComplete() ? storage.loadAgentConfig() : null;
+  engine.start(_resolveJarPath(), agent: agent).catchError((e) {
     // start() failed (JAR not found, Java not installed, port never announced).
     // Record the error so engineStateProvider can emit EngineState.unreachable
     // instead of remaining in starting indefinitely.

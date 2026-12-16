@@ -5,7 +5,8 @@ import 'package:loom_ui/ui/screens/app_shell.dart';
 import 'package:loom_ui/ui/screens/dashboard/dashboard_screen.dart';
 import 'package:loom_ui/ui/screens/library/skill_editor_screen.dart';
 import 'package:loom_ui/ui/screens/library_screen.dart';
-import 'package:loom_ui/ui/screens/onboarding/api_key_screen.dart';
+import 'package:loom_ui/ui/screens/onboarding/agent_detection_screen.dart';
+import 'package:loom_ui/ui/screens/onboarding/agent_test_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/welcome_screen.dart';
 import 'package:loom_ui/ui/screens/settings_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces_screen.dart';
@@ -13,7 +14,8 @@ import 'package:loom_ui/ui/screens/workspaces_screen.dart';
 /// All route constants in one place.
 abstract class Routes {
   static const onboardingWelcome = '/onboarding/welcome';
-  static const onboardingApiKey = '/onboarding/api-key';
+  static const onboardingAgent = '/onboarding/agent';
+  static const onboardingAgentTest = '/onboarding/agent/test';
   static const onboardingMcpSetup = '/onboarding/mcp-setup';
   static const dashboard = '/dashboard';
   static const library = '/library';
@@ -40,7 +42,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: Routes.dashboard,
     redirect: (context, state) {
-      final onboarded = storage.isOnboardingComplete();
+      final onboarded = storage.isAgentSetupComplete();
       final inOnboarding = state.uri.path.startsWith('/onboarding');
 
       if (!onboarded && !inOnboarding) {
@@ -61,9 +63,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, __) => const OnboardingWelcomeScreen(),
       ),
       GoRoute(
-        path: Routes.onboardingApiKey,
-        name: 'onboarding-api-key',
-        builder: (_, __) => const OnboardingApiKeyScreen(),
+        path: Routes.onboardingAgent,
+        name: 'onboarding-agent',
+        builder: (_, __) => const AgentDetectionScreen(),
+      ),
+      GoRoute(
+        path: Routes.onboardingAgentTest,
+        name: 'onboarding-agent-test',
+        builder: (_, __) => const AgentTestScreen(),
       ),
       GoRoute(
         path: Routes.onboardingMcpSetup,

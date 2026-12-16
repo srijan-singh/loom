@@ -143,7 +143,11 @@ jobs:
 
       - name: Install Ollama
         working-directory: ${{ github.workspace }}
-        run: curl -fsSL https://ollama.com/install.sh | sh
+        # install.sh falls back to a .tgz (now 404) when its .tar.zst HEAD probe fails
+        # transiently; fetch the .tar.zst directly with retries instead.
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors https://ollama.com/download/ollama-linux-amd64.tar.zst \
+            | zstd -d | sudo tar -xf - -C /usr/local
 
       - name: Cache Ollama model
         uses: actions/cache@v4
@@ -278,7 +282,11 @@ jobs:
 
       - name: Install Ollama
         working-directory: ${{ github.workspace }}
-        run: curl -fsSL https://ollama.com/install.sh | sh
+        # install.sh falls back to a .tgz (now 404) when its .tar.zst HEAD probe fails
+        # transiently; fetch the .tar.zst directly with retries instead.
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors https://ollama.com/download/ollama-linux-amd64.tar.zst \
+            | zstd -d | sudo tar -xf - -C /usr/local
 
       - name: Cache Ollama model
         uses: actions/cache@v4

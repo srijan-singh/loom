@@ -39,11 +39,11 @@ The Java server binds exclusively to the loopback interface (`127.0.0.1`). The l
          │                              │
          │ ACP over stdio
          ▼
-   Coding Agent  ───────►  MCP Servers
+   Coding Agent  ───────►  its own tools / MCP servers
    (subprocess)            (GitHub/Figma/etc, owned by the agent)
 ```
 
-The engine talks only to the coding agent, which it launches as a local subprocess. The agent owns the model credentials and its own MCP connections; Loom stores MCP connection records and passes the allowed ones to the agent per node (D-010). Everything is **outbound only**. No inbound network access is required; no user data is sent to Loom's servers because there are none.
+The engine talks only to the coding agent, which it launches as a local subprocess. The agent owns the model credentials, its tools and its own MCP connections; Loom stores and passes none of them (D-010). Everything is **outbound only**. No inbound network access is required; no user data is sent to Loom's servers because there are none.
 
 ---
 
@@ -53,7 +53,7 @@ The engine talks only to the coding agent, which it launches as a local subproce
 |---|-----------|---------|
 | 1 | **Local first** | No user data is sent to Loom-operated servers; the configured coding agent (and the MCP servers it uses) may receive workspace context and agent prompts |
 | 2 | **Bring your own AI** | API keys are stored locally; Loom never sees them |
-| 3 | **Modular agents** | One agent, one skill, one job |
+| 3 | **Modular agents** | One agent, one role, one job |
 | 4 | **Audit everything** | Every execution is fully traceable |
 | 5 | **Simple substrate** | No magic — all wiring is explicit |
 
@@ -95,7 +95,7 @@ The engine talks only to the coding agent, which it launches as a local subproce
 ### SQLite
 
 **Responsibilities**
-- Persist all definitions (skills, agents, workflows)
+- Persist all definitions (agents, workflows)
 - Persist all session history
 - Persist workspace knowledge
 - Single file on the user's machine — trivially backed up
@@ -114,8 +114,6 @@ com.loom
  │    └── routes
  │         ├── AgentRoutes.java
  │         ├── WorkflowRoutes.java
- │         ├── SkillRoutes.java
- │         ├── MCPRoutes.java
  │         ├── SessionRoutes.java
  │         └── WorkspaceRoutes.java
  │
@@ -153,8 +151,8 @@ com.loom
  │    └── agent/                  → Agent-level: execution port, event translation, reporting
  │         ├── AgentBackend.java       → Port interface: createSession / sendPrompt / abort /
  │         │                             persistExecution; AgentNodeExecutor is the only caller
- │         ├── AgentSessionRequest.java→ Immutable value: agentId, skillContent,
- │         │                             allowedMcpIds, worktreePath
+ │         ├── AgentSessionRequest.java→ Immutable value: agentId,
+ │         │                             worktreePath
  │         ├── AgentEventSubscriber.java → @FunctionalInterface; receives AgentBackendEvents
  │         ├── AgentBackendEvent.java  → Raw event emitted by any AgentBackend impl;
  │         │                             Type enum: TOKEN | TOOL_CALL | TOOL_RESULT |
@@ -186,15 +184,11 @@ com.loom
  │    ├── TemplateLoader.java     → Loads built-in + custom templates
  │    ├── WorkflowAssembler.java  → Builds workflow JSON from template
  │    └── conditions
- │         ├── MCPCondition.java
- │         └── SkillCondition.java
  │
  ├── engine/WorktreeManager.java  → Per-node git worktree isolation for parallel SUPERVISOR
  │                                  worker nodes; create/cleanup/find via ProcessBuilder
  │
  ├── domain
- │    ├── Skill.java
- │    ├── MCPConnection.java
  │    ├── AgentDefinition.java
  │    ├── WorkflowDefinition.java
  │    ├── WorkflowNode.java
@@ -208,7 +202,6 @@ com.loom
  │    ├── DatabaseManager.java    → SQLite connection, migrations
  │    └── repository
  │         ├── BaseRepository.java
- │         ├── SkillRepository.java
  │         ├── AgentRepository.java
  │         ├── WorkflowRepository.java
  │         ├── SessionRepository.java
@@ -370,7 +363,7 @@ data                (event-specific payload)
 
 ## 9. Template Engine
 
-Templates are JSON config files (not code). `TemplateEngine.assemble(templateId, userContext)` evaluates each template's conditions against the user's current MCP connections and skills to generate a `WorkflowDefinition` in the same format as a user-built workflow.
+Templates are JSON config files (not code). `TemplateEngine.assemble(templateId, userContext)` evaluates each template's conditions against the user's context to generate a `WorkflowDefinition` in the same format as a user-built workflow.
 
 ### Assembly Steps
 
@@ -378,8 +371,7 @@ Templates are JSON config files (not code). `TemplateEngine.assemble(templateId,
 1. Load template definition (JSON config file)
 
 2. Evaluate conditions against userContext
-      └── available MCP connection types
-      └── available skill names
+      └── user context
 
 3. For each passing condition
       └── Add node to workflow
@@ -397,43 +389,16 @@ Templates are JSON config files (not code). `TemplateEngine.assemble(templateId,
 |------|-----------|
 | Supervisor | Always |
 | ValidationAgent | Always |
-| IssueReaderAgent | MCP type contains `GITHUB` or `JIRA` |
-| DesignContextAgent | MCP type contains `FIGMA` or `CANVA` |
-| Skill guardrail on Supervisor | Skills exist with tag `UX` |
 
 ---
 
 ## 10. Database Schema
 
 ```sql
-skills
-  id          TEXT PRIMARY KEY
-  name        TEXT
-  description TEXT
-  content     TEXT    -- markdown body
-  tags        TEXT    -- comma-separated
-  created_at  INTEGER
-  updated_at  INTEGER
-
-mcp_connections
-  id          TEXT PRIMARY KEY
-  name        TEXT
-  type        TEXT    -- GITHUB | FIGMA | FILESYSTEM | …
-  config      TEXT    -- JSON blob (non-sensitive connection details only;
-                      --   API credentials must NOT be stored here —
-                      --   store them in the OS-backed secret store and
-                      --   persist only a secret reference in this field.
-                      --   The config column is safe to include in backups;
-                      --   the secret store entry is not.)
-  status      TEXT    -- CONNECTED | DISCONNECTED
-  created_at  INTEGER
-
 agent_definitions
   id                TEXT PRIMARY KEY
   name              TEXT
   role_description  TEXT
-  skill_id          TEXT    -- FK → skills
-  allowed_mcp_ids   TEXT    -- JSON array of mcp_connection ids
   created_at        INTEGER
   updated_at        INTEGER
 
@@ -497,14 +462,11 @@ workspace_knowledge
 App
  ├── Onboarding (first launch only)
  │    ├── Welcome
- │    ├── API Key Setup
- │    └── First MCP Connection
+ │    └── API Key Setup
  │
  ├── Home Dashboard
  │
  ├── Library
- │    ├── Skills
- │    ├── MCP Connections
  │    └── Agent Definitions
  │
  ├── Workspaces
@@ -538,7 +500,7 @@ App
 
 | Weeks | Milestone |
 |-------|-----------|
-| 1–2 | Subprocess model + single skill call |
+| 1–2 | Subprocess model + single agent call |
 | 3–4 | Agent definition CRUD + single agent execution |
 | 5–6 | Workflow engine (chain type only) |
 | 7–8 | Supervisor workflow type |

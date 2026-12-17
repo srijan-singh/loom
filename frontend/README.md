@@ -18,7 +18,7 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 | Service | Status |
 |---|---|
 | `EngineProcessService` | Launches the Java engine JAR as a subprocess; parses `LOOM_PORT` / `LOOM_TOKEN` from stdout; tees all stdout+stderr to `$TMPDIR/loom-engine.log`; 30 s startup timeout. |
-| `ApiClient` | Thin Dio wrapper; injects `X-Loom-Token` on every request; resolves base URL from the live engine port or `LOOM_ENGINE_URL` dart-define; domain helpers for `/skills`, `/mcps`, `/agents`, `/sessions`, `/health` (incl. `getAgentStatus`). |
+| `ApiClient` | Thin Dio wrapper; injects `X-Loom-Token` on every request; resolves base URL from the live engine port or `LOOM_ENGINE_URL` dart-define; domain helpers for `/agents`, `/sessions`, `/health` (incl. `getAgentStatus`). |
 | `SseService` | Connects to `GET /events`; exposes a broadcast `Stream<WorkflowEvent>`; auto-reconnects on error after 5 s. |
 | `StorageService` | Onboarding completion flag and the selected coding agent (`AgentConfig`) → `SharedPreferences`. |
 
@@ -31,8 +31,6 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 - **Agent test screen** (`/onboarding/agent/test`) — restarts the engine with
   the chosen agent and shows its connection status from `GET /health`;
   completing it marks onboarding complete.
-- **MCP setup screen** (`/onboarding/mcp-setup`) — stub; redirects straight to
-  dashboard (not yet built).
 
 ### App shell
 - **`AppShell`** — persistent 72 px left rail (Dashboard / Library / Workspaces
@@ -46,8 +44,8 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 ### Screens (inside the shell)
 | Screen | Route | Status |
 |---|---|---|
-| Dashboard | `/dashboard` | Implemented — time-of-day greeting; stat cards (skills / MCPs connected / agents); new-user setup checklist when all counts are zero; recent sessions list with skeleton loaders and empty state; "New workspace" + "Use a template" quick-start buttons. |
-| Library | `/library` | Implemented — tabbed view (Skills / MCPs / Agents). |
+| Dashboard | `/dashboard` | Implemented — time-of-day greeting; agents stat card; new-user setup checklist when there are no agents; recent sessions list with skeleton loaders and empty state; "New workspace" + "Use a template" quick-start buttons. |
+| Library | `/library` | Implemented — agent definitions list and editor (no tabs). |
 | Workspaces | `/workspaces` | Stub — empty state placeholder. |
 | Settings | `/settings` | Coding agent — configured agent type and path, plus live connection status from `GET /health`. |
 | Session detail | `/sessions/:id` | Stub — falls back to `DashboardScreen`. |
@@ -71,7 +69,6 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 ## What's not yet built
 - Workspaces screen (create / manage workspaces)
 - Session detail screen (live SSE feed, event timeline)
-- MCP setup onboarding step
 - Dark-mode theme switch (wired in `LoomTheme` but `themeMode` is hardcoded to `ThemeMode.light`)
 - "View logs" action on the engine-down overlay
 

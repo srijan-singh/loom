@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loom_ui/models/agent_definition.dart';
-import 'package:loom_ui/models/mcp_connection.dart';
 import 'package:loom_ui/models/session.dart';
-import 'package:loom_ui/models/skill.dart';
 import 'package:loom_ui/models/workflow_event.dart';
 import 'package:loom_ui/models/workspace.dart';
 
@@ -13,8 +11,6 @@ void main() {
         'id': 'agent-1',
         'name': 'Code Reviewer',
         'roleDescription': 'Reviews pull requests',
-        'skillId': 'skill-1',
-        'allowedMcpIds': ['mcp-git', 'mcp-fs'],
         'createdAt': 1700000000000,
         'updatedAt': 1700000050000,
       };
@@ -24,19 +20,15 @@ void main() {
       expect(agent.id, 'agent-1');
       expect(agent.name, 'Code Reviewer');
       expect(agent.roleDescription, 'Reviews pull requests');
-      expect(agent.skillId, 'skill-1');
-      expect(agent.allowedMcpIds, ['mcp-git', 'mcp-fs']);
       expect(agent.createdAt, 1700000000000);
       expect(agent.updatedAt, 1700000050000);
     });
 
-    test('AgentDefinition.fromJson handles nulls and empty list', () {
+    test('AgentDefinition.fromJson handles nulls', () {
       final json = {
         'id': 'agent-2',
         'name': 'Tester',
         'roleDescription': null,
-        'skillId': null,
-        'allowedMcpIds': null,
         'createdAt': 1700000000000,
         'updatedAt': 1700000050000,
       };
@@ -44,8 +36,6 @@ void main() {
       final agent = AgentDefinition.fromJson(json);
       expect(agent.id, 'agent-2');
       expect(agent.roleDescription, '');
-      expect(agent.skillId, isNull);
-      expect(agent.allowedMcpIds, isEmpty);
     });
 
     test('Session.fromJson handles different status values', () {
@@ -105,39 +95,6 @@ void main() {
       expect(ws.description, 'Dev workspace');
     });
 
-    test('MCPConnection.fromJson parses correctly', () {
-      final json = {
-        'id': 'mcp-1',
-        'name': 'Filesystem MCP',
-        'type': 'stdio',
-        'status': 'CONNECTED',
-        'createdAt': 1700000000000,
-      };
-      final mcp = MCPConnection.fromJson(json);
-      expect(mcp.id, 'mcp-1');
-      expect(mcp.name, 'Filesystem MCP');
-      expect(mcp.type, 'stdio');
-      expect(mcp.status, MCPStatus.CONNECTED);
-    });
-
-    test('Skill.fromJson parses correctly', () {
-      final json = {
-        'id': 'skill-1',
-        'name': 'Code Review',
-        'description': 'Performs automated code reviews',
-        'content': 'You are a code reviewer.',
-        'tags': ['review', 'code'],
-        'createdAt': 1700000000000,
-        'updatedAt': 1700000050000,
-      };
-      final skill = Skill.fromJson(json);
-      expect(skill.id, 'skill-1');
-      expect(skill.name, 'Code Review');
-      expect(skill.description, 'Performs automated code reviews');
-      expect(skill.content, 'You are a code reviewer.');
-      expect(skill.tags, ['review', 'code']);
-    });
-
     test('WorkflowEvent.fromJson parses correctly', () {
       final json = {
         'eventType': 'AGENT_TOKEN',
@@ -157,132 +114,23 @@ void main() {
   });
 
   group('Model defaults, toJson and copyWith', () {
-    test('Skill.fromJson handles empty/default values', () {
-      final skill = Skill.fromJson({
-        'id': 's',
-        'name': 'n',
-        'createdAt': 1,
-        'updatedAt': 2,
-      });
-      expect(skill.description, '');
-      expect(skill.content, '');
-      expect(skill.tags, isEmpty);
-    });
-
-    test('Skill.toJson matches backend schema and copyWith keeps fields', () {
-      const skill = Skill(
-        id: 's1',
-        name: 'Review',
-        description: 'd',
-        content: 'c',
-        tags: ['a', 'b'],
-        createdAt: 1,
-        updatedAt: 2,
-      );
-      expect(skill.toJson(), {
-        'id': 's1',
-        'name': 'Review',
-        'description': 'd',
-        'content': 'c',
-        'tags': ['a', 'b'],
-        'createdAt': 1,
-        'updatedAt': 2,
-      });
-      final copy = skill.copyWith(name: 'New', tags: ['x']);
-      expect(copy.name, 'New');
-      expect(copy.tags, ['x']);
-      expect(copy.id, 's1');
-      expect(copy.description, 'd');
-      expect(copy.updatedAt, 2);
-    });
-
-    test(
-      'MCPConnection.fromJson handles status strings, tools and nullables',
-      () {
-        final connected = MCPConnection.fromJson({
-          'id': 'm1',
-          'name': 'FS',
-          'type': 'stdio',
-          'status': 'CONNECTED',
-          'tools': ['read', 'write'],
-          'detail': 'ok',
-          'config': {'cmd': 'x'},
-          'createdAt': 5,
-        });
-        expect(connected.status, MCPStatus.CONNECTED);
-        expect(connected.tools, ['read', 'write']);
-        expect(connected.detail, 'ok');
-        expect(connected.config, {'cmd': 'x'});
-
-        final disc = MCPConnection.fromJson({
-          'id': 'm2',
-          'name': 'G',
-          'type': 'sse',
-          'status': 'DISCONNECTED',
-          'createdAt': 5,
-        });
-        expect(disc.status, MCPStatus.DISCONNECTED);
-        expect(disc.tools, isEmpty);
-        expect(disc.detail, isNull);
-        expect(disc.config, isNull);
-      },
-    );
-
-    test('MCPConnection.toJson and copyWith', () {
-      const mcp = MCPConnection(
-        id: 'm1',
-        name: 'FS',
-        type: 'stdio',
-        createdAt: 5,
-      );
-      expect(mcp.status, MCPStatus.DISCONNECTED);
-      final copy = mcp.copyWith(status: MCPStatus.CONNECTED, tools: ['t']);
-      expect(copy.status, MCPStatus.CONNECTED);
-      expect(copy.tools, ['t']);
-      expect(copy.name, 'FS');
-      expect(copy.toJson()['status'], 'CONNECTED');
-      expect(MCPConnection.fromJson(copy.toJson()).tools, ['t']);
-    });
-
     test('AgentDefinition.fromJson, toJson and copyWith work', () {
       final agent = AgentDefinition.fromJson({
         'id': 'a',
         'name': 'A',
-        'skillId': 'sk',
-        'allowedMcpIds': ['m1'],
         'createdAt': 1,
         'updatedAt': 2,
       });
-      expect(agent.skillId, 'sk');
-      expect(agent.allowedMcpIds, ['m1']);
       expect(agent.toJson(), {
         'id': 'a',
         'name': 'A',
         'roleDescription': '',
-        'skillId': 'sk',
-        'allowedMcpIds': ['m1'],
         'createdAt': 1,
         'updatedAt': 2,
       });
-      final copy = agent.copyWith(name: 'B', allowedMcpIds: []);
+      final copy = agent.copyWith(name: 'B');
       expect(copy.name, 'B');
-      expect(copy.allowedMcpIds, isEmpty);
-      expect(copy.skillId, 'sk');
       expect(copy.updatedAt, 2);
-    });
-
-    test('AgentDefinition.copyWith clears skillId only when null is passed '
-        'explicitly', () {
-      const agent = AgentDefinition(
-        id: 'a',
-        name: 'A',
-        skillId: 'sk',
-        createdAt: 1,
-        updatedAt: 2,
-      );
-      expect(agent.copyWith(name: 'B').skillId, 'sk');
-      expect(agent.copyWith(skillId: null).skillId, isNull);
-      expect(agent.copyWith(skillId: 'sk2').skillId, 'sk2');
     });
   });
 }

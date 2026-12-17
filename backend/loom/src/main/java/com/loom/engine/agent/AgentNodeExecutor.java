@@ -37,7 +37,6 @@ import com.loom.event.WorkflowEvent;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
 import com.loom.storage.repository.SessionRepository;
-import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.transport.SSEManager;
 
@@ -45,7 +44,7 @@ import com.loom.transport.SSEManager;
  * Executes one workflow node through the {@link AgentBackend} port (see D-009):
  *
  * <ol>
- *   <li>Opens a backend session carrying the agent's skill content
+ *   <li>Opens a backend session for the node
  *   <li>Sends the role description, input context and workspace knowledge as the prompt
  *   <li>Translates backend events to SSE events via {@link EventTranslator}
  *   <li>Persists the execution record and writes the report via {@link ReportWriter}
@@ -58,7 +57,6 @@ public class AgentNodeExecutor {
 
     private final AgentBackend backend;
     private final SSEManager sseManager;
-    private final SkillRepository skillRepository;
     private final WorkspaceKnowledgeRepository knowledgeRepository;
     private final AgentExecutionRepository executionRepository;
     private final SessionRepository sessionRepository;
@@ -81,14 +79,12 @@ public class AgentNodeExecutor {
     public AgentNodeExecutor(
             AgentBackend backend,
             SSEManager sseManager,
-            SkillRepository skillRepository,
             WorkspaceKnowledgeRepository knowledgeRepository,
             AgentExecutionRepository executionRepository,
             SessionRepository sessionRepository,
             AgentRepository agentRepository) {
         this.backend = backend;
         this.sseManager = sseManager;
-        this.skillRepository = skillRepository;
         this.knowledgeRepository = knowledgeRepository;
         this.executionRepository = executionRepository;
         this.sessionRepository = sessionRepository;
@@ -106,10 +102,7 @@ public class AgentNodeExecutor {
     }
 
     /** Runs the node in the agent's default (shared) working directory. */
-    public String executeNode(
-        String sessionId,
-        WorkflowNode node,
-        String inputContext) {
+    public String executeNode(String sessionId, WorkflowNode node, String inputContext) {
         return executeNode(sessionId, node, inputContext, false);
     }
 
@@ -127,10 +120,7 @@ public class AgentNodeExecutor {
      *     backend reports an error
      */
     public String executeNode(
-            String sessionId,
-            WorkflowNode node,
-            String inputContext,
-            boolean isolated) {
+            String sessionId, WorkflowNode node, String inputContext, boolean isolated) {
         Session session =
                 sessionRepository
                         .findById(sessionId)
@@ -276,19 +266,10 @@ public class AgentNodeExecutor {
     }
 
     private String createBackendSession(AgentDefinition agent, String worktreePath) {
-        String skillContent =
-                agent.getSkillId() == null
-                        ? null
-                        : skillRepository
-                                .findById(agent.getSkillId())
-                                .map(s -> s.getContent())
-                                .orElse(null);
         try {
             return backend.createSession(
                     AgentSessionRequest.builder()
                             .agentId(agent.getId())
-                            .skillContent(skillContent)
-                            .allowedMcpIds(agent.getAllowedMcpIds())
                             .worktreePath(worktreePath)
                             .build());
         } catch (AgentBackendException e) {

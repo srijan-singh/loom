@@ -41,7 +41,6 @@ import com.loom.event.WorkflowEvent;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
 import com.loom.storage.repository.SessionRepository;
-import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.transport.SSEManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +54,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class AgentNodeExecutorTest {
 
     @Mock private SSEManager sseManager;
-    @Mock private SkillRepository skillRepository;
     @Mock private WorkspaceKnowledgeRepository knowledgeRepository;
     @Mock private AgentExecutionRepository executionRepository;
     @Mock private SessionRepository sessionRepository;
@@ -94,7 +92,6 @@ class AgentNodeExecutorTest {
         return new AgentNodeExecutor(
                 agentBackend,
                 sseManager,
-                skillRepository,
                 knowledgeRepository,
                 executionRepository,
                 sessionRepository,
@@ -167,10 +164,8 @@ class AgentNodeExecutorTest {
         }
 
         @Override
-        public String create(
-            String nodeId,
-            String executionId,
-            String repoPath) throws WorktreeException {
+        public String create(String nodeId, String executionId, String repoPath)
+                throws WorktreeException {
             if (failCreate) {
                 throw new WorktreeException("not a git repository");
             }
@@ -223,10 +218,12 @@ class AgentNodeExecutorTest {
         backend.setEventSequence(List.of(AgentBackendEvent.sessionEndError("boom")));
         RecordingWorktrees worktrees = new RecordingWorktrees(false);
 
-        assertThatThrownBy(() -> executor(backend)
-                                .withWorktreeManager(worktrees)
-                                .executeNode("s1", node, "topic", true))
-                            .hasMessage("boom");
+        assertThatThrownBy(
+                        () ->
+                                executor(backend)
+                                        .withWorktreeManager(worktrees)
+                                        .executeNode("s1", node, "topic", true))
+                .hasMessage("boom");
 
         assertThat(worktrees.calls).containsExactly("create", "cleanup");
     }

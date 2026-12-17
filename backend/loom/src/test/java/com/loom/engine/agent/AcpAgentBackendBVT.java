@@ -62,11 +62,9 @@ class AcpAgentBackendBVT {
         }
     }
 
-    private static AgentSessionRequest request(String skill) {
+    private static AgentSessionRequest request() {
         return AgentSessionRequest.builder()
                 .agentId("a1")
-                .skillContent(skill)
-                .allowedMcpIds(List.of())
                 .worktreePath(System.getProperty("java.io.tmpdir"))
                 .build();
     }
@@ -83,7 +81,7 @@ class AcpAgentBackendBVT {
     @DisplayName("prompt streams the agent's text as TOKEN events and ends successfully")
     void streamsTokens() throws Exception {
         backend = fakeAgent("echo");
-        String session = backend.createSession(request(null));
+        String session = backend.createSession(request());
         List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
         backend.sendPrompt(session, "hello", events::add);
 
@@ -94,25 +92,11 @@ class AcpAgentBackendBVT {
     }
 
     @Test
-    @DisplayName("skill content is prepended to the first prompt only")
-    void skillPrepended() throws Exception {
-        backend = fakeAgent("echo");
-        String session = backend.createSession(request("You are a reviewer."));
-        List<AgentBackendEvent> first = new CopyOnWriteArrayList<>();
-        backend.sendPrompt(session, "go", first::add);
-        List<AgentBackendEvent> second = new CopyOnWriteArrayList<>();
-        backend.sendPrompt(session, "again", second::add);
-
-        assertEquals("ok: You are a reviewer.\n\ngo", tokens(first));
-        assertEquals("ok: again", tokens(second));
-    }
-
-    @Test
     @DisplayName("permission request blocks until resolved; ALLOW and DENY reach the agent")
     void permissionFlow() throws Exception {
         for (PermissionDecision decision : PermissionDecision.values()) {
             backend = fakeAgent("ask-permission");
-            String session = backend.createSession(request(null));
+            String session = backend.createSession(request());
             List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
             backend.sendPrompt(
                     session,
@@ -141,7 +125,7 @@ class AcpAgentBackendBVT {
     void permissionOutcome() throws Exception {
         for (PermissionDecision decision : PermissionDecision.values()) {
             backend = fakeAgent("permission-outcome");
-            String session = backend.createSession(request(null));
+            String session = backend.createSession(request());
             List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
             backend.sendPrompt(
                     session,
@@ -164,7 +148,7 @@ class AcpAgentBackendBVT {
     @DisplayName("an unanswered permission request is reported as expired and dropped")
     void permissionExpires() throws Exception {
         backend = fakeAgent("ask-permission", Duration.ofMillis(500));
-        String session = backend.createSession(request(null));
+        String session = backend.createSession(request());
         List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
         backend.sendPrompt(session, "go", events::add);
 
@@ -187,7 +171,7 @@ class AcpAgentBackendBVT {
     @DisplayName("a subscriber failing on the permission event does not leave the request pending")
     void permissionRequestDeliveryFails() throws Exception {
         backend = fakeAgent("ask-permission");
-        String session = backend.createSession(request(null));
+        String session = backend.createSession(request());
         List<String> requestIds = new CopyOnWriteArrayList<>();
         backend.sendPrompt(
                 session,
@@ -207,7 +191,7 @@ class AcpAgentBackendBVT {
     @DisplayName("tool result keeps the tool's name and falls back to content text")
     void toolResultKeepsName() throws Exception {
         backend = fakeAgent("tool");
-        String session = backend.createSession(request(null));
+        String session = backend.createSession(request());
         List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
         backend.sendPrompt(session, "go", events::add);
 
@@ -227,27 +211,12 @@ class AcpAgentBackendBVT {
     }
 
     @Test
-    @DisplayName("skill stays pending when the agent rejects the first prompt up front")
-    void skillSurvivesRejectedPrompt() throws Exception {
-        backend = fakeAgent("fail-first");
-        String session = backend.createSession(request("You are a reviewer."));
-        List<AgentBackendEvent> first = new CopyOnWriteArrayList<>();
-        backend.sendPrompt(session, "go", first::add);
-        assertEquals(
-                AgentBackendEvent.Type.SESSION_END_ERROR, first.get(first.size() - 1).getType());
-
-        List<AgentBackendEvent> retry = new CopyOnWriteArrayList<>();
-        backend.sendPrompt(session, "go", retry::add);
-        assertEquals("ok: You are a reviewer.\n\ngo", tokens(retry));
-    }
-
-    @Test
     @DisplayName("close is terminal: a closed backend does not start a new agent")
     void closeIsTerminal() throws Exception {
         backend = fakeAgent("echo");
         backend.connect();
         backend.close();
-        assertThrows(AgentBackendException.class, () -> backend.createSession(request(null)));
+        assertThrows(AgentBackendException.class, () -> backend.createSession(request()));
         assertThrows(AgentBackendException.class, backend::connect);
     }
 
@@ -257,7 +226,7 @@ class AcpAgentBackendBVT {
         backend = fakeAgent("exit-on-prompt");
         CountDownLatch died = new CountDownLatch(1);
         backend.onTerminated(reason -> died.countDown());
-        String session = backend.createSession(request(null));
+        String session = backend.createSession(request());
         backend.sendPrompt(session, "go", event -> {});
         assertTrue(died.await(15, TimeUnit.SECONDS), "listener not called after the agent died");
 
@@ -278,7 +247,7 @@ class AcpAgentBackendBVT {
                         new PermissionStore(),
                         Duration.ofSeconds(5),
                         Duration.ofSeconds(5));
-        assertThrows(AgentBackendException.class, () -> backend.createSession(request(null)));
+        assertThrows(AgentBackendException.class, () -> backend.createSession(request()));
     }
 
     @Test

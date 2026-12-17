@@ -19,12 +19,12 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ## Iteration 2 — Single Agent
 
-**Goal:** A fully working agent execution — load a skill, call an LLM, handle tool use, write a report.
+**Goal:** A fully working agent execution — call an LLM, handle tool use, write a report.
 
 - [ ] [LLM Gateway: Claude + GPT Providers](https://github.com/srijan-singh/loom/issues/4)
 - [ ] [Agent Definition CRUD + Single Agent Execution](https://github.com/srijan-singh/loom/issues/6)
 
-**Done when:** A single agent runs end-to-end via a REST call, uses an MCP tool, and writes a report to `workspace_knowledge`.
+**Done when:** A single agent runs end-to-end via a REST call and writes a report to `workspace_knowledge`.
 
 ---
 
@@ -44,9 +44,9 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 **Goal:** A usable app shell — onboarding, home dashboard, and full library management.
 
 - [ ] [Flutter — App Shell, Onboarding & Home Dashboard](https://github.com/srijan-singh/loom/issues/8)
-- [ ] [Flutter — Library Screens (Skills, MCPs, Agents)](https://github.com/srijan-singh/loom/issues/9)
+- [ ] [Flutter — Library Screens (Agents)](https://github.com/srijan-singh/loom/issues/9)
 
-**Done when:** A user can complete onboarding, add an API key, connect an MCP, create a skill, and define an agent — all without touching the backend directly.
+**Done when:** A user can complete onboarding, add an API key, and define an agent — all without touching the backend directly.
 
 ---
 
@@ -68,7 +68,7 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 - [ ] [Java — Template Engine & Knowledge Store API](https://github.com/srijan-singh/loom/issues/12)
 - [ ] [Flutter — Template Selection Screen](https://github.com/srijan-singh/loom/issues/13)
 
-> MCP tool enumeration (`GET /mcps/:id/tools`, `ExpandableMCPCard`, `ToolChip`) and the MCP client are out of scope; the coding agent owns MCP (D-010).
+> MCP support (client, connection records, tool enumeration) is out of scope; the coding agent owns tools and MCP (D-010).
 
 **Done when:** A user with GitHub + Figma connected can select the UX Designer template and get a correctly assembled workflow with the right agents pre-wired.
 

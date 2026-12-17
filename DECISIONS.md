@@ -71,7 +71,7 @@ Use Flutter for the UI layer.
 **Status:** Accepted
 
 **Context**  
-All data (skills, agent definitions, workflows, session history, workspace knowledge) must be persisted locally. The user must be able to back it up trivially.
+All data (agent definitions, workflows, session history, workspace knowledge) must be persisted locally. The user must be able to back it up trivially.
 
 **Decision**  
 Use a single SQLite file on the user's machine.
@@ -98,7 +98,7 @@ AI systems are notoriously hard to debug. Errors can be silent, context-dependen
 **Decision**  
 The entire system is designed around four explicit rules:
 
-1. **Single responsibility per agent** — each agent has one skill and one job; failures are localised
+1. **Single responsibility per agent** — each agent has one role and one job; failures are localised
 2. **Isolated context per execution** — each agent execution receives its own scoped context; no shared mutable state between agents
 3. **Explicit, human-readable contracts** — the workflow JSON, SSE event payloads, and agent reports are all designed to be readable without tooling
 4. **System adapts to the problem** — templates and conditional workflow assembly mean the system configures itself to the user's available tools, rather than forcing the user to match a fixed topology
@@ -118,7 +118,7 @@ The entire system is designed around four explicit rules:
 Flutter (UI) and Java (engine) run as separate processes on the same machine. They need a communication channel for two distinct patterns: request/response (CRUD) and push (live execution updates).
 
 **Decision**  
-- **REST over localhost** for all CRUD operations (skills, agents, workflows, workspaces)
+- **REST over localhost** for all CRUD operations (agents, workflows, workspaces)
 - **Server-Sent Events (SSE)** for the live execution event stream
 
 **Rationale**
@@ -229,7 +229,7 @@ public interface AgentBackend {
 
 ---
 
-## D-010 — MCP is owned by the coding agent; Loom has no MCP client
+## D-010 — MCP and tooling are owned by the coding agent; Loom has no MCP code
 
 **Status:** Accepted
 **Related:** D-009, issues #12 and #13
@@ -238,10 +238,26 @@ public interface AgentBackend {
 Iteration 6 planned a Loom-side MCP client (tool listing, tool execution, `GET /mcps/:id/tools`) and an MCP tools display in the Library. Since D-009, the coding agent executes tools itself and manages its own MCP servers.
 
 **Decision**
-Loom does not connect to MCP servers. The `com.loom.mcp` package (`MCPClient`, `StubMCPClient`, `MCPToolCall`, `MCPToolResult`, `MCPToolDefinition`, `MCPConnectionManager`) is deleted. Loom keeps MCP *connection records* (`mcp_connections`, `MCPRoutes`, the Library screens) and each agent's `allowedMcpIds`, which are passed to the agent per node and used for template compatibility.
+Loom does not connect to MCP servers and does not model them. The same holds for skills (D-011). The `com.loom.mcp` package (`MCPClient`, `StubMCPClient`, `MCPToolCall`, `MCPToolResult`, `MCPToolDefinition`, `MCPConnectionManager`) is deleted, and so are the MCP *connection records* (`MCPConnection`, `MCPStatus`, `mcp_connections`, `MCPRoutes`, the Library MCP tab) and each agent's `allowedMcpIds` (column, API field and Library selector). Loom never enforced that selection, and the agent session opens with no MCP servers, so keeping it implied a restriction that did not exist. Tool and MCP configuration lives in the coding agent.
 
 **Consequences**
-- No tool enumeration endpoint or tools UI; MCP cards show connection status and config only.
-- Templates still match against the user's MCP connection types and skill tags.
+- No tool enumeration endpoint, MCP records or tools UI. Loom only *observes* the agent's tool calls as events.
+- Templates cannot match on tools or skills.
+- Schema changed in place: delete dev databases created before this change (copy them first).
 
 ---
+
+---
+
+## D-011 — Skills and other agent-domain concepts are owned by the coding agent
+
+**Context**
+Loom stored skills (markdown prompts with tags), let an agent definition reference one, and prepended the skill's content to the first prompt of each session. Skills, like tools and MCP servers (D-010), are configured in and executed by the coding agent, which has its own skill and instruction mechanisms. A parallel Loom-side copy duplicates them and can drift from what the agent really uses.
+
+**Decision**
+Loom has no skills. `Skill`, `SkillRepository`, `SkillRoutes`, the `skills` table, `AgentDefinition.skillId`, `AgentSessionRequest.skillContent`, the ACP backend's prepended-skill handling and the Library Skills tab and editor are removed. An agent definition is only a Loom workflow role: a name and a role description that becomes the start of the node's prompt.
+
+**Consequences**
+- Anything the coding agent owns (skills, tools, MCP servers, model credentials) is configured in the coding agent, not in Loom.
+- Loom owns orchestration: workflows, sessions, executions, reports, workspace knowledge and the permission handoff.
+- Schema changed in place: delete dev databases created before this change (copy them first).

@@ -231,11 +231,7 @@ public class SupervisorExecutor {
                     () -> {
                         NodeResult r =
                                 nodeRunner.run(
-                                        sessionId,
-                                        workerNode,
-                                        inputContext,
-                                        timeoutSeconds,
-                                        true);
+                                        sessionId, workerNode, inputContext, timeoutSeconds, true);
                         if (r.status() != AgentExecutionStatus.COMPLETED) {
                             workerFailedRef[0] = true;
                         }

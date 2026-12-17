@@ -30,9 +30,7 @@ import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
-import com.loom.storage.repository.MCPConnectionRepository;
 import com.loom.storage.repository.SessionRepository;
-import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
@@ -51,8 +49,6 @@ public class Main {
         // Storage
         DatabaseManager db = new DatabaseManager();
 
-        SkillRepository skillRepo = new SkillRepository(db);
-        MCPConnectionRepository mcpRepo = new MCPConnectionRepository(db);
         AgentRepository agentRepo = new AgentRepository(db);
         WorkflowRepository workflowRepo = new WorkflowRepository(db);
         WorkspaceRepository workspaceRepo = new WorkspaceRepository(db);
@@ -74,7 +70,6 @@ public class Main {
                 new AgentNodeExecutor(
                         agentConnection == null ? null : agentConnection.backend(),
                         sseManager,
-                        skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
@@ -105,8 +100,6 @@ public class Main {
                         sseManager,
                         workflowEngine,
                         agentRepo,
-                        skillRepo,
-                        mcpRepo,
                         sessionRepo,
                         execRepo,
                         workflowRepo,

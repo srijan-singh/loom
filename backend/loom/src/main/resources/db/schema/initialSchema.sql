@@ -1,34 +1,10 @@
--- Skills table
-CREATE TABLE IF NOT EXISTS skills (
-    id          TEXT    PRIMARY KEY,
-    name        TEXT    NOT NULL,
-    description TEXT,
-    content     TEXT,
-    tags        TEXT,
-    created_at  INTEGER NOT NULL,
-    updated_at  INTEGER NOT NULL
-);
-
--- MCP Connections table
-CREATE TABLE IF NOT EXISTS mcp_connections (
-    id         TEXT    PRIMARY KEY,
-    name       TEXT    NOT NULL,
-    type       TEXT    NOT NULL,
-    config     TEXT,
-    status     TEXT,
-    created_at INTEGER NOT NULL
-);
-
 -- Agent Definitions table
 CREATE TABLE IF NOT EXISTS agent_definitions (
     id                  TEXT    PRIMARY KEY,
     name                TEXT    NOT NULL,
     role_description    TEXT,
-    skill_id            TEXT,
-    allowed_mcp_ids     TEXT,
     created_at          INTEGER NOT NULL,
-    updated_at          INTEGER NOT NULL,
-    FOREIGN KEY (skill_id) REFERENCES skills(id)
+    updated_at          INTEGER NOT NULL
 );
 
 -- Workflow Definitions table

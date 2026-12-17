@@ -3,11 +3,9 @@ import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 /// Agent list item: name (bold), role description (2-line truncated),
-/// skill name badge, MCP names summary, and overflow menu [Edit, Delete].
+/// and overflow menu [Edit, Delete].
 class AgentCard extends StatelessWidget {
   final AgentDefinition agent;
-  final String? skillName;
-  final List<String> mcpNames;
   final bool isSelected;
   final VoidCallback onTap;
   final VoidCallback onEdit;
@@ -16,8 +14,6 @@ class AgentCard extends StatelessWidget {
   const AgentCard({
     super.key,
     required this.agent,
-    this.skillName,
-    this.mcpNames = const [],
     this.isSelected = false,
     required this.onTap,
     required this.onEdit,
@@ -62,27 +58,6 @@ class AgentCard extends StatelessWidget {
                       style: TextStyle(fontSize: 13, color: colors.ink2),
                     ),
                   ],
-                  const SizedBox(height: LoomSpace.s8),
-                  Wrap(
-                    spacing: LoomSpace.s4,
-                    runSpacing: LoomSpace.s4,
-                    children: [
-                      // Skill badge
-                      if (skillName != null)
-                        _Badge(
-                          label: skillName!,
-                          icon: Icons.bolt_outlined,
-                          colors: colors,
-                        ),
-                      // MCP names
-                      for (final mcp in mcpNames)
-                        _Badge(
-                          label: mcp,
-                          icon: Icons.cable_outlined,
-                          colors: colors,
-                        ),
-                    ],
-                  ),
                 ],
               ),
             ),
@@ -105,41 +80,6 @@ class AgentCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final LoomColors colors;
-
-  const _Badge({
-    required this.label,
-    required this.icon,
-    required this.colors,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: colors.sunken,
-        borderRadius: BorderRadius.circular(LoomRadius.control),
-        border: Border.all(color: colors.line),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: colors.ink3),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: TextStyle(fontSize: 11, color: colors.ink2),
-          ),
-        ],
       ),
     );
   }
@@ -194,8 +134,7 @@ class _OverflowMenu extends StatelessWidget {
                   items[i].label,
                   style: TextStyle(
                     fontSize: 13,
-                    color:
-                        items[i].isDestructive ? colors.danger : colors.ink,
+                    color: items[i].isDestructive ? colors.danger : colors.ink,
                   ),
                 ),
               ],

@@ -14,29 +14,16 @@ import 'package:loom_ui/ui/theme/loom_theme.dart';
 // Riverpod providers
 // ---------------------------------------------------------------------------
 
-final _skillsCountProvider = FutureProvider.autoDispose<int>((ref) async {
-  final list = await ref.watch(apiClientProvider).getSkills();
-  return list.length;
-});
-
-final _mcpsCountProvider = FutureProvider.autoDispose<int>((ref) async {
-  final list = await ref.watch(apiClientProvider).getMcps();
-  return list
-      .where((m) => (m['status'] as String?)?.toUpperCase() == 'CONNECTED')
-      .length;
-});
-
 final _agentsCountProvider = FutureProvider.autoDispose<int>((ref) async {
   final list = await ref.watch(apiClientProvider).getAgents();
   return list.length;
 });
 
-final _recentSessionsProvider =
-    FutureProvider.autoDispose<List<Session>>((ref) async {
+final _recentSessionsProvider = FutureProvider.autoDispose<List<Session>>((
+  ref,
+) async {
   final list = await ref.watch(apiClientProvider).getRecentSessions(limit: 5);
-  return list
-      .map((j) => Session.fromJson(j as Map<String, dynamic>))
-      .toList();
+  return list.map((j) => Session.fromJson(j as Map<String, dynamic>)).toList();
 });
 
 // ---------------------------------------------------------------------------
@@ -49,19 +36,11 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = LoomColors.of(context);
-    final skillsAsync = ref.watch(_skillsCountProvider);
-    final mcpsAsync = ref.watch(_mcpsCountProvider);
     final agentsAsync = ref.watch(_agentsCountProvider);
     final sessionsAsync = ref.watch(_recentSessionsProvider);
 
-    // New-user: show checklist instead of stat cards when everything is zero
-    final allLoaded = skillsAsync.hasValue &&
-        mcpsAsync.hasValue &&
-        agentsAsync.hasValue;
-    final isNewUser = allLoaded &&
-        skillsAsync.value == 0 &&
-        mcpsAsync.value == 0 &&
-        agentsAsync.value == 0;
+    // New-user: show checklist instead of stat card when there are no agents
+    final isNewUser = agentsAsync.hasValue && agentsAsync.value == 0;
 
     return Scaffold(
       backgroundColor: colors.bg,
@@ -73,14 +52,18 @@ class DashboardScreen extends ConsumerWidget {
             // ----------------------------------------------------------------
             // Greeting
             // ----------------------------------------------------------------
-            Text(_greetingLine(), style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              _greetingLine(),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(height: 2),
             Text(
               "Here's what's happening.",
               style: TextStyle(
-                  fontSize: 14,
-                  color: colors.ink2,
-                  height: 22 / 14),
+                fontSize: 14,
+                color: colors.ink2,
+                height: 22 / 14,
+              ),
             ),
             const SizedBox(height: 20),
 
@@ -92,28 +75,6 @@ class DashboardScreen extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: StatCard(
-                      label: 'Skills configured',
-                      count: skillsAsync.valueOrNull,
-                      loading: skillsAsync.isLoading,
-                      hasError: skillsAsync.hasError,
-                      onRetry: () => ref.invalidate(_skillsCountProvider),
-                      onTap: () => context.go(Routes.library),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: StatCard(
-                      label: 'MCPs connected',
-                      count: mcpsAsync.valueOrNull,
-                      loading: mcpsAsync.isLoading,
-                      hasError: mcpsAsync.hasError,
-                      onRetry: () => ref.invalidate(_mcpsCountProvider),
-                      onTap: () => context.go(Routes.library),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: StatCard(
                       label: 'Agents defined',
                       count: agentsAsync.valueOrNull,
                       loading: agentsAsync.isLoading,
@@ -122,6 +83,8 @@ class DashboardScreen extends ConsumerWidget {
                       onTap: () => context.go(Routes.library),
                     ),
                   ),
+                  const SizedBox(width: 12),
+                  const Spacer(),
                 ],
               ),
             ] else ...[
@@ -134,17 +97,22 @@ class DashboardScreen extends ConsumerWidget {
             // ----------------------------------------------------------------
             Row(
               children: [
-                Text('Recent sessions',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'Recent sessions',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const Spacer(),
                 GestureDetector(
                   onTap: () {},
-                  child: Text('View all',
-                      style: TextStyle(
-                          fontSize: 12.5,
-                          color: colors.accentInk,
-                          decoration: TextDecoration.underline,
-                          decorationColor: colors.accentInk)),
+                  child: Text(
+                    'View all',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: colors.accentInk,
+                      decoration: TextDecoration.underline,
+                      decorationColor: colors.accentInk,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -168,12 +136,14 @@ class DashboardScreen extends ConsumerWidget {
                     )
                   : Column(
                       children: sessions
-                          .map((s) => SessionRow(
-                                session: s,
-                                workflowName: s.workflowDefinitionId,
-                                onTap: () => context
-                                    .go('${Routes.sessions}/${s.id}'),
-                              ))
+                          .map(
+                            (s) => SessionRow(
+                              session: s,
+                              workflowName: s.workflowDefinitionId,
+                              onTap: () =>
+                                  context.go('${Routes.sessions}/${s.id}'),
+                            ),
+                          )
                           .toList(),
                     ),
             ),
@@ -234,25 +204,8 @@ class _SetupChecklist extends StatelessWidget {
             colors: colors,
           ),
           _CheckItem(
-            title: 'Connect a tool',
-            subtitle:
-                'Give agents access to GitHub, Figma, or your files.',
-            done: false,
-            colors: colors,
-            showChevron: true,
-            onTap: () => {},
-          ),
-          _CheckItem(
-            title: 'Add a skill',
-            subtitle: 'Write the instructions an agent follows.',
-            done: false,
-            colors: colors,
-            showChevron: true,
-            onTap: () => {},
-          ),
-          _CheckItem(
             title: 'Create an agent',
-            subtitle: 'Pair a skill with the tools it may use.',
+            subtitle: 'Define a role for the agent.',
             done: false,
             colors: colors,
             showChevron: true,
@@ -292,8 +245,7 @@ class _CheckItem extends StatelessWidget {
         decoration: BoxDecoration(
           border: isLast
               ? null
-              : Border(
-                  bottom: BorderSide(color: colors.line)),
+              : Border(bottom: BorderSide(color: colors.line)),
         ),
         child: Material(
           color: Colors.transparent,
@@ -306,8 +258,7 @@ class _CheckItem extends StatelessWidget {
                   : Radius.zero,
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
                   // Circle check box
@@ -318,15 +269,16 @@ class _CheckItem extends StatelessWidget {
                       color: done ? colors.success : Colors.transparent,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: done
-                            ? colors.success
-                            : colors.lineStrong,
+                        color: done ? colors.success : colors.lineStrong,
                         width: 1.5,
                       ),
                     ),
                     child: done
-                        ? const Icon(Icons.check_rounded,
-                            size: 12, color: Colors.white)
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 12,
+                            color: Colors.white,
+                          )
                         : null,
                   ),
                   const SizedBox(width: 12),
@@ -334,22 +286,27 @@ class _CheckItem extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(title,
-                            style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: done
-                                    ? colors.ink2
-                                    : colors.ink)),
-                        Text(subtitle,
-                            style: TextStyle(
-                                fontSize: 12.5, color: colors.ink2)),
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: done ? colors.ink2 : colors.ink,
+                          ),
+                        ),
+                        Text(
+                          subtitle,
+                          style: TextStyle(fontSize: 12.5, color: colors.ink2),
+                        ),
                       ],
                     ),
                   ),
                   if (showChevron)
-                    Icon(Icons.chevron_right_rounded,
-                        size: 18, color: colors.ink3),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: colors.ink3,
+                    ),
                 ],
               ),
             ),
@@ -377,9 +334,11 @@ class _SkeletonRows extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
             border: Border(
-                top: BorderSide(
-                    color: i == 0 ? Colors.transparent : colors.line,
-                    width: 1)),
+              top: BorderSide(
+                color: i == 0 ? Colors.transparent : colors.line,
+                width: 1,
+              ),
+            ),
           ),
           child: Row(
             children: [

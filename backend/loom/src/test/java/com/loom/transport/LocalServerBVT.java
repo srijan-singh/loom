@@ -64,8 +64,6 @@ class LocalServerBVT {
         dbFile.toFile().deleteOnExit();
 
         DatabaseManager db = new DatabaseManager(dbFile.toAbsolutePath().toString());
-        SkillRepository skillRepo = new SkillRepository(db);
-        MCPConnectionRepository mcpRepo = new MCPConnectionRepository(db);
         AgentRepository agentRepo = new AgentRepository(db);
         WorkflowRepository workflowRepo = new WorkflowRepository(db);
         WorkspaceRepository workspaceRepo = new WorkspaceRepository(db);
@@ -78,7 +76,6 @@ class LocalServerBVT {
                 new AgentNodeExecutor(
                         new MockAgentBackend(),
                         sseManager,
-                        skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
@@ -104,8 +101,6 @@ class LocalServerBVT {
                         sseManager,
                         workflowEngine,
                         agentRepo,
-                        skillRepo,
-                        mcpRepo,
                         sessionRepo,
                         execRepo,
                         workflowRepo,

@@ -19,7 +19,6 @@ package com.loom.engine.agent;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 import com.agentclientprotocol.sdk.client.transport.AgentParameters;
@@ -100,11 +99,7 @@ class AgentConnectionBVT {
                 () ->
                         connection
                                 .backend()
-                                .createSession(
-                                        AgentSessionRequest.builder()
-                                                .agentId("a")
-                                                .allowedMcpIds(List.of())
-                                                .build()));
+                                .createSession(AgentSessionRequest.builder().agentId("a").build()));
     }
 
     @Test
@@ -125,11 +120,7 @@ class AgentConnectionBVT {
         String session =
                 connection
                         .backend()
-                        .createSession(
-                                AgentSessionRequest.builder()
-                                        .agentId("a")
-                                        .allowedMcpIds(List.of())
-                                        .build());
+                        .createSession(AgentSessionRequest.builder().agentId("a").build());
         connection.backend().sendPrompt(session, "go", event -> {});
 
         long deadline = System.currentTimeMillis() + 15_000;

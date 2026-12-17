@@ -60,7 +60,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
  * {@link AgentBackendEvent.Type#PERMISSION_REQUEST} and block until the {@link PermissionStore}
  * future is resolved.
  *
- * <p>Limitations: {@code allowedMcpIds} is not yet mapped to ACP MCP server configs, and {@code
+ * <p>Limitations: the session opens with no MCP servers (the agent uses its own), and {@code
  * persistExecution} only records the worktree in memory (the caller owns database persistence of
  * {@code AgentExecution.backendSessionId}).
  */
@@ -80,7 +80,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
     private final ConcurrentHashMap<String, AgentEventSubscriber> subscribers =
             new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, String> pendingSkill = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> worktrees = new ConcurrentHashMap<>();
 
     /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
@@ -241,10 +240,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                         : System.getProperty("user.dir");
         try {
             String sessionId = active.newSession(new NewSessionRequest(cwd, List.of())).sessionId();
-            if (request.getSkillContent() != null && !request.getSkillContent().isBlank()) {
-                // ACP has no system-prompt field; the skill is prepended to the first prompt.
-                pendingSkill.put(sessionId, request.getSkillContent());
-            }
             return sessionId;
         } catch (RuntimeException e) {
             throw new AgentBackendException("session/new failed: " + e.getMessage(), e);
@@ -260,12 +255,8 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         }
         subscribers.put(sessionId, subscriber);
         try {
-            // The skill stays pending until the agent accepts the turn (first update or response),
-            // so a request rejected up front can be retried with it.
-            String skill = pendingSkill.get(sessionId);
-            String text = skill == null ? prompt : skill + "\n\n" + prompt;
-            AcpSchema.PromptResponse response = active.prompt(PromptRequest.text(sessionId, text));
-            pendingSkill.remove(sessionId);
+            AcpSchema.PromptResponse response =
+                    active.prompt(PromptRequest.text(sessionId, prompt));
             if (AcpSchema.StopReason.END_TURN.equals(response.stopReason())) {
                 subscriber.onEvent(AgentBackendEvent.sessionEndSuccess());
             } else {
@@ -318,7 +309,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         if (subscriber == null) {
             return;
         }
-        pendingSkill.remove(sessionId); // the agent is working on the turn: the skill was delivered
         Object update = notification.update();
         if (update instanceof AgentMessageChunk chunk) {
             if (chunk.content() instanceof TextContent text) {
@@ -368,7 +358,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         if (subscriber == null) {
             return new RequestPermissionResponse(new PermissionCancelled());
         }
-        pendingSkill.remove(request.sessionId());
         String requestId = UUID.randomUUID().toString();
         var decisionFuture = permissionStore.register(requestId);
         try {

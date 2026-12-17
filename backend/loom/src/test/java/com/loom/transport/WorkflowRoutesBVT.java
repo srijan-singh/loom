@@ -104,8 +104,6 @@ class WorkflowRoutesBVT {
         DatabaseManager db = new DatabaseManager(dbFile.toAbsolutePath().toString());
         TestFixtures.load(db);
 
-        SkillRepository skillRepo = new SkillRepository(db);
-        MCPConnectionRepository mcpRepo = new MCPConnectionRepository(db);
         AgentRepository agentRepo = new AgentRepository(db);
         WorkflowRepository workflowRepo = new WorkflowRepository(db);
         WorkspaceRepository workspaceRepo = new WorkspaceRepository(db);
@@ -118,7 +116,6 @@ class WorkflowRoutesBVT {
                 new AgentNodeExecutor(
                         new MockAgentBackend(),
                         sseManager,
-                        skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
@@ -144,8 +141,6 @@ class WorkflowRoutesBVT {
                         sseManager,
                         workflowEngine,
                         agentRepo,
-                        skillRepo,
-                        mcpRepo,
                         sessionRepo,
                         execRepo,
                         workflowRepo,

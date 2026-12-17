@@ -8,7 +8,7 @@
 
 ## Context
 
-The Loom engine needs a persistence layer to store and retrieve all core entities — skills, MCP connections, agent definitions, workflow definitions, workspaces, sessions, agent executions, and workspace knowledge. Every subsequent issue (CRUD routes, execution engine) reads and writes through this layer; nothing else touches the database directly.
+The Loom engine needs a persistence layer to store and retrieve all core entities — agent definitions, workflow definitions, workspaces, sessions, agent executions, and workspace knowledge. Every subsequent issue (CRUD routes, execution engine) reads and writes through this layer; nothing else touches the database directly.
 
 The engine runs as an embedded JVM process launched by the Flutter host. It must work on macOS, Linux, and Windows without requiring a separate database server process.
 
@@ -60,11 +60,11 @@ The schema is fixed, simple, and purpose-built. ORM abstraction adds more weight
 Plain POJOs — no framework annotations. ID is `UUID.randomUUID().toString()` generated in the no-arg constructor so callers never have to set it explicitly.
 
 ```
-Skill               WorkflowDefinition (→ nodes[], edges[])
-MCPConnection       Workspace
-AgentDefinition     Session
-WorkflowNode        AgentExecution
-WorkflowEdge        WorkspaceKnowledge
+AgentDefinition     WorkflowDefinition (→ nodes[], edges[])
+WorkflowNode        Workspace
+WorkflowEdge        Session
+                    AgentExecution
+                    WorkspaceKnowledge
 ```
 
 Enums:
@@ -74,7 +74,6 @@ WorkflowType        CHAIN | SUPERVISOR
 WorkflowCreatedBy   TEMPLATE | USER
 NodeType            SUPERVISOR | WORKER | START | END
 EdgeCondition       ON_SUCCESS | ON_FAILURE | ALWAYS
-MCPStatus           CONNECTED | DISCONNECTED
 SessionStatus       PENDING | RUNNING | COMPLETED | FAILED
 AgentExecutionStatus PENDING | RUNNING | COMPLETED | FAILED
 ```
@@ -94,8 +93,6 @@ Additional query methods:
 
 | Repository | Extra |
 |---|---|
-| `SkillRepository` | `findByTag(String)` |
-| `AgentRepository` | `findBySkillId(String)` |
 | `WorkflowRepository` | `findByType(WorkflowType)` |
 | `SessionRepository` | `findByWorkspaceId(String)`, `findByStatus(SessionStatus)` |
 | `WorkspaceRepository` | `findByWorkflowId(String)` — JOIN on `workspace_workflows` |
@@ -104,25 +101,13 @@ Additional query methods:
 
 ## Serialization Conventions
 
-### `tags` / `allowedMcpIds` — JSON array TEXT
+### `tags` — JSON array TEXT
 
 ```
 ["search", "web", "research"]  ←→  '["search","web","research"]'
 ```
 
 Stored as a JSON array string serialized by Jackson. This is lossless — tags containing commas round-trip as single values without corruption.
-
-`findByTag` uses SQLite's `json_each` table-valued function for exact-match semantics:
-
-```sql
-SELECT DISTINCT s.* FROM skills s, json_each(s.tags) t WHERE t.value = ?
-```
-
-`json_each` expands the array into rows, so each element is compared as a whole string. A tag `"a,b"` is found only by searching for `"a,b"`, never by searching for `"a"` or `"b"` alone.
-
-### `MCPConnection.config` — JSON TEXT
-
-Serialized with Jackson `ObjectMapper` as a `Map<String, Object>`. Config structures are heterogeneous and nested; JSON is the natural representation.
 
 ### `WorkflowDefinition.graph` — JSON TEXT
 
@@ -150,17 +135,9 @@ Stored in a single `graph` column rather than two join tables because:
 ## Schema
 
 ```sql
-CREATE TABLE IF NOT EXISTS skills (
-  id TEXT PRIMARY KEY, name TEXT, description TEXT,
-  content TEXT, tags TEXT, created_at INTEGER, updated_at INTEGER
-);
-CREATE TABLE IF NOT EXISTS mcp_connections (
-  id TEXT PRIMARY KEY, name TEXT, type TEXT,
-  config TEXT, status TEXT, created_at INTEGER
-);
 CREATE TABLE IF NOT EXISTS agent_definitions (
   id TEXT PRIMARY KEY, name TEXT, role_description TEXT,
-  skill_id TEXT, allowed_mcp_ids TEXT, created_at INTEGER, updated_at INTEGER
+  created_at INTEGER, updated_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS workflow_definitions (
   id TEXT PRIMARY KEY, name TEXT, type TEXT, created_by TEXT,
@@ -196,10 +173,10 @@ Timestamps are stored as `INTEGER` (Unix epoch milliseconds) — unambiguous, so
 `StorageBVT` — single end-to-end test method (`fullStorageRoundTrip`) that exercises all 8 repositories in sequence using a real SQLite file in a JVM temp directory:
 
 1. Save and round-trip each entity through `save → findById`
-2. Assert list fields (`tags`, `allowedMcpIds`) deserialize correctly as `List<String>`
+2. Assert list fields (`tags`) deserialize correctly as `List<String>`
 3. Assert `WorkflowDefinition` graph (3 nodes, 2 edges) serializes to JSON and deserializes back without data loss — all node types, positions, agent references, and edge conditions preserved
 4. Assert nullable `completedAt` is `null` before completion, non-null after
-5. Assert all extra query methods (`findByTag`, `findBySkillId`, `findByType`, `findByWorkspaceId`, `findByStatus`)
+5. Assert all extra query methods (`findByType`, `findByWorkspaceId`, `findByStatus`)
 6. Assert `findAll()` returns exactly 1 for each repository
 7. Assert `delete()` removes the record; subsequent `findById` returns `Optional.empty()`
 

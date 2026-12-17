@@ -73,12 +73,7 @@ public class NodeRunner {
      * @return the node's terminal status and output
      */
     public NodeResult run(String sessionId, WorkflowNode node, String ctx, long timeoutSeconds) {
-        return run(
-            sessionId,
-            node,
-            ctx,
-            timeoutSeconds,
-            false);
+        return run(sessionId, node, ctx, timeoutSeconds, false);
     }
 
     /**

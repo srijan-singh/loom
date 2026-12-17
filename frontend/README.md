@@ -18,21 +18,19 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 | Service | Status |
 |---|---|
 | `EngineProcessService` | Launches the Java engine JAR as a subprocess; parses `LOOM_PORT` / `LOOM_TOKEN` from stdout; tees all stdout+stderr to `$TMPDIR/loom-engine.log`; 30 s startup timeout. |
-| `ApiClient` | Thin Dio wrapper; injects `X-Loom-Token` on every request; resolves base URL from the live engine port or `LOOM_ENGINE_URL` dart-define; domain helpers for `/skills`, `/mcps`, `/agents`, `/sessions`, `/llm/connections`, `/llm/connections/{id}/default`, `/llm/connections/test`, `/health`. |
+| `ApiClient` | Thin Dio wrapper; injects `X-Loom-Token` on every request; resolves base URL from the live engine port or `LOOM_ENGINE_URL` dart-define; domain helpers for `/agents`, `/sessions`, `/health` (incl. `getAgentStatus`). |
 | `SseService` | Connects to `GET /events`; exposes a broadcast `Stream<WorkflowEvent>`; auto-reconnects on error after 5 s. |
-| `StorageService` | Onboarding completion flag → `SharedPreferences`. LLM connection data is managed exclusively by the backend. |
+| `StorageService` | Onboarding completion flag and the selected coding agent (`AgentConfig`) → `SharedPreferences`. |
 
 ### Onboarding (no shell chrome)
 - **Welcome screen** (`/onboarding/welcome`) — logo mark, tagline, body copy,
   primary CTA, fine-print, decorative woven-grid strip at the bottom edge.
-- **API key screen** (`/onboarding/api-key`) — OpenAI-compatible connection
-  setup using `LlmConnectionForm`; preset chips (OpenAI, OpenRouter, Groq,
-  Ollama, LM Studio, Custom) prefill name + base URL; free-text model ID with
-  suggestion chips; "Test connection" flow with inline status; "Save and
-  continue" creates a backend connection with `isDefault: true` and marks
-  onboarding complete.
-- **MCP setup screen** (`/onboarding/mcp-setup`) — stub; redirects straight to
-  dashboard (not yet built).
+- **Agent detection screen** (`/onboarding/agent`) — probes for known coding
+  agents (OpenCode, Claude Code, Codex) or accepts a manual path; "Connect"
+  saves the selection.
+- **Agent test screen** (`/onboarding/agent/test`) — restarts the engine with
+  the chosen agent and shows its connection status from `GET /health`;
+  completing it marks onboarding complete.
 
 ### App shell
 - **`AppShell`** — persistent 72 px left rail (Dashboard / Library / Workspaces
@@ -46,10 +44,10 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 ### Screens (inside the shell)
 | Screen | Route | Status |
 |---|---|---|
-| Dashboard | `/dashboard` | Implemented — time-of-day greeting; stat cards (skills / MCPs connected / agents); new-user setup checklist when all counts are zero; recent sessions list with skeleton loaders and empty state; "New workspace" + "Use a template" quick-start buttons. |
-| Library | `/library` | Implemented — tabbed view (Skills / MCPs / Agents). |
+| Dashboard | `/dashboard` | Implemented — time-of-day greeting; agents stat card; new-user setup checklist when there are no agents; recent sessions list with skeleton loaders and empty state; "New workspace" + "Use a template" quick-start buttons. |
+| Library | `/library` | Implemented — agent definitions list and editor (no tabs). |
 | Workspaces | `/workspaces` | Stub — empty state placeholder. |
-| Settings | `/settings` | Model connections — list with masked key + Default badge; Set default / Delete / Add connection (via `LlmConnectionForm` in a dialog). |
+| Settings | `/settings` | Coding agent — configured agent type and path, plus live connection status from `GET /health`. |
 | Session detail | `/sessions/:id` | Stub — falls back to `DashboardScreen`. |
 | Templates | `/templates` | Stub — falls back to `LibraryScreen`. |
 
@@ -71,7 +69,6 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 ## What's not yet built
 - Workspaces screen (create / manage workspaces)
 - Session detail screen (live SSE feed, event timeline)
-- MCP setup onboarding step
 - Dark-mode theme switch (wired in `LoomTheme` but `themeMode` is hardcoded to `ThemeMode.light`)
 - "View logs" action on the engine-down overlay
 

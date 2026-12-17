@@ -35,9 +35,6 @@ dependencies {
     // SQLite
     implementation("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")
 
-    // HTTP client for LLM providers
-    implementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
-
     // Agent Client Protocol client: drives coding agents (opencode, Gemini CLI, ...) over stdio
     implementation("com.agentclientprotocol:acp-core:$acpVersion")
     implementation("com.agentclientprotocol:acp-json-jackson2:$acpVersion")
@@ -58,7 +55,7 @@ dependencies {
     testImplementation("org.mockito:mockito-core:$mockitoVersion")
     testImplementation("org.mockito:mockito-junit-jupiter:$mockitoVersion")
     testImplementation("io.javalin:javalin-testtools:$javalinVersion")
-    testImplementation("com.squareup.okhttp3:mockwebserver:$okhttpVersion")
+    testImplementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
     testImplementation("org.assertj:assertj-core:$assertjVersion")
 
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

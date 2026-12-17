@@ -42,8 +42,6 @@ import java.util.stream.Collectors;
 public final class TestFixtures {
 
     // ── fixed IDs ─────────────────────────────────────────────────────────────
-    public static final String SKILL_ID = "skill-web-research";
-    public static final String MCP_ID = "mcp-brave";
     public static final String AGENT_ID = "agent-researcher";
     public static final String WORKFLOW_ID = "wf-research-pipeline";
     public static final String WORKSPACE_ID = "ws-research";

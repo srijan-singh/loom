@@ -15,11 +15,6 @@ updates:
     schedule:
       interval: "weekly"
 
-  - package-ecosystem: "npm"
-    directory: "/res/mock-llm"
-    schedule:
-      interval: "weekly"
-
   - package-ecosystem: "docker"
     directory: "/backend/loom/docker/sqlite"
     schedule:

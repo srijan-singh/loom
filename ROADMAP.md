@@ -19,12 +19,12 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ## Iteration 2 — Single Agent
 
-**Goal:** A fully working agent execution — load a skill, call an LLM, handle tool use, write a report.
+**Goal:** A fully working agent execution — call an LLM, handle tool use, write a report.
 
 - [ ] [LLM Gateway: Claude + GPT Providers](https://github.com/srijan-singh/loom/issues/4)
 - [ ] [Agent Definition CRUD + Single Agent Execution](https://github.com/srijan-singh/loom/issues/6)
 
-**Done when:** A single agent runs end-to-end via a REST call, uses an MCP tool, and writes a report to `workspace_knowledge`.
+**Done when:** A single agent runs end-to-end via a REST call and writes a report to `workspace_knowledge`.
 
 ---
 
@@ -44,9 +44,9 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 **Goal:** A usable app shell — onboarding, home dashboard, and full library management.
 
 - [ ] [Flutter — App Shell, Onboarding & Home Dashboard](https://github.com/srijan-singh/loom/issues/8)
-- [ ] [Flutter — Library Screens (Skills, MCPs, Agents)](https://github.com/srijan-singh/loom/issues/9)
+- [ ] [Flutter — Library Screens (Agents)](https://github.com/srijan-singh/loom/issues/9)
 
-**Done when:** A user can complete onboarding, add an API key, connect an MCP, create a skill, and define an agent — all without touching the backend directly.
+**Done when:** A user can complete onboarding, add an API key, and define an agent — all without touching the backend directly.
 
 ---
 
@@ -61,12 +61,14 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ---
 
-## Iteration 6 — Templates & MCP Display
+## Iteration 6 — Templates
 
 **Goal:** One-click workflow assembly from a template based on the user's connected tools.
 
-- [ ] [Java — Template Engine, MCP Client & Knowledge Store API](https://github.com/srijan-singh/loom/issues/12)
-- [ ] [Flutter — Template Selection Screen & MCP Tools Display](https://github.com/srijan-singh/loom/issues/13)
+- [ ] [Java — Template Engine & Knowledge Store API](https://github.com/srijan-singh/loom/issues/12)
+- [ ] [Flutter — Template Selection Screen](https://github.com/srijan-singh/loom/issues/13)
+
+> MCP support (client, connection records, tool enumeration) is out of scope; the coding agent owns tools and MCP (D-010).
 
 **Done when:** A user with GitHub + Figma connected can select the UX Designer template and get a correctly assembled workflow with the right agents pre-wired.
 
@@ -74,22 +76,21 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ## Iteration 7 — AgentBackend Real Adapter + Tech-Debt Removal
 
-**Goal:** Replace the internal LLM execution loop with a real `AgentBackend` adapter (ACP or opencode, as decided by the spike in issue #1). Delete the entire obsolete LLM stack.
+**Goal:** Replace the internal LLM execution loop with the ACP-based `AgentBackend` adapter (D-009) and delete the obsolete LLM stack.
 
-> This iteration is blocked on the spike result. See D-009 and [issue #36](https://github.com/srijan-singh/loom/issues/36).
-
-- [ ] Wire the chosen real adapter (`AcpAgentBackend` or `OpencodeAgentBackend`) and pass the manual smoke test: stream a prompt, receive tokens, cancel mid-run
-- [ ] **Delete obsolete production classes** (after real adapter passes smoke test):
-  - `LLMGateway`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `LLMProviderFactory`, `ProviderConfig`
+- [x] Wire `AcpAgentBackend` into node execution (`AgentNodeExecutor`, called by `NodeRunner`)
+- [x] **Delete obsolete production classes:**
+  - `LLMGateway`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `LLMProviderFactory`, `ProviderConfig`, `LLMConnection`
   - `OpenAICompatibleProvider`, `MockLLMProvider`
   - `AgentRuntime`, `AgentRunner`, `ContextBuilder`
-  - LLM-connection routes (`LLMRoutes.java`) and `llm_connections` table (or repurpose as agent-backend configuration)
-- [ ] **Delete obsolete tests** that target the removed classes:
-  - `AgentRuntimeToolContinuationTest`, `LLMProviderFactoryTest`, `OpenAICompatibleProviderTest`, `LLMRoutesBVT`, `SLMIntegrationBVT`
-- [ ] Update `Main.java` to wire the real adapter and remove all `LLMGateway`/`AgentRuntime` construction
-- [ ] Update `ARCHITECTURE.md §4` to remove all `[TECH DEBT]` markers
+  - `LLMRoutes`, `LLMConnectionRepository`, the `llm_connections` table and `AgentDefinition.llmConnectionId` 
+- [x] **Delete obsolete tests** that target the removed classes
+- [x] Update `Main.java` to build `AgentConnection` and remove all `LLMGateway`/`AgentRuntime` construction
+- [x] Update `ARCHITECTURE.md §4` to remove all `[TECH DEBT]` markers
+- [x] Replace the Flutter model-connections settings and the agent editor's LLM dropdown with a coding-agent status view
+- [ ] Manual smoke test with a real agent: run a workflow end to end, stream tokens, cancel mid-run
 
-**Done when:** No reference to `LLMGateway`, `ClaudeProvider`, `GPTProvider`, `AgentRuntime`, or `MockLLMProvider` remains in production code. All tests pass. The smoke test passes end-to-end with the real adapter.
+**Done when:** No reference to `LLMGateway`, `AgentRuntime`, or `MockLLMProvider` remains in production code. All tests pass. The smoke test passes end-to-end with a real agent.
 
 ---
 

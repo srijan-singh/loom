@@ -72,16 +72,6 @@ public class SessionRoutes {
     }
 
     /**
-     * Backward-compatible constructor without permission store (permission routes will return 503).
-     */
-    public SessionRoutes(
-            SessionRepository sessionRepository,
-            WorkflowEngine workflowEngine,
-            AgentExecutionRepository executionRepository) {
-        this(sessionRepository, workflowEngine, executionRepository, new PermissionStore());
-    }
-
-    /**
      * Registers all session-related routes on the given router.
      *
      * @param router the Javalin routing API to register routes on

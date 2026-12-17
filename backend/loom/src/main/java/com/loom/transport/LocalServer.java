@@ -22,21 +22,15 @@ import lombok.extern.slf4j.Slf4j;
 
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.AgentConnection;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.PermissionStore;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
-import com.loom.storage.repository.LLMConnectionRepository;
-import com.loom.storage.repository.MCPConnectionRepository;
 import com.loom.storage.repository.SessionRepository;
-import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.routes.AgentRoutes;
-import com.loom.transport.routes.LLMRoutes;
-import com.loom.transport.routes.MCPRoutes;
 import com.loom.transport.routes.SessionRoutes;
-import com.loom.transport.routes.SkillRoutes;
 import com.loom.transport.routes.WorkflowRoutes;
 import com.loom.transport.routes.WorkspaceRoutes;
 
@@ -61,47 +55,35 @@ public class LocalServer {
 
     private final String expectedToken;
     private final SSEManager sseManager;
-    private final AgentRuntime agentRuntime;
     private final WorkflowEngine workflowEngine;
     private final AgentRepository agentRepository;
-    private final SkillRepository skillRepository;
-    private final MCPConnectionRepository mcpRepository;
     private final SessionRepository sessionRepository;
     private final AgentExecutionRepository executionRepository;
     private final WorkflowRepository workflowRepository;
     private final WorkspaceRepository workspaceRepository;
     private final GraphResolver graphResolver;
-    private final LLMConnectionRepository llmConnectionRepository;
     private AgentConnection agentConnection;
     private Javalin app;
 
     public LocalServer(
             String expectedToken,
             SSEManager sseManager,
-            AgentRuntime agentRuntime,
             WorkflowEngine workflowEngine,
             AgentRepository agentRepository,
-            SkillRepository skillRepository,
-            MCPConnectionRepository mcpRepository,
             SessionRepository sessionRepository,
             AgentExecutionRepository executionRepository,
             WorkflowRepository workflowRepository,
             WorkspaceRepository workspaceRepository,
-            GraphResolver graphResolver,
-            LLMConnectionRepository llmConnectionRepository) {
+            GraphResolver graphResolver) {
         this.expectedToken = expectedToken != null ? expectedToken.strip() : null;
         this.sseManager = sseManager;
-        this.agentRuntime = agentRuntime;
         this.workflowEngine = workflowEngine;
         this.agentRepository = agentRepository;
-        this.skillRepository = skillRepository;
-        this.mcpRepository = mcpRepository;
         this.sessionRepository = sessionRepository;
         this.executionRepository = executionRepository;
         this.workflowRepository = workflowRepository;
         this.workspaceRepository = workspaceRepository;
         this.graphResolver = graphResolver;
-        this.llmConnectionRepository = llmConnectionRepository;
     }
 
     /**
@@ -116,12 +98,16 @@ public class LocalServer {
     public void start(int port) {
         AgentRoutes agentRoutes = new AgentRoutes(agentRepository);
         WorkflowRoutes workflowRoutes = new WorkflowRoutes(workflowRepository, graphResolver);
-        SkillRoutes skillRoutes = new SkillRoutes(skillRepository);
-        MCPRoutes mcpRoutes = new MCPRoutes(mcpRepository);
+        // Permission decisions must resolve the same store the agent backend blocks on. A
+        // connection that failed before its backend was built has no store.
+        PermissionStore backendStore =
+                agentConnection == null ? null : agentConnection.permissionStore();
+        PermissionStore permissionStore =
+                backendStore != null ? backendStore : new PermissionStore();
         SessionRoutes sessionRoutes =
-                new SessionRoutes(sessionRepository, workflowEngine, executionRepository);
+                new SessionRoutes(
+                        sessionRepository, workflowEngine, executionRepository, permissionStore);
         WorkspaceRoutes workspaceRoutes = new WorkspaceRoutes(workspaceRepository);
-        LLMRoutes llmRoutes = new LLMRoutes(llmConnectionRepository);
 
         app =
                 Javalin.create(
@@ -168,11 +154,8 @@ public class LocalServer {
                                             });
                                     agentRoutes.register(config.routes);
                                     workflowRoutes.register(config.routes);
-                                    skillRoutes.register(config.routes);
-                                    mcpRoutes.register(config.routes);
                                     sessionRoutes.register(config.routes);
                                     workspaceRoutes.register(config.routes);
-                                    llmRoutes.register(config.routes);
                                 })
                         .start(port);
         log.info("Started Loom engine on port {}", port);

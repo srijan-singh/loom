@@ -147,10 +147,10 @@ abstract class BaseRepository<T> {
      * UPDATE SET} clause (it never changes on conflict). All remaining columns are included in the
      * update.
      *
-     * <p>Example — {@code upsert("skills", "id","name","tags","created_at","updated_at")} produces:
+     * <p>Example — {@code upsert("items", "id","name","tags","created_at","updated_at")} produces:
      *
      * <pre>{@code
-     * INSERT INTO skills (id, name, tags, created_at, updated_at)
+     * INSERT INTO items (id, name, tags, created_at, updated_at)
      * VALUES (?, ?, ?, ?, ?)
      * ON CONFLICT(id) DO UPDATE SET
      * name=excluded.name, tags=excluded.tags, updated_at=excluded.updated_at

@@ -8,7 +8,7 @@
 
 ## Context
 
-The backend module is a Gradle project under `backend/loom/`. It needs automated verification on every push and pull request so that broken builds and failing tests are caught before merging. The artifact produced by the build — `loom-engine.jar` — must be verified end-to-end: (1) the SLM integration must pass against a live Ollama model, and (2) the Flutter application must successfully boot against the same JAR and pass its integration checks.
+The backend module is a Gradle project under `backend/loom/`. It needs automated verification on every push and pull request so that broken builds and failing tests are caught before merging. The artifact produced by the build — `loom-engine.jar` — must be verified end-to-end: (1) the agent integration must pass against a live coding agent backed by an Ollama model, and (2) the Flutter application must successfully boot against the same JAR and pass its integration checks.
 
 ---
 
@@ -21,7 +21,7 @@ build-and-test ──→ integration  ──→ flutter-boot ──→ package
                ──→ flutter-unit ──────────────────────────↗
 ```
 
-Every downstream job runs only when `build-and-test` passes. `flutter-boot` additionally requires `integration` to pass — Flutter never boots the JAR against an SLM that has not been validated. `package` requires both `flutter-boot` and `flutter-unit` to pass — the artifact is promoted only after the full verification chain succeeds.
+Every downstream job runs only when `build-and-test` passes. `flutter-boot` additionally requires `integration` to pass — Flutter never boots the JAR against an agent integration that has not been validated. `package` requires both `flutter-boot` and `flutter-unit` to pass — the artifact is promoted only after the full verification chain succeeds.
 
 ---
 
@@ -67,7 +67,7 @@ The `paths` filter restricts runs to changes inside `backend/loom/`, `frontend/`
 
 ### Job 2: `integration`
 
-Runs the integration BVTs (`SLMIntegrationBVT`, `AgentIntegrationBVT`) against a live `loom-engine.jar` and a local Ollama instance. Requires `build-and-test`.
+Runs the integration BVT (`AgentIntegrationBVT`) against a live `loom-engine.jar` and a local Ollama instance. Requires `build-and-test`.
 
 | Step | Purpose |
 |---|---|
@@ -82,7 +82,7 @@ Runs the integration BVTs (`SLMIntegrationBVT`, `AgentIntegrationBVT`) against a
 | `./gradlew integrationTest` | Runs the integration BVTs (selected by `includeTags("integration")` in the task definition); receives base URL + token via `LOOM_INTEGRATION_BASE_URL` / `LOOM_INTEGRATION_TOKEN` env vars |
 | Upload integration test report | `actions/upload-artifact@v4`, 7-day retention |
 
-#### Why `SLMIntegrationBVT` uses system properties, not env vars directly
+#### Why `AgentIntegrationBVT` uses system properties, not env vars directly
 
 `build.gradle.kts` reads `LOOM_INTEGRATION_BASE_URL` and `LOOM_INTEGRATION_TOKEN` from the environment and passes them to JUnit via `systemProperty(...)`. This keeps the test class free of env-var lookups and makes the values available locally via `-Dloom.integration.baseUrl=...` without changing the CI workflow.
 
@@ -90,7 +90,7 @@ Runs the integration BVTs (`SLMIntegrationBVT`, `AgentIntegrationBVT`) against a
 
 ### Job 3: `flutter-boot`
 
-Runs the Flutter integration test against a freshly booted `loom-engine.jar`. Requires `integration` — Flutter never runs the boot test against an engine that has not already passed the SLM BVT.
+Runs the Flutter integration test against a freshly booted `loom-engine.jar`. Requires `integration` — Flutter never runs the boot test against an engine that has not already passed the agent BVT.
 
 | Step | Purpose |
 |---|---|
@@ -129,7 +129,7 @@ Runs Flutter static analysis and unit tests independently of the engine. Require
 
 ### Job 5: `package`
 
-Pure artifact-promotion step. Requires both `flutter-boot` and `flutter-unit` — the artifact is promoted only after the full verification chain (Java unit tests → SLM BVT → Flutter boot test + Flutter unit tests) has passed.
+Pure artifact-promotion step. Requires both `flutter-boot` and `flutter-unit` — the artifact is promoted only after the full verification chain (Java unit tests → agent BVT → Flutter boot test + Flutter unit tests) has passed.
 
 | Step | Purpose |
 |---|---|
@@ -144,7 +144,7 @@ No build tooling required — no Java install, no Gradle invocation.
 
 ### Sequential gate: `integration` before `flutter-boot`
 
-Flutter must not boot the JAR until the SLM BVT has confirmed the engine behaves correctly against a live model. The `needs: integration` constraint enforces this. If Ollama is unavailable or the model call fails, the Flutter boot test never runs — no false positives.
+Flutter must not boot the JAR until the agent BVT has confirmed the engine behaves correctly against a live model. The `needs: integration` constraint enforces this. If Ollama is unavailable or the model call fails, the Flutter boot test never runs — no false positives.
 
 ### Ollama model cache shared across jobs
 
@@ -171,7 +171,7 @@ Static analysis and unit tests are fast and device-independent. Running them in 
 | `test-report` | 7 days | Debugging recent unit test failures |
 | `loom-engine-staging` | 1 day | Temporary hand-off: `build-and-test` → `integration`, `flutter-boot`, `package` |
 | `loom-engine` | 30 days | Long enough for manual smoke tests and Flutter subprocess integration |
-| `integration-test-report` | 7 days | Debugging SLM BVT failures |
+| `integration-test-report` | 7 days | Debugging agent BVT failures |
 | `flutter-boot-test-report` | 7 days | Debugging Flutter boot failures |
 
 ---

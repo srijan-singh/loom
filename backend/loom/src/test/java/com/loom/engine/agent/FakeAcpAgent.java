@@ -18,7 +18,6 @@ package com.loom.engine.agent;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import com.agentclientprotocol.sdk.agent.AcpAgent;
 import com.agentclientprotocol.sdk.agent.SyncPromptContext;
@@ -52,7 +51,6 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolKind;
  *       selected:<optionId>} or {@code cancelled}
  *   <li>{@code deny-required} asks for permission and fails the turn if it is approved
  *   <li>{@code tool} runs one tool call whose completion update omits the tool name and rawOutput
- *   <li>{@code fail-first} rejects the first prompt before doing anything, then behaves like echo
  *   <li>{@code exit-on-prompt} dies as soon as a prompt arrives
  * </ul>
  */
@@ -62,7 +60,6 @@ public final class FakeAcpAgent {
 
     public static void main(String[] args) {
         String mode = args.length > 0 ? args[0] : "echo";
-        AtomicInteger prompts = new AtomicInteger();
         AcpAgent.sync(new StdioAcpAgentTransport())
                 .initializeHandler(req -> InitializeResponse.ok())
                 .newSessionHandler(
@@ -85,12 +82,6 @@ public final class FakeAcpAgent {
                                     ctx.sendMessage("denied");
                                 }
                                 case "tool" -> runTool(ctx);
-                                case "fail-first" -> {
-                                    if (prompts.getAndIncrement() == 0) {
-                                        throw new IllegalStateException("rejected up front");
-                                    }
-                                    ctx.sendMessage("ok: " + req.text());
-                                }
                                 case "exit-on-prompt" -> Runtime.getRuntime().halt(3);
                                 default -> ctx.sendMessage("ok: " + req.text());
                             }

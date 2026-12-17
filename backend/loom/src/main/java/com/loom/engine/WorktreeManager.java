@@ -93,6 +93,7 @@ public class WorktreeManager {
                                     repoPath,
                                     "worktree",
                                     "add",
+                                    "--detach",
                                     worktreePath.toString())
                             .inheritIO()
                             .start()
@@ -111,6 +112,80 @@ public class WorktreeManager {
 
         log.info("WorktreeManager: created worktree at {}", worktreePath);
         return worktreePath.toString();
+    }
+
+    /**
+     * Saves the node's work onto a branch ({@code loom/<executionId>-<nodeId>-<time>}) so that
+     * removing the worktree does not discard it: uncommitted changes are committed there, and
+     * commits made on the detached HEAD that no branch, tag or remote references are kept by the
+     * branch.
+     *
+     * @return the branch holding the work, or empty when the worktree has nothing to preserve
+     * @throws WorktreeException if the work could not be saved; the worktree must then be kept
+     */
+    public Optional<String> preserve(String nodeId, String executionId) throws WorktreeException {
+        String dirName = executionId + "-" + nodeId;
+        Path worktreePath = worktreeRoot.resolve(dirName);
+        boolean dirty = !git(worktreePath, "status", "--porcelain").isBlank();
+        boolean unreferencedCommits =
+                !"0"
+                        .equals(
+                                git(
+                                                worktreePath,
+                                                "rev-list",
+                                                "--count",
+                                                "HEAD",
+                                                "--not",
+                                                "--branches",
+                                                "--tags",
+                                                "--remotes")
+                                        .strip());
+        if (!dirty && !unreferencedCommits) {
+            return Optional.empty();
+        }
+        // Retries reuse the execution id, so each preserved attempt gets its own branch.
+        String branch = "loom/" + dirName + "-" + System.currentTimeMillis();
+        git(worktreePath, "checkout", "-b", branch);
+        if (dirty) {
+            git(worktreePath, "add", "-A");
+            git(
+                    worktreePath,
+                    "-c",
+                    "user.name=Loom",
+                    "-c",
+                    "user.email=loom@localhost",
+                    "commit",
+                    "--no-verify",
+                    "-m",
+                    "Loom: work from node " + nodeId);
+        }
+        log.info("WorktreeManager: preserved work from {} on branch {}", worktreePath, branch);
+        return Optional.of(branch);
+    }
+
+    /** Runs git in {@code dir} and returns its stdout; a non-zero exit is a failure. */
+    private static String git(Path dir, String... args) throws WorktreeException {
+        String[] command = new String[args.length + 3];
+        command[0] = "git";
+        command[1] = "-C";
+        command[2] = dir.toString();
+        System.arraycopy(args, 0, command, 3, args.length);
+        try {
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes());
+            if (process.waitFor() != 0) {
+                throw new WorktreeException(
+                        "git " + String.join(" ", args) + " failed in " + dir + ": " + output);
+            }
+            return output;
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new WorktreeException(
+                    "git " + String.join(" ", args) + " failed in " + dir + ": " + e.getMessage(),
+                    e);
+        }
     }
 
     /**

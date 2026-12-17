@@ -52,7 +52,7 @@ public class Session { ... }
 **Exceptions:**
 - Use `@Getter` alone on immutable value objects with no setters (e.g. `ExecutionPlan`, `SupervisorExecutionPlan`).
 - Use `@Data @NoArgsConstructor` when Jackson deserialisation requires a no-arg constructor (e.g. `SupervisorResponse`).
-- Use `@Data @Builder` for builder-pattern DTOs (e.g. `LLMRequest`, `WorkflowEvent`).
+- Use `@Data @Builder` for builder-pattern DTOs (e.g. `AgentSessionRequest`, `WorkflowEvent`).
 
 **Why Checkstyle cannot enforce this:**
 Checkstyle has no knowledge of Lombok's semantic equivalences. This convention must be
@@ -75,10 +75,10 @@ add an import at the top of the file. Using `java.util.ArrayList` inline instead
 ```java
 // ✅ correct
 import java.util.ArrayList;
-List<LLMMessage> history = new ArrayList<>();
+List<String> toDispatch = new ArrayList<>();
 
 // ❌ wrong — FQCN in method body
-java.util.List<com.loom.llm.LLMMessage> history = new java.util.ArrayList<>();
+java.util.List<String> toDispatch = new java.util.ArrayList<>();
 ```
 
 ---
@@ -102,7 +102,7 @@ Counts the number of decision points in a method (each `if`, `else`, `for`, `whi
 | Method | CC | Notes |
 |---|---|---|
 | `GraphResolver.resolveChain` | 30 | DAG validation + topological sort |
-| `WorkflowEngine.runSupervisor` | 32 | Supervisor orchestration loop |
+| `SupervisorExecutor.run` | 32 | Supervisor orchestration loop (moved out of `WorkflowEngine`; figure predates the move) |
 
 These methods exist above the "warning" threshold intentionally. New code must not exceed 35.
 
@@ -118,7 +118,7 @@ reflect genuine algorithmic depth, not sloppiness.
 |---|---|
 | `GraphResolver.resolveChain` | ~8,626,176 |
 | `GraphResolver.resolveSupervisor` | ~673,920 |
-| `WorkflowEngine.runSupervisor` | ~2,796,752 |
+| `SupervisorExecutor.run` | ~2,796,752 (predates the move out of `WorkflowEngine`) |
 
 These numbers mean these methods cannot be fully unit-tested via branch coverage alone.
 When refactoring these methods, decompose them and bring NPath below 200.

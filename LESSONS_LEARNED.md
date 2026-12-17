@@ -45,10 +45,12 @@ Loom shipped a hand-rolled agent execution loop inside `AgentRuntime`: LLM strea
 When the LLM layer was first designed (D-008), no mature local agent runtime existed. Building the loop in-house was the only viable option. The decision to replace it was not made at the time because "wait for the ecosystem to mature" is a hard call to make on a fixed timeline. The loop also accumulated tests that verified its internals (multi-turn tool-call continuation, gateway resolution), which created inertia: replacing the loop meant deleting tests, which feels like regression even when it is progress.
 
 **What changed**
-- `AgentBackend` port interface introduced (issue #36); `NodeRunner` now calls `abort()` on timeout via the port.
+- `AgentBackend` port interface introduced (issue #36); `AgentNodeExecutor` runs every node through it and `NodeRunner` aborts the backend session on timeout.
 - `MockAgentBackend` replaces `MockLLMProvider` for offline tests; test coverage no longer depends on the LLM internals.
 - `EventTranslator` is the single mapping layer between raw backend events and Loom SSE events.
-- The entire obsolete LLM stack (`LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`) is marked `[TECH DEBT]` in ARCHITECTURE.md and scheduled for deletion in Roadmap Iteration 7, once the spike (issue #1) confirms which real adapter to ship.
+- The entire obsolete LLM stack (`LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`, `LLMRoutes`, `LLMConnectionRepository`) was deleted in Roadmap Iteration 7 once `AcpAgentBackend` was wired in.
+- The port existed for a while with nothing in production calling it, so two wiring gaps went unnoticed: `NodeRunner` never registered backend sessions (abort-on-timeout was dead code), and `SessionRoutes` held a different `PermissionStore` from the backend's. Both were fixed when the executor was wired in. A port that only tests exercise is not yet verified.
+- The schema was edited in place with no migration, since Loom is not yet in production. Local dev databases created earlier still contain `llm_connections`. Resetting the database deletes **all** data in it, not just `llm_connections`: workflow definitions, sessions and agent executions are removed too. Before resetting, copy the file named by `LOOM_DB_PATH` (default `./loom.db`) somewhere safe, then delete the original.
 
 **Takeaway**
 When you build a subsystem from scratch because the ecosystem has no mature option, write it behind a port (interface) from day one — not after the fact. When a mature library eventually covers the subsystem, swapping the implementation is a one-class change. Building it directly into the calling layer makes the swap a multi-week refactor that touches tests, documentation, and production wiring simultaneously.
@@ -59,7 +61,7 @@ When you build a subsystem from scratch because the ecosystem has no mature opti
 
 **Date:** 2026-10-14
 **Area:** Architecture
-**Related:** D-008, [`OpenAICompatibleProvider`](backend/loom/src/main/java/com/loom/llm/OpenAICompatibleProvider.java)
+**Related:** D-008 (since superseded by D-009; `OpenAICompatibleProvider` has been deleted)
 
 **What happened**
 The original LLM layer had two separate implementation classes — `ClaudeProvider` and `GPTProvider` — each hardcoding the provider's base URL, reading its own env vars (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), and containing provider-specific parsing logic. Adding a third provider (e.g. a local model via Ollama) would have required a new class, a new env var, a new `LLM_PROVIDER` enum value, and a new factory branch. The pattern also prevented per-agent model selection and required a process restart to switch providers.
@@ -68,7 +70,7 @@ The original LLM layer had two separate implementation classes — `ClaudeProvid
 The initial implementation targeted two specific providers. The divergence between them felt like it justified separate classes, and there was no immediate need to support more than one provider simultaneously. The env-var-per-provider model was the path of least resistance.
 
 **What changed**
-Both classes were deleted. [`OpenAICompatibleProvider`](backend/loom/src/main/java/com/loom/llm/OpenAICompatibleProvider.java) replaces them: a single `LLMGateway` implementation that accepts `baseUrl`, `apiKey`, and `model` via constructor injection and works with any endpoint that speaks the OpenAI Chat Completions API — which includes OpenAI, Anthropic (via compatibility layer), Ollama, llama.cpp, LM Studio, and most hosted providers. Provider selection became a data concern (a row in `llm_connections`) rather than a code concern.
+Both classes were deleted. `OpenAICompatibleProvider` replaced them: a single `LLMGateway` implementation that accepts `baseUrl`, `apiKey`, and `model` via constructor injection and works with any endpoint that speaks the OpenAI Chat Completions API — which includes OpenAI, Anthropic (via compatibility layer), Ollama, llama.cpp, LM Studio, and most hosted providers. Provider selection became a data concern (a row in `llm_connections`) rather than a code concern.
 
 **Takeaway**
 Before writing a new provider class, check whether the target endpoint exposes an OpenAI-compatible API — if it does, adding a new `LLMConnection` row is sufficient and no code change is needed.

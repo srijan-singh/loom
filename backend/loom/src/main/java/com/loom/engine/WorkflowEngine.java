@@ -34,7 +34,7 @@ import com.loom.LoomEnv;
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
 import com.loom.domain.WorkflowDefinition;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.executor.ChainExecutor;
 import com.loom.engine.executor.SupervisorExecutor;
 import com.loom.engine.graph.ExecutionPlan;
@@ -84,7 +84,7 @@ public class WorkflowEngine {
     /**
      * Constructs a WorkflowEngine with production-ready bounded thread pools.
      *
-     * @param agentRuntime runtime used to execute individual workflow nodes
+     * @param agentNodeExecutor executes individual workflow nodes through the agent backend
      * @param stateManager tracker for per-node execution status
      * @param graphResolver validator and topological sorter for workflow definitions
      * @param sessionRepository repository for reading and updating session records
@@ -94,7 +94,7 @@ public class WorkflowEngine {
      * @param knowledgeRepository repository for fetching workspace knowledge by session
      */
     public WorkflowEngine(
-            AgentRuntime agentRuntime,
+            AgentNodeExecutor agentNodeExecutor,
             StateManager stateManager,
             GraphResolver graphResolver,
             SessionRepository sessionRepository,
@@ -151,7 +151,7 @@ public class WorkflowEngine {
                         new ThreadPoolExecutor.AbortPolicy());
 
         NodeRunner nodeRunner =
-                new NodeRunner(agentRuntime, stateManager, nodeExecutor, sseManager);
+                new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
         this.chainExecutor =
                 new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
         this.supervisorExecutor =
@@ -170,7 +170,7 @@ public class WorkflowEngine {
      * Package-private constructor for tests. Accepts externally supplied executors so tests can
      * inject synchronous or deterministic thread pools without starting background threads.
      *
-     * @param agentRuntime runtime used to execute individual workflow nodes
+     * @param agentNodeExecutor executes individual workflow nodes through the agent backend
      * @param stateManager tracker for per-node execution status
      * @param graphResolver validator and topological sorter for workflow definitions
      * @param sessionRepository repository for reading and updating session records
@@ -181,7 +181,7 @@ public class WorkflowEngine {
      * @param nodeExecutor executor used to run individual node tasks with timeout
      */
     WorkflowEngine(
-            AgentRuntime agentRuntime,
+            AgentNodeExecutor agentNodeExecutor,
             StateManager stateManager,
             GraphResolver graphResolver,
             SessionRepository sessionRepository,
@@ -197,7 +197,7 @@ public class WorkflowEngine {
         this.executor = executor;
 
         NodeRunner nodeRunner =
-                new NodeRunner(agentRuntime, stateManager, nodeExecutor, sseManager);
+                new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
         this.chainExecutor =
                 new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
         this.supervisorExecutor =
@@ -210,7 +210,7 @@ public class WorkflowEngine {
      * workerExecutor (used by SUPERVISOR tests).
      */
     WorkflowEngine(
-            AgentRuntime agentRuntime,
+            AgentNodeExecutor agentNodeExecutor,
             StateManager stateManager,
             GraphResolver graphResolver,
             SessionRepository sessionRepository,
@@ -228,7 +228,7 @@ public class WorkflowEngine {
         this.executor = executor;
 
         NodeRunner nodeRunner =
-                new NodeRunner(agentRuntime, stateManager, nodeExecutor, sseManager);
+                new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
         this.chainExecutor =
                 new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
         this.supervisorExecutor =

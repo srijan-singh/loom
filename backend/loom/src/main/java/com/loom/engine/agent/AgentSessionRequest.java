@@ -19,8 +19,6 @@ package com.loom.engine.agent;
 import lombok.Builder;
 import lombok.Value;
 
-import java.util.List;
-
 /** Carries all information needed to open a new agent session on the backend. */
 @Value
 @Builder
@@ -28,18 +26,6 @@ public class AgentSessionRequest {
 
     /** Loom agent definition id (for logging / auditing). */
     private String agentId;
-
-    /**
-     * System prompt / skill content that describes what the agent should do. May be {@code null} if
-     * no skill is attached to the agent.
-     */
-    private String skillContent;
-
-    /**
-     * MCP server ids the agent is allowed to call. The backend restricts tool access to servers in
-     * this list.
-     */
-    private List<String> allowedMcpIds;
 
     /**
      * Absolute path of the git worktree allocated for this node execution, or {@code null} for

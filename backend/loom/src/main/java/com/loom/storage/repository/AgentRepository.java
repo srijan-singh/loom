@@ -18,7 +18,6 @@ package com.loom.storage.repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.List;
 
 import com.loom.domain.AgentDefinition;
 import com.loom.storage.DatabaseManager;
@@ -28,29 +27,14 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
     // column names
     private static final String COL_NAME = "name";
     private static final String COL_ROLE_DESCRIPTION = "role_description";
-    private static final String COL_SKILL_ID = "skill_id";
-    private static final String COL_ALLOWED_MCP_IDS = "allowed_mcp_ids";
     private static final String COL_CREATED_AT = "created_at";
     private static final String COL_UPDATED_AT = "updated_at";
-    private static final String COL_LLM_CONNECTION_ID = "llm_connection_id";
 
     // queries
     private static final String TABLE = "agent_definitions";
 
-    private static final String FIND_BY_SKILL_ID =
-            "SELECT * FROM agent_definitions WHERE skill_id = ?";
-
     private static final String SAVE =
-            upsert(
-                    TABLE,
-                    COL_ID,
-                    COL_NAME,
-                    COL_ROLE_DESCRIPTION,
-                    COL_SKILL_ID,
-                    COL_ALLOWED_MCP_IDS,
-                    COL_CREATED_AT,
-                    COL_UPDATED_AT,
-                    COL_LLM_CONNECTION_ID);
+            upsert(TABLE, COL_ID, COL_NAME, COL_ROLE_DESCRIPTION, COL_CREATED_AT, COL_UPDATED_AT);
 
     public AgentRepository(DatabaseManager db) {
         super(db, TABLE);
@@ -64,16 +48,9 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
                             ps.setString(1, agent.getId());
                             ps.setString(2, agent.getName());
                             ps.setString(3, agent.getRoleDescription());
-                            ps.setString(4, agent.getSkillId());
-                            ps.setString(5, toJsonList(agent.getAllowedMcpIds()));
-                            ps.setLong(6, agent.getCreatedAt());
-                            ps.setLong(7, agent.getUpdatedAt());
-                            ps.setString(8, agent.getLlmConnectionId());
+                            ps.setLong(4, agent.getCreatedAt());
+                            ps.setLong(5, agent.getUpdatedAt());
                         });
-    }
-
-    public List<AgentDefinition> findBySkillId(String skillId) {
-        return db().queryList(FIND_BY_SKILL_ID, ps -> ps.setString(1, skillId), this::map);
     }
 
     private AgentDefinition map(ResultSet rs) throws SQLException {
@@ -81,11 +58,8 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
         a.setId(rs.getString(COL_ID));
         a.setName(rs.getString(COL_NAME));
         a.setRoleDescription(rs.getString(COL_ROLE_DESCRIPTION));
-        a.setSkillId(rs.getString(COL_SKILL_ID));
-        a.setAllowedMcpIds(fromJsonList(rs.getString(COL_ALLOWED_MCP_IDS)));
         a.setCreatedAt(rs.getLong(COL_CREATED_AT));
         a.setUpdatedAt(rs.getLong(COL_UPDATED_AT));
-        a.setLlmConnectionId(rs.getString(COL_LLM_CONNECTION_ID));
         return a;
     }
 }

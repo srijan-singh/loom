@@ -18,7 +18,6 @@ package com.loom.domain;
 
 import lombok.Data;
 
-import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -27,11 +26,8 @@ public class AgentDefinition {
     private String id;
     private String name;
     private String roleDescription;
-    private String skillId;
-    private List<String> allowedMcpIds;
     private long createdAt;
     private long updatedAt;
-    private String llmConnectionId; // nullable — null means use default connection
 
     public AgentDefinition() {
         this.id = UUID.randomUUID().toString();

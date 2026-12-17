@@ -29,12 +29,9 @@ import com.loom.domain.AgentDefinition;
 import com.loom.domain.AgentExecution;
 import com.loom.domain.AgentExecutionStatus;
 import com.loom.domain.EdgeCondition;
-import com.loom.domain.MCPConnection;
-import com.loom.domain.MCPStatus;
 import com.loom.domain.NodeType;
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
-import com.loom.domain.Skill;
 import com.loom.domain.WorkflowCreatedBy;
 import com.loom.domain.WorkflowDefinition;
 import com.loom.domain.WorkflowType;
@@ -42,9 +39,7 @@ import com.loom.domain.Workspace;
 import com.loom.domain.WorkspaceKnowledge;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
-import com.loom.storage.repository.MCPConnectionRepository;
 import com.loom.storage.repository.SessionRepository;
-import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
@@ -70,8 +65,6 @@ class StorageBVT {
     private static Path dbFile;
     private static DatabaseManager db;
 
-    private static SkillRepository skillRepo;
-    private static MCPConnectionRepository mcpRepo;
     private static AgentRepository agentRepo;
     private static WorkflowRepository workflowRepo;
     private static SessionRepository sessionRepo;
@@ -86,8 +79,6 @@ class StorageBVT {
         db = new DatabaseManager(dbFile.toAbsolutePath().toString());
         TestFixtures.load(db);
 
-        skillRepo = new SkillRepository(db);
-        mcpRepo = new MCPConnectionRepository(db);
         agentRepo = new AgentRepository(db);
         workflowRepo = new WorkflowRepository(db);
         sessionRepo = new SessionRepository(db);
@@ -101,81 +92,15 @@ class StorageBVT {
         Files.deleteIfExists(dbFile);
     }
 
-    // ── 1. SKILL ─────────────────────────────────────────────────────────────
-
-    @Test
-    @Order(1)
-    @DisplayName("SkillRepository: findById, tags round-trip, findByTag, comma-tag, delete")
-    void skill() {
-        Optional<Skill> found = skillRepo.findById(SKILL_ID);
-        assertTrue(found.isPresent());
-        assertEquals("Web Research", found.get().getName());
-        assertEquals("Searches the web", found.get().getDescription());
-        assertTrue(found.get().getTags().contains("search"));
-        assertEquals(3, found.get().getTags().size());
-        assertTrue(found.get().getTags().contains("web"));
-        assertTrue(found.get().getTags().contains("research"));
-
-        List<Skill> byTag = skillRepo.findByTag("web");
-        assertEquals(1, byTag.size());
-        assertEquals(SKILL_ID, byTag.get(0).getId());
-
-        assertEquals(0, skillRepo.findByTag("nonexistent").size());
-
-        // tag containing a comma must round-trip as one value, not be split
-        Skill commaSkill = new Skill();
-        commaSkill.setName("Comma Tag Skill");
-        commaSkill.setTags(List.of("a,b", "c"));
-        commaSkill.setCreatedAt(System.currentTimeMillis());
-        commaSkill.setUpdatedAt(System.currentTimeMillis());
-        skillRepo.save(commaSkill);
-
-        Optional<Skill> foundComma = skillRepo.findById(commaSkill.getId());
-        assertTrue(foundComma.isPresent());
-        assertEquals(
-                2, foundComma.get().getTags().size(), "tag containing comma must not be split");
-        assertTrue(foundComma.get().getTags().contains("a,b"));
-        assertEquals(
-                1,
-                skillRepo.findByTag("a,b").size(),
-                "findByTag must match tag with comma exactly");
-        assertEquals(
-                0, skillRepo.findByTag("a").size(), "findByTag must not match partial comma-split");
-
-        skillRepo.delete(commaSkill.getId());
-        assertTrue(skillRepo.findById(commaSkill.getId()).isEmpty());
-    }
-
-    // ── 2. MCP CONNECTION ────────────────────────────────────────────────────
-
-    @Test
-    @Order(2)
-    @DisplayName("MCPConnectionRepository: findById, config map round-trip")
-    void mcpConnection() {
-        Optional<MCPConnection> found = mcpRepo.findById(MCP_ID);
-        assertTrue(found.isPresent());
-        assertEquals("Brave Search", found.get().getName());
-        assertEquals("stdio", found.get().getType());
-        assertEquals(MCPStatus.CONNECTED, found.get().getStatus());
-        assertEquals("npx", found.get().getConfig().get("command"));
-    }
-
     // ── 3. AGENT DEFINITION ──────────────────────────────────────────────────
 
     @Test
     @Order(3)
-    @DisplayName("AgentRepository: findById, allowedMcpIds round-trip, findBySkillId")
+    @DisplayName("AgentRepository: findById")
     void agentDefinition() {
         Optional<AgentDefinition> found = agentRepo.findById(AGENT_ID);
         assertTrue(found.isPresent());
         assertEquals("Researcher", found.get().getName());
-        assertEquals(SKILL_ID, found.get().getSkillId());
-        assertEquals(1, found.get().getAllowedMcpIds().size());
-        assertEquals(MCP_ID, found.get().getAllowedMcpIds().get(0));
-
-        List<AgentDefinition> bySkill = agentRepo.findBySkillId(SKILL_ID);
-        assertEquals(1, bySkill.size());
-        assertEquals(AGENT_ID, bySkill.get(0).getId());
     }
 
     // ── 4. WORKFLOW DEFINITION ───────────────────────────────────────────────
@@ -323,8 +248,6 @@ class StorageBVT {
     @Order(9)
     @DisplayName("All repositories: findAll returns at least the seeded fixture rows")
     void findAll() {
-        assertFalse(skillRepo.findAll().isEmpty(), "findAll skills");
-        assertFalse(mcpRepo.findAll().isEmpty(), "findAll mcp connections");
         assertFalse(agentRepo.findAll().isEmpty(), "findAll agents");
         assertFalse(workflowRepo.findAll().isEmpty(), "findAll workflows");
         assertFalse(workspaceRepo.findAll().isEmpty(), "findAll workspaces");

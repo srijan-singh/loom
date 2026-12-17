@@ -48,12 +48,7 @@ class AgentBackendAdapterTest {
     @Test
     void createSession_returnsDeterministicId() throws AgentBackendException {
         AgentSessionRequest req =
-                AgentSessionRequest.builder()
-                        .agentId("agent-1")
-                        .skillContent("Be helpful.")
-                        .allowedMcpIds(Collections.emptyList())
-                        .worktreePath(null)
-                        .build();
+                AgentSessionRequest.builder().agentId("agent-1").worktreePath(null).build();
 
         String id1 = backend.createSession(req);
         String id2 = backend.createSession(req);
@@ -207,11 +202,6 @@ class AgentBackendAdapterTest {
     // ── helpers ───────────────────────────────────────────────────────────────
 
     private AgentSessionRequest sessionReq() {
-        return AgentSessionRequest.builder()
-                .agentId("agent-test")
-                .skillContent(null)
-                .allowedMcpIds(Collections.emptyList())
-                .worktreePath(null)
-                .build();
+        return AgentSessionRequest.builder().agentId("agent-test").worktreePath(null).build();
     }
 }

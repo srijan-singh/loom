@@ -1,19 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loom_ui/models/agent_definition.dart';
-import 'package:loom_ui/models/llm_connection.dart';
-import 'package:loom_ui/models/mcp_connection.dart';
-import 'package:loom_ui/models/skill.dart';
 import 'package:loom_ui/services/engine_process_service.dart';
-
-enum LlmTestFailure { rejected, unreachable }
-
-class LlmTestException implements Exception {
-  final LlmTestFailure failure;
-  /// Backend-supplied error message when the test endpoint returns ok:false.
-  final String? message;
-  const LlmTestException(this.failure, {this.message});
-}
 
 enum AgentConnectionState { connecting, connected, failed }
 
@@ -30,14 +18,14 @@ class AgentStatus {
   const AgentStatus(this.state, {this.version, this.error});
 
   factory AgentStatus.fromJson(Map<String, dynamic> json) => AgentStatus(
-        switch (json['state']) {
-          'connected' => AgentConnectionState.connected,
-          'failed' => AgentConnectionState.failed,
-          _ => AgentConnectionState.connecting,
-        },
-        version: json['version'] as String?,
-        error: json['error'] as String?,
-      );
+    switch (json['state']) {
+      'connected' => AgentConnectionState.connected,
+      'failed' => AgentConnectionState.failed,
+      _ => AgentConnectionState.connecting,
+    },
+    version: json['version'] as String?,
+    error: json['error'] as String?,
+  );
 }
 
 enum EngineState { starting, running, unreachable }
@@ -61,13 +49,14 @@ class ApiClient {
   final EngineProcessService _engine;
 
   ApiClient(this._engine, {Dio? dio})
-      : _dio = dio ??
-            Dio(
-              BaseOptions(
-                connectTimeout: const Duration(seconds: 3),
-                receiveTimeout: const Duration(seconds: 30),
-              ),
-            );
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 3),
+              receiveTimeout: const Duration(seconds: 30),
+            ),
+          );
 
   String get _baseUrl {
     final port = _engine.port;
@@ -81,11 +70,8 @@ class ApiClient {
     return null;
   }
 
-  Options get _opts => Options(
-        headers: {
-          if (_token != null) 'X-Loom-Token': _token,
-        },
-      );
+  Options get _opts =>
+      Options(headers: {if (_token != null) 'X-Loom-Token': _token});
 
   // ---------------------------------------------------------------------------
   // Generic helpers
@@ -93,18 +79,24 @@ class ApiClient {
 
   Future<dynamic> get(String path, {Map<String, dynamic>? queryParameters}) =>
       _dio
-          .get('$_baseUrl$path',
-              queryParameters: queryParameters, options: _opts)
+          .get(
+            '$_baseUrl$path',
+            queryParameters: queryParameters,
+            options: _opts,
+          )
           .then((r) => r.data);
 
-  Future<dynamic> post(String path, {dynamic data}) =>
-      _dio.post('$_baseUrl$path', data: data, options: _opts).then((r) => r.data);
+  Future<dynamic> post(String path, {dynamic data}) => _dio
+      .post('$_baseUrl$path', data: data, options: _opts)
+      .then((r) => r.data);
 
-  Future<dynamic> put(String path, {dynamic data}) =>
-      _dio.put('$_baseUrl$path', data: data, options: _opts).then((r) => r.data);
+  Future<dynamic> put(String path, {dynamic data}) => _dio
+      .put('$_baseUrl$path', data: data, options: _opts)
+      .then((r) => r.data);
 
-  Future<dynamic> patch(String path, {dynamic data}) =>
-      _dio.patch('$_baseUrl$path', data: data, options: _opts).then((r) => r.data);
+  Future<dynamic> patch(String path, {dynamic data}) => _dio
+      .patch('$_baseUrl$path', data: data, options: _opts)
+      .then((r) => r.data);
 
   Future<dynamic> delete(String path) =>
       _dio.delete('$_baseUrl$path', options: _opts).then((r) => r.data);
@@ -113,36 +105,6 @@ class ApiClient {
   // Domain helpers used by providers
   // ---------------------------------------------------------------------------
 
-  Future<List<dynamic>> getSkills() =>
-      get('/skills').then((d) => d as List<dynamic>);
-
-  Future<Skill> getSkill(String id) =>
-      get('/skills/$id').then((d) => Skill.fromJson(d as Map<String, dynamic>));
-
-  Future<Skill> createSkill(Skill skill) =>
-      post('/skills', data: skill.toJson())
-          .then((d) => Skill.fromJson(d as Map<String, dynamic>));
-
-  Future<Skill> updateSkill(String id, Skill skill) =>
-      put('/skills/$id', data: skill.toJson())
-          .then((d) => Skill.fromJson(d as Map<String, dynamic>));
-
-  Future<void> deleteSkill(String id) =>
-      delete('/skills/$id').then((_) {});
-
-  Future<List<dynamic>> getMcps() =>
-      get('/mcps').then((d) => d as List<dynamic>);
-
-  Future<MCPConnection> createMcp(Map<String, dynamic> payload) =>
-      post('/mcps', data: payload)
-          .then((d) => MCPConnection.fromJson(d as Map<String, dynamic>));
-
-  Future<void> updateMcpStatus(String id, String status) =>
-      put('/mcps/$id', data: {'status': status}).then((_) {});
-
-  Future<void> deleteMcp(String id) =>
-      delete('/mcps/$id').then((_) {});
-
   Future<List<dynamic>> getAgents() =>
       get('/agents').then((d) => d as List<dynamic>);
 
@@ -150,86 +112,32 @@ class ApiClient {
       get('/agents/$id')
           .then((d) => AgentDefinition.fromJson(d as Map<String, dynamic>));
 
-  Future<AgentDefinition> createAgent(AgentDefinition agent) =>
-      post('/agents', data: agent.toJson())
-          .then((d) => AgentDefinition.fromJson(d as Map<String, dynamic>));
+  Future<AgentDefinition> createAgent(AgentDefinition agent) => post(
+    '/agents',
+    data: agent.toJson(),
+  ).then((d) => AgentDefinition.fromJson(d as Map<String, dynamic>));
 
-  Future<AgentDefinition> updateAgent(String id, AgentDefinition agent) =>
-      put('/agents/$id', data: agent.toJson())
-          .then((d) => AgentDefinition.fromJson(d as Map<String, dynamic>));
+  Future<AgentDefinition> updateAgent(String id, AgentDefinition agent) => put(
+    '/agents/$id',
+    data: agent.toJson(),
+  ).then((d) => AgentDefinition.fromJson(d as Map<String, dynamic>));
 
-  Future<void> deleteAgent(String id) =>
-      delete('/agents/$id').then((_) {});
+  Future<void> deleteAgent(String id) => delete('/agents/$id').then((_) {});
 
   /// Returns [limit] most-recent sessions.
   Future<List<dynamic>> getRecentSessions({int limit = 5}) =>
       get('/sessions').then((d) => (d as List<dynamic>).take(limit).toList());
 
-  // ---------------------------------------------------------------------------
-  // LLM Connections
-  // ---------------------------------------------------------------------------
-
-  Future<List<LlmConnection>> getLlmConnections() =>
-      get('/llm/connections').then((d) => (d as List<dynamic>)
-          .map((e) => LlmConnection.fromJson(e as Map<String, dynamic>))
-          .toList());
-
-  Future<LlmConnection> createLlmConnection(Map<String, dynamic> payload) =>
-      post('/llm/connections', data: payload)
-          .then((d) => LlmConnection.fromJson(d as Map<String, dynamic>));
-
-  Future<void> deleteLlmConnection(String id) =>
-      delete('/llm/connections/$id').then((_) {});
-
-  /// PATCH /llm/connections/{id}/default — marks the given connection as default.
-  Future<LlmConnection> setDefaultLlmConnection(String id) =>
-      patch('/llm/connections/$id/default')
-          .then((d) => LlmConnection.fromJson(d as Map<String, dynamic>));
-
-  /// POST /llm/connections/test — tests the given endpoint configuration.
-  ///
-  /// The backend always returns HTTP 200.  Returns normally on `{ok:true}`.
-  /// Throws [LlmTestException] with [LlmTestFailure.rejected] and the backend
-  /// error message on `{ok:false}`.
-  /// Throws [LlmTestException] with [LlmTestFailure.unreachable] on transport
-  /// errors (connection refused, timeout, etc.).
-  Future<void> testLlmConnection({
-    required String baseUrl,
-    required String apiKey,
-    required String model,
-  }) async {
-    try {
-      final resp = await post('/llm/connections/test', data: {
-        'baseUrl': baseUrl,
-        'apiKey': apiKey,
-        'model': model,
-      }) as Map<String, dynamic>;
-
-      if (resp['ok'] != true) {
-        final errMsg = resp['error'] as String?;
-        throw LlmTestException(LlmTestFailure.rejected, message: errMsg);
-      }
-    } on LlmTestException {
-      rethrow;
-    } on DioException catch (e) {
-      // A 401 from the engine means the session token is stale (e.g. after a
-      // hot restart while the engine kept running). Surface a clear message
-      // so the user knows to fully restart the app rather than chase the URL.
-      if (e.response?.statusCode == 401) {
-        throw const LlmTestException(
-          LlmTestFailure.unreachable,
-          message:
-              'Session token mismatch — fully restart the app (not hot reload) to resync with the engine.',
-        );
-      }
-      throw const LlmTestException(
-        LlmTestFailure.unreachable,
-        message: "Can't reach the Loom engine. Make sure the backend is running.",
-      );
-    } catch (_) {
-      throw const LlmTestException(LlmTestFailure.unreachable);
-    }
-  }
+  /// Answers a pending agent permission request. Throws a [DioException]
+  /// (404 when the request is no longer pending).
+  Future<void> resolvePermission(
+    String sessionId,
+    String requestId, {
+    required bool allow,
+  }) => post(
+    '/sessions/$sessionId/permissions/$requestId/'
+    '${allow ? 'allow' : 'deny'}',
+  ).then((_) {});
 
   // ---------------------------------------------------------------------------
   // Agent
@@ -257,8 +165,9 @@ final apiClientProvider = Provider<ApiClient>(
 
 /// Polls the engine health endpoint and exposes [EngineState].
 /// Checks immediately on first listen, then waits 5 s between each check.
-final engineStateProvider =
-    StreamProvider.autoDispose<EngineState>((ref) async* {
+final engineStateProvider = StreamProvider.autoDispose<EngineState>((
+  ref,
+) async* {
   final client = ref.watch(apiClientProvider);
   final engine = ref.watch(engineProcessServiceProvider);
 

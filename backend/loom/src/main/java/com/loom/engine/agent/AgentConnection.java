@@ -193,6 +193,19 @@ public class AgentConnection implements AutoCloseable {
         log.warn("Agent connection failed: {}", error);
     }
 
+    /**
+     * Why the agent cannot take work yet, or {@code null} when it can. Work is only accepted once
+     * the connection — including the model check, when one was requested — has finished.
+     */
+    public String notReadyReason() {
+        State observed = state;
+        return switch (observed) {
+            case CONNECTED -> null;
+            case CONNECTING -> "the coding agent is still connecting or being verified";
+            case FAILED -> "the coding agent is not available: " + error;
+        };
+    }
+
     /** Snapshot for {@code GET /health}: {@code state}, plus {@code version} or {@code error}. */
     public Map<String, Object> status() {
         State observed = state; // one read, so the payload matches the reported state

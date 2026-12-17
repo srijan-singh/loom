@@ -168,6 +168,35 @@ class AcpAgentBackendBVT {
     }
 
     @Test
+    @DisplayName("aborting a session revokes its pending approval: a late Allow is not accepted")
+    void abortRevokesPendingPermission() throws Exception {
+        backend = fakeAgent("ask-permission");
+        String session = backend.createSession(request());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        List<Boolean> lateAllow = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.abort(session);
+                        lateAllow.add(
+                                backend.getPermissionStore()
+                                        .resolve(event.getRequestId(), PermissionDecision.ALLOW));
+                    }
+                });
+
+        assertEquals(List.of(false), lateAllow);
+        AgentBackendEvent ended =
+                events.stream()
+                        .filter(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED)
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals("cancelled", ended.getPermissionDecision());
+    }
+
+    @Test
     @DisplayName("a subscriber failing on the permission event does not leave the request pending")
     void permissionRequestDeliveryFails() throws Exception {
         backend = fakeAgent("ask-permission");

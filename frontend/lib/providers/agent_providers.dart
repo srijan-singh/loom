@@ -10,8 +10,22 @@ const agentStatusPollInterval = Duration(seconds: 3);
 ///
 /// Re-polled while watched, so a connecting agent turns connected, and an
 /// agent that exits turns failed, without leaving the screen.
-final agentStatusProvider = FutureProvider.autoDispose<AgentStatus?>((ref) {
-  final timer = Timer(agentStatusPollInterval, ref.invalidateSelf);
-  ref.onDispose(timer.cancel);
-  return ref.watch(apiClientProvider).getAgentStatus();
+///
+/// The next poll is scheduled once the current request has settled, so a slow
+/// response is never invalidated while it is still in flight.
+final agentStatusProvider =
+    FutureProvider.autoDispose<AgentStatus?>((ref) async {
+  Timer? timer;
+  var disposed = false;
+  ref.onDispose(() {
+    disposed = true;
+    timer?.cancel();
+  });
+  try {
+    return await ref.watch(apiClientProvider).getAgentStatus();
+  } finally {
+    if (!disposed) {
+      timer = Timer(agentStatusPollInterval, ref.invalidateSelf);
+    }
+  }
 });

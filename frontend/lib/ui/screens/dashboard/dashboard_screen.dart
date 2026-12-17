@@ -210,7 +210,7 @@ class _SetupChecklist extends StatelessWidget {
             colors: colors,
             showChevron: true,
             isLast: true,
-            onTap: () => {},
+            onTap: () => context.go(Routes.library),
           ),
         ],
       ),

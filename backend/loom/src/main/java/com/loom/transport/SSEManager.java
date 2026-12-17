@@ -21,10 +21,13 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 
 @Slf4j
@@ -33,9 +36,25 @@ public class SSEManager {
     private final List<SseClient> clients = new CopyOnWriteArrayList<>();
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * Permission requests announced but not yet resolved, by request id. Replayed to each newly
+     * attached client so a request broadcast while the desktop was disconnected is not lost.
+     */
+    private final Map<String, String> pendingPermissionRequests = new ConcurrentHashMap<>();
+
     /** Called by Javalin when a new client connects to /events */
     public void attach(SseClient client) {
         clients.add(client);
+        pendingPermissionRequests
+                .values()
+                .forEach(
+                        message -> {
+                            try {
+                                client.sendEvent("message", message);
+                            } catch (Exception e) {
+                                log.warn("Failed to replay permission request: {}", e.getMessage());
+                            }
+                        });
 
         client.onClose(
                 () -> {
@@ -62,6 +81,7 @@ public class SSEManager {
             log.error("Failed to serialize event: {}", event, e);
             return; // Skip broadcasting this event
         }
+        trackPermissionRequest(event, eventMessage);
 
         // Track failed clients
         List<SseClient> failedClients = new ArrayList<>();
@@ -84,6 +104,18 @@ public class SSEManager {
                     "Removed {} disconnected clients. {} remaining",
                     failedClients.size(),
                     getClientCount());
+        }
+    }
+
+    private void trackPermissionRequest(WorkflowEvent event, String eventMessage) {
+        if (event.getData() == null || !event.getData().hasNonNull("requestId")) {
+            return;
+        }
+        String requestId = event.getData().get("requestId").asText();
+        if (EventType.AGENT_PERMISSION_REQUEST.equals(event.getEventType())) {
+            pendingPermissionRequests.put(requestId, eventMessage);
+        } else if (EventType.AGENT_PERMISSION_RESOLVED.equals(event.getEventType())) {
+            pendingPermissionRequests.remove(requestId);
         }
     }
 

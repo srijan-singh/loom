@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.domain.AgentDefinition;
@@ -68,6 +69,12 @@ public class AgentNodeExecutor {
     /** Creates per-node worktrees for parallel nodes; {@code null} disables isolation. */
     private volatile WorktreeManager worktreeManager;
 
+    /**
+     * Reports why the agent cannot take work yet ({@code null} when it can); {@code null} disables
+     * the check. Lets the connection's verification decide before any node runs.
+     */
+    private volatile Supplier<String> readiness;
+
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
@@ -101,6 +108,15 @@ public class AgentNodeExecutor {
         return this;
     }
 
+    /**
+     * Refuses nodes while the agent connection is not ready (still connecting, being verified, or
+     * failed), so no work reaches an agent whose verification is still undecided.
+     */
+    public AgentNodeExecutor withReadiness(Supplier<String> notReadyReason) {
+        this.readiness = notReadyReason;
+        return this;
+    }
+
     /** Runs the node in the agent's default (shared) working directory. */
     public String executeNode(String sessionId, WorkflowNode node, String inputContext) {
         return executeNode(sessionId, node, inputContext, false);
@@ -113,11 +129,12 @@ public class AgentNodeExecutor {
      * @param node the workflow node to execute
      * @param inputContext the context passed as input to the node
      * @param isolated {@code true} when the node runs in parallel with siblings: it then gets its
-     *     own git worktree, removed once the node ends. Sequential nodes keep the shared directory.
-     *     If the worktree cannot be created the node falls back to the shared directory.
+     *     own git worktree, removed once the node ends and its changes are saved on a {@code
+     *     loom/...} branch. Sequential nodes keep the shared directory. If the worktree cannot be
+     *     created the node fails: parallel workers never share a directory.
      * @return the agent's output, possibly empty
-     * @throws RuntimeException if the session or agent is missing, no agent is connected, or the
-     *     backend reports an error
+     * @throws RuntimeException if the session or agent is missing, no agent is connected or ready,
+     *     isolation was requested but unavailable, or the backend reports an error
      */
     public String executeNode(
             String sessionId, WorkflowNode node, String inputContext, boolean isolated) {
@@ -135,6 +152,11 @@ public class AgentNodeExecutor {
                                                 "agent not found: " + node.getAgentDefinitionId()));
         if (backend == null) {
             throw new IllegalStateException("no coding agent is connected");
+        }
+        Supplier<String> check = readiness;
+        String notReady = check == null ? null : check.get();
+        if (notReady != null) {
+            throw new IllegalStateException(notReady);
         }
 
         AgentExecution execution = startExecution(session, node, agent, inputContext);
@@ -177,6 +199,15 @@ public class AgentNodeExecutor {
                 executionRepository
                         .findBySessionIdAndNodeId(session.getId(), node.getId())
                         .orElseGet(AgentExecution::new);
+        if (execution.getBackendSessionId() != null || execution.getWorktreePath() != null) {
+            log.warn(
+                    "Retrying node {} of session {}: replacing earlier attempt's backendSession={}"
+                            + " worktree={}",
+                    node.getId(),
+                    session.getId(),
+                    execution.getBackendSessionId(),
+                    execution.getWorktreePath());
+        }
         execution.setSessionId(session.getId());
         execution.setNodeId(node.getId());
         execution.setAgentDefinitionId(agent.getId());
@@ -203,25 +234,46 @@ public class AgentNodeExecutor {
             return promptIn(session, node, agent, execution, inputContext, worktreePath);
         } finally {
             if (worktreePath != null) {
-                worktreeManager.cleanup(node.getId(), execution.getId(), repoPath);
+                removeWorktree(node, execution, repoPath, worktreePath);
             }
         }
     }
 
-    /** The new worktree's path, or {@code null} to use the shared directory. */
+    /** Removes the worktree once its work is saved on a branch; keeps it if saving fails. */
+    private void removeWorktree(
+            WorkflowNode node, AgentExecution execution, String repoPath, String worktreePath) {
+        try {
+            worktreeManager
+                    .preserve(node.getId(), execution.getId())
+                    .ifPresent(
+                            branch ->
+                                    log.info(
+                                            "Work from node {} kept on branch {}",
+                                            node.getId(),
+                                            branch));
+        } catch (WorktreeManager.WorktreeException e) {
+            log.error(
+                    "Could not preserve work in {}; keeping the worktree for recovery: {}",
+                    worktreePath,
+                    e.getMessage());
+            return;
+        }
+        worktreeManager.cleanup(node.getId(), execution.getId(), repoPath);
+    }
+
+    /** The new worktree's path; throws when isolation was requested but cannot be provided. */
     private String createWorktree(WorkflowNode node, AgentExecution execution, String repoPath) {
         WorktreeManager manager = worktreeManager;
         if (manager == null) {
-            return null;
+            throw new IllegalStateException(
+                    "node " + node.getId() + " needs an isolated worktree, but none is available");
         }
         try {
             return manager.create(node.getId(), execution.getId(), repoPath);
         } catch (WorktreeManager.WorktreeException e) {
-            log.warn(
-                    "No worktree for node {}; running in the shared directory: {}",
-                    node.getId(),
-                    e.getMessage());
-            return null;
+            throw new IllegalStateException(
+                    "could not create a worktree for node " + node.getId() + ": " + e.getMessage(),
+                    e);
         }
     }
 

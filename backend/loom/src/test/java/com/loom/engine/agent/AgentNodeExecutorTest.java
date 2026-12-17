@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -157,6 +158,7 @@ class AgentNodeExecutorTest {
     private static final class RecordingWorktrees extends WorktreeManager {
         private final List<String> calls = new ArrayList<>();
         private final boolean failCreate;
+        private boolean failPreserve;
 
         RecordingWorktrees(boolean failCreate) {
             super(System.getProperty("java.io.tmpdir"));
@@ -174,6 +176,16 @@ class AgentNodeExecutorTest {
         }
 
         @Override
+        public java.util.Optional<String> preserve(String nodeId, String executionId)
+                throws WorktreeException {
+            calls.add("preserve");
+            if (failPreserve) {
+                throw new WorktreeException("commit failed");
+            }
+            return java.util.Optional.of("loom/" + executionId + "-" + nodeId);
+        }
+
+        @Override
         public void cleanup(String nodeId, String executionId, String repoPath) {
             calls.add("cleanup");
         }
@@ -185,7 +197,7 @@ class AgentNodeExecutorTest {
 
         executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
 
-        assertThat(worktrees.calls).containsExactly("create", "cleanup");
+        assertThat(worktrees.calls).containsExactly("create", "preserve", "cleanup");
         assertThat(backend.getPersistedWorktreePath("mock-session-1")).isEqualTo("/wt/n1");
         ArgumentCaptor<AgentExecution> saved = ArgumentCaptor.forClass(AgentExecution.class);
         verify(executionRepository, atLeastOnce()).save(saved.capture());
@@ -204,13 +216,36 @@ class AgentNodeExecutorTest {
     }
 
     @Test
-    void isolatedNodeFallsBackToTheSharedDirectoryWhenNoWorktreeCanBeCreated() {
+    void isolatedNodeFailsWhenNoWorktreeCanBeCreated() {
         RecordingWorktrees worktrees = new RecordingWorktrees(true);
 
-        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
+        assertThatThrownBy(
+                        () ->
+                                executor(backend)
+                                        .withWorktreeManager(worktrees)
+                                        .executeNode("s1", node, "topic", true))
+                .hasMessageContaining("could not create a worktree");
 
         assertThat(worktrees.calls).isEmpty();
         assertThat(backend.getPersistedWorktreePath("mock-session-1")).isNull();
+    }
+
+    @Test
+    void isolatedNodeFailsWithoutAWorktreeManager() {
+        assertThatThrownBy(() -> executor(backend).executeNode("s1", node, "topic", true))
+                .hasMessageContaining("isolated worktree");
+    }
+
+    @Test
+    void nodeIsRefusedWhileTheAgentIsNotReady() {
+        assertThatThrownBy(
+                        () ->
+                                executor(backend)
+                                        .withReadiness(() -> "still verifying")
+                                        .executeNode("s1", node, "topic"))
+                .hasMessage("still verifying");
+
+        verify(executionRepository, never()).save(any());
     }
 
     @Test
@@ -225,7 +260,17 @@ class AgentNodeExecutorTest {
                                         .executeNode("s1", node, "topic", true))
                 .hasMessage("boom");
 
-        assertThat(worktrees.calls).containsExactly("create", "cleanup");
+        assertThat(worktrees.calls).containsExactly("create", "preserve", "cleanup");
+    }
+
+    @Test
+    void worktreeIsKeptWhenItsWorkCannotBePreserved() {
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+        worktrees.failPreserve = true;
+
+        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
+
+        assertThat(worktrees.calls).containsExactly("create", "preserve");
     }
 
     @Test

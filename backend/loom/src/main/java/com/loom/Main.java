@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.file.Path;
 
 import com.loom.auth.TokenGenerator;
+import com.loom.engine.StartupReconciler;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.WorktreeManager;
@@ -65,6 +66,13 @@ public class Main {
         }
 
         // Engine
+        WorktreeManager worktreeManager =
+                new WorktreeManager(Path.of(System.getProperty("user.home"), ".loom").toString());
+        // Executions the previous process left RUNNING can never finish; settle them first.
+        new StartupReconciler(
+                        execRepo, sessionRepo, worktreeManager, System.getProperty("user.dir"))
+                .reconcile();
+
         SSEManager sseManager = new SSEManager();
         AgentNodeExecutor agentNodeExecutor =
                 new AgentNodeExecutor(
@@ -74,8 +82,11 @@ public class Main {
                         execRepo,
                         sessionRepo,
                         agentRepo);
-        agentNodeExecutor.withWorktreeManager(
-                new WorktreeManager(Path.of(System.getProperty("user.home"), ".loom").toString()));
+        agentNodeExecutor.withWorktreeManager(worktreeManager);
+        if (agentConnection != null) {
+            // Work is only accepted once the connection, and any model check, has settled.
+            agentNodeExecutor.withReadiness(agentConnection::notReadyReason);
+        }
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);

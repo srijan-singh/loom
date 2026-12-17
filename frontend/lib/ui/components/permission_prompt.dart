@@ -43,6 +43,9 @@ class _PermissionPromptState extends ConsumerState<PermissionPrompt> {
     return Container(
       key: const ValueKey('permission-prompt'),
       width: 360,
+      // Leaves the Positioned margin (16 top and bottom) in the window.
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height - 32),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: colors.surface,
@@ -64,8 +67,12 @@ class _PermissionPromptState extends ConsumerState<PermissionPrompt> {
                 fontSize: 14, fontWeight: FontWeight.w600, color: colors.ink),
           ),
           const SizedBox(height: 6),
-          Text(request.description,
-              style: TextStyle(fontSize: 13, color: colors.ink2)),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Text(request.description,
+                  style: TextStyle(fontSize: 13, color: colors.ink2)),
+            ),
+          ),
           if (_error != null) ...[
             const SizedBox(height: 6),
             Text(_error!, style: TextStyle(fontSize: 12, color: colors.danger)),

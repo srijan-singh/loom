@@ -21,6 +21,30 @@ void main() {
       expect(storageService.loadAgentConfig(), config);
     });
 
+    test('falls back to the legacy type/path pair when no combined value', () {
+      SharedPreferences.setMockInitialValues({
+        'loom_agent_type': 'opencode',
+        'loom_agent_path': '/usr/bin/opencode',
+      });
+      return SharedPreferences.getInstance().then((p) {
+        final s = StorageService(p);
+        expect(s.loadAgentConfig(),
+            const AgentConfig(type: 'opencode', path: '/usr/bin/opencode'));
+      });
+    });
+
+    test('combined value wins over the legacy pair', () {
+      SharedPreferences.setMockInitialValues({
+        'loom_agent': '{"type":"codex","path":"/bin/codex"}',
+        'loom_agent_type': 'opencode',
+        'loom_agent_path': '/usr/bin/opencode',
+      });
+      return SharedPreferences.getInstance().then((p) {
+        expect(StorageService(p).loadAgentConfig(),
+            const AgentConfig(type: 'codex', path: '/bin/codex'));
+      });
+    });
+
     test('isOnboardingComplete returns false by default', () {
       expect(storageService.isOnboardingComplete(), isFalse);
     });

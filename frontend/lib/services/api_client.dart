@@ -155,6 +155,17 @@ class ApiClient {
   Future<List<dynamic>> getRecentSessions({int limit = 5}) =>
       get('/sessions').then((d) => (d as List<dynamic>).take(limit).toList());
 
+  /// Answers a pending agent permission request. Throws a [DioException]
+  /// (404 when the request is no longer pending).
+  Future<void> resolvePermission(
+    String sessionId,
+    String requestId, {
+    required bool allow,
+  }) =>
+      post('/sessions/$sessionId/permissions/$requestId/'
+              '${allow ? 'allow' : 'deny'}')
+          .then((_) {});
+
   // ---------------------------------------------------------------------------
   // Agent
   // ---------------------------------------------------------------------------

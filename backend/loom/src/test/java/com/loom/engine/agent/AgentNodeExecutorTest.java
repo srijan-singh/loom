@@ -24,6 +24,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -34,6 +35,7 @@ import com.loom.domain.NodeType;
 import com.loom.domain.Session;
 import com.loom.domain.WorkflowNode;
 import com.loom.domain.WorkspaceKnowledge;
+import com.loom.engine.WorktreeManager;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 import com.loom.storage.repository.AgentExecutionRepository;
@@ -152,6 +154,81 @@ class AgentNodeExecutorTest {
 
         assertThatThrownBy(() -> executor(backend).executeNode("s1", node, "topic"))
                 .hasMessage("agent not found: a1");
+    }
+
+    /** Records create/cleanup calls instead of running git. */
+    private static final class RecordingWorktrees extends WorktreeManager {
+        private final List<String> calls = new ArrayList<>();
+        private final boolean failCreate;
+
+        RecordingWorktrees(boolean failCreate) {
+            super(System.getProperty("java.io.tmpdir"));
+            this.failCreate = failCreate;
+        }
+
+        @Override
+        public String create(
+            String nodeId,
+            String executionId,
+            String repoPath) throws WorktreeException {
+            if (failCreate) {
+                throw new WorktreeException("not a git repository");
+            }
+            calls.add("create");
+            return "/wt/" + nodeId;
+        }
+
+        @Override
+        public void cleanup(String nodeId, String executionId, String repoPath) {
+            calls.add("cleanup");
+        }
+    }
+
+    @Test
+    void isolatedNodeRunsInItsOwnWorktreeThatIsPersistedAndCleanedUp() {
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+
+        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
+
+        assertThat(worktrees.calls).containsExactly("create", "cleanup");
+        assertThat(backend.getPersistedWorktreePath("mock-session-1")).isEqualTo("/wt/n1");
+        ArgumentCaptor<AgentExecution> saved = ArgumentCaptor.forClass(AgentExecution.class);
+        verify(executionRepository, atLeastOnce()).save(saved.capture());
+        assertThat(saved.getAllValues().get(saved.getAllValues().size() - 1).getWorktreePath())
+                .isEqualTo("/wt/n1");
+    }
+
+    @Test
+    void sequentialNodeKeepsTheSharedDirectory() {
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+
+        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", false);
+
+        assertThat(worktrees.calls).isEmpty();
+        assertThat(backend.getPersistedWorktreePath("mock-session-1")).isNull();
+    }
+
+    @Test
+    void isolatedNodeFallsBackToTheSharedDirectoryWhenNoWorktreeCanBeCreated() {
+        RecordingWorktrees worktrees = new RecordingWorktrees(true);
+
+        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
+
+        assertThat(worktrees.calls).isEmpty();
+        assertThat(backend.getPersistedWorktreePath("mock-session-1")).isNull();
+    }
+
+    @Test
+    void worktreeIsCleanedUpWhenTheNodeFails() {
+        backend.setEventSequence(List.of(AgentBackendEvent.sessionEndError("boom")));
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+
+        assertThatThrownBy(() -> executor(backend)
+                                .withWorktreeManager(worktrees)
+                                .executeNode("s1", node, "topic", true))
+                            .hasMessage("boom");
+
+        assertThat(worktrees.calls).containsExactly("create", "cleanup");
     }
 
     @Test

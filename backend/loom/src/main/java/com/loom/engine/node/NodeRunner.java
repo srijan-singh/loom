@@ -73,6 +73,25 @@ public class NodeRunner {
      * @return the node's terminal status and output
      */
     public NodeResult run(String sessionId, WorkflowNode node, String ctx, long timeoutSeconds) {
+        return run(
+            sessionId,
+            node,
+            ctx,
+            timeoutSeconds,
+            false);
+    }
+
+    /**
+     * Same as {@link #run(String, WorkflowNode, String, long)}; when {@code isolated} the node gets
+     * its own working directory (see {@link AgentNodeExecutor#executeNode(String, WorkflowNode,
+     * String, boolean)}) because it runs in parallel with sibling nodes.
+     */
+    public NodeResult run(
+            String sessionId,
+            WorkflowNode node,
+            String ctx,
+            long timeoutSeconds,
+            boolean isolated) {
         stateManager.setStatus(sessionId, node.getId(), QUEUED);
         broadcast(sessionId, NODE_QUEUED, Map.of("nodeId", node.getId()));
         // prepare task
@@ -80,7 +99,7 @@ public class NodeRunner {
                 () -> {
                     stateManager.setStatus(sessionId, node.getId(), RUNNING);
                     broadcast(sessionId, NODE_RUNNING, Map.of("nodeId", node.getId()));
-                    return nodeExecutor.executeNode(sessionId, node, ctx);
+                    return nodeExecutor.executeNode(sessionId, node, ctx, isolated);
                 };
         // run task
         Future<String> future = null;

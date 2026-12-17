@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loom_ui/models/agent_config.dart';
+import 'package:loom_ui/providers/agent_providers.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/services/engine_process_service.dart';
@@ -77,6 +78,24 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Status unavailable'), findsOneWidget);
+    });
+
+    testWidgets('refreshes the status while mounted', (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(await _app(
+        config: const AgentConfig(type: 'opencode', path: '/bin/opencode'),
+        onStatus: () async => calls++ == 0
+            ? const AgentStatus(AgentConnectionState.connecting)
+            : const AgentStatus(AgentConnectionState.connected,
+                version: 'OpenCode 1.2.3'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Connecting…'), findsOneWidget);
+
+      await tester.pump(agentStatusPollInterval);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connected · OpenCode 1.2.3'), findsOneWidget);
     });
 
     testWidgets('shows an empty state when no agent is configured',

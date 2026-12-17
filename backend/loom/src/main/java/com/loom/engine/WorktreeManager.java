@@ -93,6 +93,7 @@ public class WorktreeManager {
                                     repoPath,
                                     "worktree",
                                     "add",
+                                    "--detach",
                                     worktreePath.toString())
                             .inheritIO()
                             .start()

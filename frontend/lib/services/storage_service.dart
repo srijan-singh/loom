@@ -10,6 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class StorageService {
   static const _keyOnboardingDone = 'loom_onboarding_done';
   static const _keyAgent = 'loom_agent';
+  // Legacy pair written before the combined value; read only as a fallback.
+  static const _keyLegacyAgentType = 'loom_agent_type';
+  static const _keyLegacyAgentPath = 'loom_agent_path';
 
   final SharedPreferences _prefs;
 
@@ -38,10 +41,16 @@ class StorageService {
   // ---------------------------------------------------------------------------
 
   /// Loads the saved selection. Type and path live in one preference value so
-  /// they can never be read as a mismatched pair.
+  /// they can never be read as a mismatched pair. The combined value is
+  /// authoritative; the legacy type/path pair is used only when it is absent.
   AgentConfig? loadAgentConfig() {
     final combined = _prefs.getString(_keyAgent);
-    if (combined == null) return null;
+    if (combined == null) {
+      final type = _prefs.getString(_keyLegacyAgentType);
+      final path = _prefs.getString(_keyLegacyAgentPath);
+      if (type == null || path == null) return null;
+      return AgentConfig(type: type, path: path);
+    }
     try {
       final json = jsonDecode(combined);
       if (json is Map && json['type'] is String && json['path'] is String) {

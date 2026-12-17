@@ -80,6 +80,7 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     statusAsync.when(
+                      skipLoadingOnReload: true,
                       loading: () =>
                           const SkeletonListLoader(itemCount: 1, height: 18),
                       error: (e, _) => Text(

@@ -110,9 +110,12 @@ public class LocalServer {
         WorkflowRoutes workflowRoutes = new WorkflowRoutes(workflowRepository, graphResolver);
         SkillRoutes skillRoutes = new SkillRoutes(skillRepository);
         MCPRoutes mcpRoutes = new MCPRoutes(mcpRepository);
-        // Permission decisions must resolve the same store the agent backend blocks on.
+        // Permission decisions must resolve the same store the agent backend blocks on. A
+        // connection that failed before its backend was built has no store.
+        PermissionStore backendStore =
+                agentConnection == null ? null : agentConnection.permissionStore();
         PermissionStore permissionStore =
-                agentConnection == null ? new PermissionStore() : agentConnection.permissionStore();
+                backendStore != null ? backendStore : new PermissionStore();
         SessionRoutes sessionRoutes =
                 new SessionRoutes(
                         sessionRepository, workflowEngine, executionRepository, permissionStore);

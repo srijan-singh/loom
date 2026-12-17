@@ -31,6 +31,7 @@ import com.loom.domain.AgentExecutionStatus;
 import com.loom.domain.Session;
 import com.loom.domain.WorkflowNode;
 import com.loom.domain.WorkspaceKnowledge;
+import com.loom.engine.WorktreeManager;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 import com.loom.storage.repository.AgentExecutionRepository;
@@ -66,6 +67,9 @@ public class AgentNodeExecutor {
     private final EventTranslator eventTranslator = new EventTranslator();
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /** Creates per-node worktrees for parallel nodes; {@code null} disables isolation. */
+    private volatile WorktreeManager worktreeManager;
+
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
@@ -93,16 +97,40 @@ public class AgentNodeExecutor {
     }
 
     /**
+     * Gives parallel nodes their own git worktree. Optional; without it every node shares the
+     * agent's default working directory.
+     */
+    public AgentNodeExecutor withWorktreeManager(WorktreeManager manager) {
+        this.worktreeManager = manager;
+        return this;
+    }
+
+    /** Runs the node in the agent's default (shared) working directory. */
+    public String executeNode(
+        String sessionId,
+        WorkflowNode node,
+        String inputContext) {
+        return executeNode(sessionId, node, inputContext, false);
+    }
+
+    /**
      * Runs the node's agent and returns its output text.
      *
      * @param sessionId id of the active Loom session
      * @param node the workflow node to execute
      * @param inputContext the context passed as input to the node
+     * @param isolated {@code true} when the node runs in parallel with siblings: it then gets its
+     *     own git worktree, removed once the node ends. Sequential nodes keep the shared directory.
+     *     If the worktree cannot be created the node falls back to the shared directory.
      * @return the agent's output, possibly empty
      * @throws RuntimeException if the session or agent is missing, no agent is connected, or the
      *     backend reports an error
      */
-    public String executeNode(String sessionId, WorkflowNode node, String inputContext) {
+    public String executeNode(
+            String sessionId,
+            WorkflowNode node,
+            String inputContext,
+            boolean isolated) {
         Session session =
                 sessionRepository
                         .findById(sessionId)
@@ -121,7 +149,7 @@ public class AgentNodeExecutor {
 
         AgentExecution execution = startExecution(session, node, agent, inputContext);
         try {
-            String output = prompt(session, node, agent, execution, inputContext);
+            String output = prompt(session, node, agent, execution, inputContext, isolated);
             completeExecution(session, node, agent, execution, output);
             return output;
         } catch (RuntimeException e) {
@@ -171,14 +199,51 @@ public class AgentNodeExecutor {
         return execution;
     }
 
-    /** Opens a backend session, sends the prompt and returns the collected output. */
+    /** Runs the prompt, inside a per-node worktree when {@code isolated}. */
     private String prompt(
             Session session,
             WorkflowNode node,
             AgentDefinition agent,
             AgentExecution execution,
-            String inputContext) {
-        String backendSessionId = createBackendSession(agent);
+            String inputContext,
+            boolean isolated) {
+        String repoPath = System.getProperty("user.dir");
+        String worktreePath = isolated ? createWorktree(node, execution, repoPath) : null;
+        try {
+            return promptIn(session, node, agent, execution, inputContext, worktreePath);
+        } finally {
+            if (worktreePath != null) {
+                worktreeManager.cleanup(node.getId(), execution.getId(), repoPath);
+            }
+        }
+    }
+
+    /** The new worktree's path, or {@code null} to use the shared directory. */
+    private String createWorktree(WorkflowNode node, AgentExecution execution, String repoPath) {
+        WorktreeManager manager = worktreeManager;
+        if (manager == null) {
+            return null;
+        }
+        try {
+            return manager.create(node.getId(), execution.getId(), repoPath);
+        } catch (WorktreeManager.WorktreeException e) {
+            log.warn(
+                    "No worktree for node {}; running in the shared directory: {}",
+                    node.getId(),
+                    e.getMessage());
+            return null;
+        }
+    }
+
+    /** Opens a backend session, sends the prompt and returns the collected output. */
+    private String promptIn(
+            Session session,
+            WorkflowNode node,
+            AgentDefinition agent,
+            AgentExecution execution,
+            String inputContext,
+            String worktreePath) {
+        String backendSessionId = createBackendSession(agent, worktreePath);
         String activeKey = key(session.getId(), node.getId());
         activeBackendSessions.put(activeKey, backendSessionId);
         try {
@@ -187,8 +252,9 @@ public class AgentNodeExecutor {
                 throw new IllegalStateException("cancelled");
             }
             execution.setBackendSessionId(backendSessionId);
+            execution.setWorktreePath(worktreePath);
             executionRepository.save(execution);
-            backend.persistExecution(backendSessionId, null);
+            backend.persistExecution(backendSessionId, worktreePath);
 
             StringBuilder output = new StringBuilder();
             AtomicReference<String> error = new AtomicReference<>();
@@ -209,7 +275,7 @@ public class AgentNodeExecutor {
         }
     }
 
-    private String createBackendSession(AgentDefinition agent) {
+    private String createBackendSession(AgentDefinition agent, String worktreePath) {
         String skillContent =
                 agent.getSkillId() == null
                         ? null
@@ -223,6 +289,7 @@ public class AgentNodeExecutor {
                             .agentId(agent.getId())
                             .skillContent(skillContent)
                             .allowedMcpIds(agent.getAllowedMcpIds())
+                            .worktreePath(worktreePath)
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);

@@ -255,6 +255,15 @@ void main() {
       });
       expect(agent.skillId, 'sk');
       expect(agent.allowedMcpIds, ['m1']);
+      expect(agent.toJson(), {
+        'id': 'a',
+        'name': 'A',
+        'roleDescription': '',
+        'skillId': 'sk',
+        'allowedMcpIds': ['m1'],
+        'createdAt': 1,
+        'updatedAt': 2,
+      });
       final copy = agent.copyWith(name: 'B', allowedMcpIds: []);
       expect(copy.name, 'B');
       expect(copy.allowedMcpIds, isEmpty);

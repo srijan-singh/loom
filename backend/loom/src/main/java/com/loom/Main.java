@@ -18,9 +18,12 @@ package com.loom;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.file.Path;
+
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.WorktreeManager;
 import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.graph.GraphResolver;
@@ -76,6 +79,8 @@ public class Main {
                         execRepo,
                         sessionRepo,
                         agentRepo);
+        agentNodeExecutor.withWorktreeManager(
+                new WorktreeManager(Path.of(System.getProperty("user.home"), ".loom").toString()));
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);

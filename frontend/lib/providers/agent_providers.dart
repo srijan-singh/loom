@@ -1,7 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loom_ui/services/api_client.dart';
 
+/// How often the agent status is re-read while something watches it.
+const agentStatusPollInterval = Duration(seconds: 3);
+
 /// The engine's coding-agent connection, or `null` when it runs without one.
-final agentStatusProvider = FutureProvider.autoDispose<AgentStatus?>(
-  (ref) => ref.watch(apiClientProvider).getAgentStatus(),
-);
+///
+/// Re-polled while watched, so a connecting agent turns connected, and an
+/// agent that exits turns failed, without leaving the screen.
+final agentStatusProvider = FutureProvider.autoDispose<AgentStatus?>((ref) {
+  final timer = Timer(agentStatusPollInterval, ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return ref.watch(apiClientProvider).getAgentStatus();
+});

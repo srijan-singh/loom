@@ -31,7 +31,6 @@ public class AgentDefinition {
     private List<String> allowedMcpIds;
     private long createdAt;
     private long updatedAt;
-    private String llmConnectionId; // nullable — null means use default connection
 
     public AgentDefinition() {
         this.id = UUID.randomUUID().toString();

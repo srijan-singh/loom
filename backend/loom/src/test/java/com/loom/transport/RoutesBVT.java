@@ -35,11 +35,9 @@ import com.loom.auth.TokenGenerator;
 import com.loom.domain.SessionStatus;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.MockAgentBackend;
 import com.loom.engine.graph.GraphResolver;
-import com.loom.llm.MockLLMProvider;
-import com.loom.mcp.MCPClient;
-import com.loom.mcp.StubMCPClient;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.TestFixtures;
 import com.loom.storage.repository.*;
@@ -51,12 +49,12 @@ import org.junit.jupiter.api.*;
  *
  * <ul>
  *   <li>CRUD routes for Skills, Agents, MCPs, Sessions
- *   <li>Full execution loop via POST /sessions/{id}/run using MockLLMProvider
+ *   <li>Full execution loop via POST /sessions/{id}/run using MockAgentBackend
  *   <li>SSE event ordering: SESSION_STARTED → AGENT_TOKEN(s) → AGENT_REPORT_WRITTEN →
  *       SESSION_COMPLETED
  * </ul>
  */
-@DisplayName("Routes + AgentRuntime BVT")
+@DisplayName("Routes + AgentNodeExecutor BVT")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class RoutesBVT {
 
@@ -93,28 +91,23 @@ class RoutesBVT {
         sessionRepo = new SessionRepository(db);
         execRepo = new AgentExecutionRepository(db);
         knowledgeRepo = new WorkspaceKnowledgeRepository(db);
-        LLMConnectionRepository llmConnectionRepo = new LLMConnectionRepository(db);
 
         sseManager = new SSEManager();
-        MCPClient mcpClient = new StubMCPClient();
-        AgentRuntime agentRuntime =
-                new AgentRuntime(
-                        new MockLLMProvider(),
-                        mcpClient,
+        AgentNodeExecutor agentNodeExecutor =
+                new AgentNodeExecutor(
+                        new MockAgentBackend(),
                         sseManager,
                         skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
-                        workflowRepo,
-                        agentRepo,
-                        llmConnectionRepo);
+                        agentRepo);
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);
         WorkflowEngine workflowEngine =
                 new WorkflowEngine(
-                        agentRuntime,
+                        agentNodeExecutor,
                         stateManager,
                         graphResolver,
                         sessionRepo,
@@ -128,7 +121,6 @@ class RoutesBVT {
                 new LocalServer(
                         TOKEN,
                         sseManager,
-                        agentRuntime,
                         workflowEngine,
                         agentRepo,
                         skillRepo,
@@ -137,8 +129,7 @@ class RoutesBVT {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
-                        graphResolver,
-                        llmConnectionRepo);
+                        graphResolver);
         server.start(port);
 
         http = HttpClient.newHttpClient();
@@ -430,16 +421,5 @@ class RoutesBVT {
                 post("/sessions", "{\"workflowDefinitionId\":\"wf-research-pipeline\"}");
         assertEquals(400, res.statusCode());
         assertEquals("workspaceId is required", MAPPER.readTree(res.body()).path("error").asText());
-    }
-
-    // ── 5. LLM connections route (smoke) ───────────────────────────────────────
-
-    @Test
-    @Order(11)
-    @DisplayName("GET /llm/connections returns 200 (endpoint is registered and reachable)")
-    void llmConnectionsEndpointRegistered() throws Exception {
-        HttpResponse<String> res = get("/llm/connections");
-        assertEquals(200, res.statusCode());
-        assertTrue(MAPPER.readTree(res.body()).isArray(), "Response must be a JSON array");
     }
 }

@@ -22,16 +22,11 @@ import com.loom.auth.TokenGenerator;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.AgentConnection;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.graph.GraphResolver;
-import com.loom.llm.LLMGateway;
-import com.loom.llm.LLMProviderFactory;
-import com.loom.mcp.MCPClient;
-import com.loom.mcp.StubMCPClient;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
-import com.loom.storage.repository.LLMConnectionRepository;
 import com.loom.storage.repository.MCPConnectionRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.SkillRepository;
@@ -61,31 +56,32 @@ public class Main {
         SessionRepository sessionRepo = new SessionRepository(db);
         AgentExecutionRepository execRepo = new AgentExecutionRepository(db);
         WorkspaceKnowledgeRepository knowledgeRepo = new WorkspaceKnowledgeRepository(db);
-        LLMConnectionRepository llmConnectionRepo = new LLMConnectionRepository(db);
+
+        // Coding agent: built here, connected in the background once the server is up;
+        // progress is reported on /health.
+        AgentConnection agentConnection = null;
+        if (agentType != null || agentPath != null) {
+            agentConnection = AgentConnection.create(agentType, agentPath);
+            Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
+        }
 
         // Engine
         SSEManager sseManager = new SSEManager();
-        LLMGateway llmGateway = LLMProviderFactory.create(llmConnectionRepo);
-        MCPClient mcpClient = new StubMCPClient();
-
-        AgentRuntime agentRuntime =
-                new AgentRuntime(
-                        llmGateway,
-                        mcpClient,
+        AgentNodeExecutor agentNodeExecutor =
+                new AgentNodeExecutor(
+                        agentConnection == null ? null : agentConnection.backend(),
                         sseManager,
                         skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
-                        workflowRepo,
-                        agentRepo,
-                        llmConnectionRepo);
+                        agentRepo);
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);
         WorkflowEngine workflowEngine =
                 new WorkflowEngine(
-                        agentRuntime,
+                        agentNodeExecutor,
                         stateManager,
                         graphResolver,
                         sessionRepo,
@@ -102,7 +98,6 @@ public class Main {
                 new LocalServer(
                         token,
                         sseManager,
-                        agentRuntime,
                         workflowEngine,
                         agentRepo,
                         skillRepo,
@@ -111,13 +106,9 @@ public class Main {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
-                        graphResolver,
-                        llmConnectionRepo);
+                        graphResolver);
 
-        // Coding agent: connect in the background; progress is reported on /health.
-        if (agentType != null || agentPath != null) {
-            AgentConnection agentConnection = AgentConnection.create(agentType, agentPath);
-            Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
+        if (agentConnection != null) {
             localServer.withAgentConnection(agentConnection);
             agentConnection.start(hasFlag(args, "--verify-agent"));
         }

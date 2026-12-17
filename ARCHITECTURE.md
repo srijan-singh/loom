@@ -37,13 +37,13 @@ The Java server binds exclusively to the loopback interface (`127.0.0.1`). The l
 │                               └────────────────────┘    │
 └─────────────────────────────────────────────────────────┘
          │                              │
-         │ outbound only                │ outbound only
-         ▼                              ▼
-   LLM Providers                  MCP Servers
-   (OpenAI-compatible)         (GitHub/Figma/etc)
+         │ ACP over stdio
+         ▼
+   Coding Agent  ───────►  MCP Servers
+   (subprocess)            (GitHub/Figma/etc, owned by the agent)
 ```
 
-Both external connections (LLM providers and MCP servers) are **outbound only**. No inbound network access is required; no user data is sent to Loom's servers because there are none.
+The engine talks only to the coding agent, which it launches as a local subprocess. The agent owns the model credentials and its own MCP connections; Loom stores MCP connection records and passes the allowed ones to the agent per node (D-010). Everything is **outbound only**. No inbound network access is required; no user data is sent to Loom's servers because there are none.
 
 ---
 
@@ -51,7 +51,7 @@ Both external connections (LLM providers and MCP servers) are **outbound only**.
 
 | # | Principle | Meaning |
 |---|-----------|---------|
-| 1 | **Local first** | No user data is sent to Loom-operated servers; configured LLM providers and MCP servers may receive workspace context and agent prompts |
+| 1 | **Local first** | No user data is sent to Loom-operated servers; the configured coding agent (and the MCP servers it uses) may receive workspace context and agent prompts |
 | 2 | **Bring your own AI** | API keys are stored locally; Loom never sees them |
 | 3 | **Modular agents** | One agent, one skill, one job |
 | 4 | **Audit everything** | Every execution is fully traceable |
@@ -73,7 +73,7 @@ Both external connections (LLM providers and MCP servers) are **outbound only**.
 
 **Does NOT**
 - Contain business logic
-- Talk to LLMs directly
+- Talk to LLMs directly (the coding agent owns all model communication)
 - Know about workflow internals
 
 ### Java Core Engine
@@ -82,8 +82,7 @@ Both external connections (LLM providers and MCP servers) are **outbound only**.
 - All business logic
 - Workflow orchestration
 - Agent execution
-- LLM communication
-- MCP tool invocation
+- Coding-agent communication (via the `AgentBackend` port)
 - Knowledge store management
 - SSE event emission
 - SQLite persistence
@@ -118,9 +117,7 @@ com.loom
  │         ├── SkillRoutes.java
  │         ├── MCPRoutes.java
  │         ├── SessionRoutes.java
- │         ├── WorkspaceRoutes.java
- │         └── LLMRoutes.java     → CRUD + test endpoint for LLM connections;
- │                                  GET responses mask apiKey (first 3 chars + "****")
+ │         └── WorkspaceRoutes.java
  │
  ├── engine
  │    ├── WorkflowEngine.java     → Entry point: loads session/workflow, resolves plan,
@@ -150,11 +147,12 @@ com.loom
  │    ├── node/                   → Single-node execution primitives
  │    │    └── NodeRunner.java         → QUEUED → RUNNING → COMPLETED / FAILED / TIMED_OUT
  │    │                                  status transitions, timeout enforcement, SSE node
- │    │                                  events; used by ChainExecutor and SupervisorExecutor
+ │    │                                  events; delegates execution to AgentNodeExecutor;
+ │    │                                  used by ChainExecutor and SupervisorExecutor
  │    │
  │    └── agent/                  → Agent-level: execution port, event translation, reporting
  │         ├── AgentBackend.java       → Port interface: createSession / sendPrompt / abort /
- │         │                             persistExecution; NodeRunner is the only caller
+ │         │                             persistExecution; AgentNodeExecutor is the only caller
  │         ├── AgentSessionRequest.java→ Immutable value: agentId, skillContent,
  │         │                             allowedMcpIds, worktreePath
  │         ├── AgentEventSubscriber.java → @FunctionalInterface; receives AgentBackendEvents
@@ -169,33 +167,19 @@ com.loom
  │         │                             HTTP routes
  │         ├── EventTranslator.java    → Maps AgentBackendEvent → WorkflowEvent (SSE);
  │         │                             unknown types logged and dropped
- │         ├── MockAgentBackend.java   → Deterministic test double; replaces MockLLMProvider;
- │         │                             setEventSequence / failOnSessionId / wasAborted hooks
- │         │
- │         │   ── OBSOLETE (pending removal after spike, D-009) ──────────────────────────
- │         ├── AgentRuntime.java       → [TECH DEBT] LLM-based node executor; will be removed
- │         │                             once a real AgentBackend adapter is wired
- │         ├── AgentRunner.java        → [TECH DEBT] Standalone LLM loop; will be removed
- │         ├── ContextBuilder.java     → [TECH DEBT] LLMRequest assembler; will be removed
+ │         ├── AgentNodeExecutor.java  → Runs one node through the AgentBackend port: creates a
+ │         │                             backend session, sends the prompt, translates events,
+ │         │                             persists the execution, writes the report; abortNode()
+ │         │                             aborts the running backend session on timeout
+ │         ├── AcpAgentBackend.java    → AgentBackend over the Agent Client Protocol: drives an
+ │         │                             ACP coding agent (OpenCode, Claude Code, …) as a
+ │         │                             subprocess; surfaces its permission requests
+ │         ├── AgentConnection.java    → Owns the single long-lived AcpAgentBackend started at
+ │         │                             boot; exposes its PermissionStore to SessionRoutes
  │         └── ReportWriter.java       → Persists agent output as WorkspaceKnowledge record
  │
- ├── llm                         ── OBSOLETE (pending removal after spike, D-009) ────────
- │    ├── LLMGateway.java              → [TECH DEBT] will be removed
- │    ├── LLMRequest.java              → [TECH DEBT] will be removed
- │    ├── LLMResponse.java             → [TECH DEBT] will be removed
- │    ├── LLMMessage.java              → [TECH DEBT] will be removed
- │    ├── LLMConnection.java           → Persisted connection record — keep until UI-managed
- │    │                                  LLM connections are retired from UX
- │    ├── ProviderConfig.java          → [TECH DEBT] will be removed
- │    ├── OpenAICompatibleProvider.java → [TECH DEBT] will be removed
- │    ├── LLMProviderFactory.java      → [TECH DEBT] will be removed
- │    └── MockLLMProvider.java         → [TECH DEBT] replaced by MockAgentBackend; will be removed
- │
- ├── mcp
- │    ├── MCPClient.java          → Interface
- │    ├── MCPToolCall.java        → Tool call model
- │    ├── MCPToolResult.java      → Tool result model
- │    └── MCPConnectionManager.java → Manages active connections
+ │         (test sources: MockAgentBackend — deterministic test double with
+ │          setEventSequence / failOnSessionId / wasAborted hooks)
  │
  ├── template
  │    ├── TemplateEngine.java     → Evaluates template conditions
@@ -211,8 +195,7 @@ com.loom
  ├── domain
  │    ├── Skill.java
  │    ├── MCPConnection.java
- │    ├── AgentDefinition.java         → carries nullable llmConnectionId (tech debt: will be
- │    │                                  repurposed or removed when LLM connections retire)
+ │    ├── AgentDefinition.java
  │    ├── WorkflowDefinition.java
  │    ├── WorkflowNode.java
  │    ├── WorkflowEdge.java
@@ -229,9 +212,7 @@ com.loom
  │         ├── AgentRepository.java
  │         ├── WorkflowRepository.java
  │         ├── SessionRepository.java
- │         ├── WorkspaceRepository.java
- │         └── LLMConnectionRepository.java → CRUD + findDefault + setDefault (atomic
- │                                            CASE-WHEN UPDATE) for llm_connections table
+ │         └── WorkspaceRepository.java
  │
  └── events
       ├── WorkflowEvent.java      → Event model
@@ -316,11 +297,11 @@ The internal DTO for a workflow. The canvas serializes to this format; the engin
 The sequence through the `AgentBackend` port (see D-009):
 
 ```text
-1. NodeRunner calls AgentBackend.createSession(AgentSessionRequest)
+1. AgentNodeExecutor calls AgentBackend.createSession(AgentSessionRequest)
       └── Returns opaque backendSessionId
-      └── NodeRunner registers backendSessionId for abort-on-timeout
+      └── AgentNodeExecutor remembers backendSessionId for abort-on-timeout
 
-2. NodeRunner calls AgentBackend.sendPrompt(backendSessionId, prompt, subscriber)
+2. AgentNodeExecutor calls AgentBackend.sendPrompt(backendSessionId, prompt, subscriber)
       └── Blocks until backend stream ends
       └── AgentEventSubscriber receives events:
            ├── TOKEN              → EventTranslator → AGENT_TOKEN SSE
@@ -334,7 +315,7 @@ The sequence through the `AgentBackend` port (see D-009):
            ├── SESSION_END_SUCCESS→ NodeRunner emits NODE_COMPLETED
            └── SESSION_END_ERROR  → NodeRunner emits NODE_FAILED
 
-3. On timeout or interruption:
+3. On timeout or interruption (NodeRunner → AgentNodeExecutor.abortNode):
       └── AgentBackend.abort(backendSessionId)   ← backend cleans up
       └── Future.cancel(true)                    ← thread is interrupted
       └── Emits NODE_FAILED with reason="timeout"
@@ -347,10 +328,6 @@ The sequence through the `AgentBackend` port (see D-009):
       └── Persists output as WorkspaceKnowledge record
       └── Emits AGENT_REPORT_WRITTEN SSE
 ```
-
-> **Note:** Steps 1–4 above describe the target flow once a real adapter is wired. While the
-> spike (issue #1) is in progress, `AgentRuntime` / `LLMGateway` still runs the execution
-> loop. The `AgentBackend` port is in place and `MockAgentBackend` covers offline tests.
 
 ---
 
@@ -451,22 +428,12 @@ mcp_connections
   status      TEXT    -- CONNECTED | DISCONNECTED
   created_at  INTEGER
 
-llm_connections
-  id          TEXT PRIMARY KEY
-  name        TEXT NOT NULL
-  base_url    TEXT NOT NULL
-  model       TEXT NOT NULL
-  api_key     TEXT NOT NULL
-  is_default  INTEGER NOT NULL DEFAULT 0
-  created_at  INTEGER NOT NULL
-
 agent_definitions
   id                TEXT PRIMARY KEY
   name              TEXT
   role_description  TEXT
   skill_id          TEXT    -- FK → skills
   allowed_mcp_ids   TEXT    -- JSON array of mcp_connection ids
-  llm_connection_id TEXT    -- FK → llm_connections(id), nullable; null = use default
   created_at        INTEGER
   updated_at        INTEGER
 
@@ -571,12 +538,12 @@ App
 
 | Weeks | Milestone |
 |-------|-----------|
-| 1–2 | Subprocess model + LLM gateway + single skill call |
+| 1–2 | Subprocess model + single skill call |
 | 3–4 | Agent definition CRUD + single agent execution |
 | 5–6 | Workflow engine (chain type only) |
 | 7–8 | Supervisor workflow type |
 | 9–10 | Flutter UI — library screens |
 | 11–12 | Canvas + SSE live visualization |
 | 13–14 | UX template + knowledge store |
-| 15–16 | **AgentBackend spike** — select adapter (ACP or opencode), wire real adapter, delete obsolete LLM stack |
+| 15–16 | **AgentBackend spike** — ACP adapter wired through `AgentNodeExecutor`; obsolete LLM stack deleted |
 | 17–18 | Polish, packaging, testing |

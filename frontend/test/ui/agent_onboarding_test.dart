@@ -154,8 +154,7 @@ void main() {
 
   group('AgentTestScreen', () {
     const saved = {
-      'loom_agent_type': 'opencode',
-      'loom_agent_path': '/usr/bin/opencode',
+      'loom_agent': '{"type":"opencode","path":"/usr/bin/opencode"}',
     };
 
     testWidgets(

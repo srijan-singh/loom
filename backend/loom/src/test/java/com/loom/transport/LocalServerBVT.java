@@ -29,13 +29,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.MockAgentBackend;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
-import com.loom.llm.MockLLMProvider;
-import com.loom.mcp.MCPClient;
-import com.loom.mcp.StubMCPClient;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.repository.*;
 import com.loom.transport.util.TestSSEClient;
@@ -74,28 +72,23 @@ class LocalServerBVT {
         SessionRepository sessionRepo = new SessionRepository(db);
         AgentExecutionRepository execRepo = new AgentExecutionRepository(db);
         WorkspaceKnowledgeRepository knowledgeRepo = new WorkspaceKnowledgeRepository(db);
-        LLMConnectionRepository llmConnectionRepo = new LLMConnectionRepository(db);
 
         sseManager = new SSEManager();
-        MCPClient mcpClient = new StubMCPClient();
-        AgentRuntime agentRuntime =
-                new AgentRuntime(
-                        new MockLLMProvider(),
-                        mcpClient,
+        AgentNodeExecutor agentNodeExecutor =
+                new AgentNodeExecutor(
+                        new MockAgentBackend(),
                         sseManager,
                         skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
-                        workflowRepo,
-                        agentRepo,
-                        llmConnectionRepo);
+                        agentRepo);
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);
         WorkflowEngine workflowEngine =
                 new WorkflowEngine(
-                        agentRuntime,
+                        agentNodeExecutor,
                         stateManager,
                         graphResolver,
                         sessionRepo,
@@ -109,7 +102,6 @@ class LocalServerBVT {
                 new LocalServer(
                         TOKEN,
                         sseManager,
-                        agentRuntime,
                         workflowEngine,
                         agentRepo,
                         skillRepo,
@@ -118,8 +110,7 @@ class LocalServerBVT {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
-                        graphResolver,
-                        llmConnectionRepo);
+                        graphResolver);
         server.start(port);
     }
 

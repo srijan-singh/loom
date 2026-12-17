@@ -93,6 +93,14 @@ public class AgentConnection implements AutoCloseable {
         return backend;
     }
 
+    /**
+     * The store the agent blocks on for permission requests, or {@code null} when the connection
+     * failed before the backend was built. Route handlers resolve decisions through it.
+     */
+    public PermissionStore permissionStore() {
+        return backend == null ? null : backend.getPermissionStore();
+    }
+
     /** Starts connecting in a background thread; no-op if the connection already failed. */
     public void start(boolean verifyPrompt) {
         if (backend == null) {

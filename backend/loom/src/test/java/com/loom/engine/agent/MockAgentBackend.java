@@ -27,8 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Deterministic stand-in that replaces {@link com.loom.llm.MockLLMProvider} for offline tests that
- * go through the {@link AgentBackend} port.
+ * Deterministic stand-in for offline tests that go through the {@link AgentBackend} port.
  *
  * <p>Default behaviour (no configuration):
  *

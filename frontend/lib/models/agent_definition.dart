@@ -6,7 +6,6 @@ class AgentDefinition {
   final List<String> allowedMcpIds;
   final int createdAt;
   final int updatedAt;
-  final String? llmConnectionId;
 
   const AgentDefinition({
     required this.id,
@@ -16,7 +15,6 @@ class AgentDefinition {
     this.allowedMcpIds = const [],
     required this.createdAt,
     required this.updatedAt,
-    this.llmConnectionId,
   });
 
   factory AgentDefinition.fromJson(Map<String, dynamic> json) {
@@ -30,7 +28,6 @@ class AgentDefinition {
       allowedMcpIds: ids,
       createdAt: (json['createdAt'] as num).toInt(),
       updatedAt: (json['updatedAt'] as num).toInt(),
-      llmConnectionId: json['llmConnectionId'] as String?,
     );
   }
 
@@ -42,13 +39,12 @@ class AgentDefinition {
     'allowedMcpIds': allowedMcpIds,
     'createdAt': createdAt,
     'updatedAt': updatedAt,
-    'llmConnectionId': llmConnectionId,
   };
 
   static const Object _unset = Object();
 
-  /// [skillId] and [llmConnectionId] are nullable: omit to keep the current
-  /// value, pass `null` explicitly to clear it.
+  /// [skillId] is nullable: omit to keep the current value, pass `null`
+  /// explicitly to clear it.
   AgentDefinition copyWith({
     String? id,
     String? name,
@@ -57,7 +53,6 @@ class AgentDefinition {
     List<String>? allowedMcpIds,
     int? createdAt,
     int? updatedAt,
-    Object? llmConnectionId = _unset,
   }) => AgentDefinition(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -66,8 +61,5 @@ class AgentDefinition {
     allowedMcpIds: allowedMcpIds ?? this.allowedMcpIds,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
-    llmConnectionId: identical(llmConnectionId, _unset)
-        ? this.llmConnectionId
-        : llmConnectionId as String?,
   );
 }

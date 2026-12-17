@@ -15,7 +15,7 @@ Existing multi-agent orchestration tools (AutoGen, CrewAI, LangGraph, etc.) are 
 Build a local-first desktop application that lets anyone — regardless of technical background — compose and run AI agent workflows using their own AI keys and their own tools, with full transparency into what is happening at every step.
 
 **Consequences**  
-- No network dependency beyond the user's own LLM and MCP providers.
+- No network dependency beyond the user's own coding agent and the MCP servers it uses.
 - We own the full execution environment, which makes auditability and determinism achievable.
 - Distribution complexity (packaging for macOS, Windows, Linux) is our problem to solve.
 
@@ -152,7 +152,7 @@ Every agent, upon completion, writes a structured "death report" (task, tools ca
 
 ## D-008 — LLM provider: database-managed connections, per-execution instantiation
 
-**Status:** Accepted
+**Status:** Superseded by D-009 (the whole LLM stack described here has been removed)
 
 **Context**  
 The original LLM layer had two hardcoded provider classes (`ClaudeProvider`, `GPTProvider`) selected at startup via a `LLM_PROVIDER` environment variable, with API keys and model names read from `LoomEnv`. This model had three problems: (1) the user had no way to change the LLM provider without restarting the process and editing environment variables; (2) only one provider could be active at a time — different agents could not use different models; (3) adding a new provider required a code change.
@@ -182,7 +182,7 @@ Replace the provider-per-env-var model with database-managed LLM connections and
 ## D-009 — Replace custom LLM execution loop with an `AgentBackend` port delegating to a mature agent runtime
 
 **Status:** Accepted
-**Supersedes:** D-008 (the per-execution `LLMGateway` resolution is replaced in the node-execution path)
+**Supersedes:** D-008
 
 **Context**
 The original `AgentRuntime` / `LLMGateway` stack implemented the full agent execution loop inside Loom: LLM streaming, tool-call handling, permission gating, context assembly, multi-turn follow-up, and report writing. This was necessary when no mature, local-first agent runtime existed. As of late 2026 two credible options have emerged:
@@ -206,24 +206,42 @@ public interface AgentBackend {
 }
 ```
 
-`NodeRunner` calls `abort(backendSessionId)` on timeout before cancelling the future, so the backend has a chance to clean up. `PermissionStore` holds a `CompletableFuture<PermissionDecision>` per request id; the HTTP routes `POST /sessions/:id/permissions/:requestId/allow` and `.../deny` resolve it, unblocking the agent thread.
+`NodeRunner` calls `AgentNodeExecutor.abortNode`, which calls `abort(backendSessionId)`, on timeout before cancelling the future, so the backend has a chance to clean up. `PermissionStore` holds a `CompletableFuture<PermissionDecision>` per request id; the HTTP routes `POST /sessions/:id/permissions/:requestId/allow` and `.../deny` resolve it, unblocking the agent thread.
 
 `MockAgentBackend` (test sources only) replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
 
 `WorktreeManager` provides per-node git worktree isolation for parallel SUPERVISOR worker nodes: `create(nodeId, executionId)` runs `git worktree add` via `ProcessBuilder`; `cleanup()` runs `git worktree remove --force`.
 
-**Deferred (pending spike result, issue #1 comment):**
-- Removal of `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`
-- ~~Choice of first real adapter~~ — **resolved: `AcpAgentBackend`.** One adapter covers every agent the onboarding screen offers; `OpencodeAgentBackend` would cover only opencode. The engine owns one long-lived `AcpAgentBackend` (`AgentConnection`), initialized at startup from `--agent-type` / `--agent-path` and reported on `GET /health`; `--verify-agent` additionally requires a real model answer (used once during onboarding). Verified end to end against `opencode acp` with a local Ollama model (`AgentIntegrationBVT`); the Claude Code and Codex launch commands (`npx` ACP adapters) are not yet verified.
+**Removal of the old stack (done):** `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`, `LLMConnection`, `LLMProviderFactory`, `LLMRoutes` and `LLMConnectionRepository` are deleted, along with the `llm_connections` table and `AgentDefinition.llmConnectionId` in the schema. `AgentNodeExecutor` runs each node through the backend. The schema was changed in place with no migration, because Loom is not yet in production; delete any local dev database created before this change.
+
+**First real adapter:**
+- **`AcpAgentBackend`.** One adapter covers every agent the onboarding screen offers; `OpencodeAgentBackend` would cover only opencode. The engine owns one long-lived `AcpAgentBackend` (`AgentConnection`), initialized at startup from `--agent-type` / `--agent-path` and reported on `GET /health`; `--verify-agent` additionally requires a real model answer (used once during onboarding). Verified end to end against `opencode acp` with a local Ollama model (`AgentIntegrationBVT`); the Claude Code and Codex launch commands (`npx` ACP adapters) are not yet verified.
 
 **Consequences**
-- `AgentBackend` is the only execution API `NodeRunner` needs; it carries no knowledge of LLMs, tool schemas, or conversation history.
+- `AgentBackend` is the only execution API `AgentNodeExecutor` needs; it carries no knowledge of LLMs, tool schemas, or conversation history.
 - `EventTranslator` is the single place that maps raw backend events to Loom SSE event types — unknown types are logged and dropped; no crash.
-- The LLM-based stack remains in production code until the spike (issue #1) confirms which real adapter to ship. The tech-debt removal is tracked on the roadmap.
+- Loom no longer talks to any LLM endpoint itself; the user's chosen coding agent owns model configuration and credentials.
 - `AgentExecution` gains `backendSessionId` and `worktreePath` for crash recovery.
 
 **Alternatives considered**
 - *Keep the internal loop, add an adapter layer* — defers the problem; still requires maintaining the LLM streaming parser and tool-call multi-turn logic.
 - *Embed a local Python agent (e.g. LangChain)* — heavy runtime dependency; cross-platform packaging complexity; no clean Java API.
+
+---
+
+## D-010 — MCP is owned by the coding agent; Loom has no MCP client
+
+**Status:** Accepted
+**Related:** D-009, issues #12 and #13
+
+**Context**
+Iteration 6 planned a Loom-side MCP client (tool listing, tool execution, `GET /mcps/:id/tools`) and an MCP tools display in the Library. Since D-009, the coding agent executes tools itself and manages its own MCP servers.
+
+**Decision**
+Loom does not connect to MCP servers. The `com.loom.mcp` package (`MCPClient`, `StubMCPClient`, `MCPToolCall`, `MCPToolResult`, `MCPToolDefinition`, `MCPConnectionManager`) is deleted. Loom keeps MCP *connection records* (`mcp_connections`, `MCPRoutes`, the Library screens) and each agent's `allowedMcpIds`, which are passed to the agent per node and used for template compatibility.
+
+**Consequences**
+- No tool enumeration endpoint or tools UI; MCP cards show connection status and config only.
+- Templates still match against the user's MCP connection types and skill tags.
 
 ---

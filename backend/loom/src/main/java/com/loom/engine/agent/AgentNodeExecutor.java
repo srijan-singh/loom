@@ -22,6 +22,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -95,14 +97,19 @@ public class AgentNodeExecutor {
 
         private final AtomicReference<State> state = new AtomicReference<>(State.RUNNING);
 
+        /** Released once the attempt has fully ended, worktree handling included. */
+        private final CountDownLatch settled = new CountDownLatch(1);
+
         /** Claims the terminal write for the attempt; {@code false} once it was revoked. */
         boolean claim() {
             return state.compareAndSet(State.RUNNING, State.COMMITTING)
                     || state.get() == State.COMMITTING;
         }
 
-        void revoke() {
-            state.compareAndSet(State.RUNNING, State.REVOKED);
+        /** {@code true} when the attempt is revoked, {@code false} when it already claimed. */
+        boolean revoke() {
+            return state.compareAndSet(State.RUNNING, State.REVOKED)
+                    || state.get() == State.REVOKED;
         }
     }
 
@@ -223,21 +230,23 @@ public class AgentNodeExecutor {
             }
         } finally {
             attempts.remove(attemptKey, attempt);
+            attempt.settled.countDown();
         }
     }
 
     /**
      * Aborts the backend session currently running for this node, if any. Safe to call from any
      * thread; never throws.
+     *
+     * @return {@code true} when the node is now aborted, so its attempt will not publish a result;
+     *     {@code false} when the attempt had already claimed its result, which then stands
      */
-    public void abortNode(String sessionId, String nodeId) {
-        Attempt attempt = attempts.remove(key(sessionId, nodeId));
-        if (attempt != null) {
-            attempt.revoke();
-        }
+    public boolean abortNode(String sessionId, String nodeId) {
+        Attempt attempt = attempts.get(key(sessionId, nodeId));
+        boolean aborted = attempt == null || attempt.revoke();
         String backendSessionId = activeBackendSessions.remove(key(sessionId, nodeId));
         if (backend == null || backendSessionId == null) {
-            return;
+            return aborted;
         }
         try {
             backend.abort(backendSessionId);
@@ -248,6 +257,29 @@ public class AgentNodeExecutor {
                     sessionId,
                     nodeId,
                     e.getMessage());
+        }
+        return aborted;
+    }
+
+    /**
+     * Waits until the node's running attempt has ended, including saving and removing its worktree,
+     * so the caller can record a terminal status that is true. Gives up after {@code maxSeconds}.
+     */
+    public void awaitSettled(String sessionId, String nodeId, long maxSeconds) {
+        Attempt attempt = attempts.get(key(sessionId, nodeId));
+        if (attempt == null) {
+            return;
+        }
+        try {
+            if (!attempt.settled.await(maxSeconds, TimeUnit.SECONDS)) {
+                log.warn(
+                        "Node {} of session {} did not settle in {}s",
+                        nodeId,
+                        sessionId,
+                        maxSeconds);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -267,6 +299,13 @@ public class AgentNodeExecutor {
                     session.getId(),
                     execution.getBackendSessionId(),
                     execution.getWorktreePath());
+            // Clearing the row drops the only record of a worktree an earlier attempt kept, so
+            // save its work (and remove it) first; if that fails the error log names the path.
+            String kept = execution.getWorktreePath();
+            WorktreeManager manager = worktreeManager;
+            if (kept != null && manager != null && manager.exists(kept)) {
+                removeWorktree(node, kept);
+            }
             // The record describes the attempt now running, which is what startup recovery reads.
             execution.setBackendSessionId(null);
             execution.setWorktreePath(null);
@@ -398,11 +437,18 @@ public class AgentNodeExecutor {
     }
 
     private String createBackendSession(AgentDefinition agent, String worktreePath) {
+        String directory = worktreePath != null ? worktreePath : repoRoot;
+        if (directory == null) {
+            // Never let the backend guess a directory: it could be somewhere the operator did not
+            // select.
+            throw new IllegalStateException(
+                    "no git repository is selected for the agent to work in");
+        }
         try {
             return backend.createSession(
                     AgentSessionRequest.builder()
                             .agentId(agent.getId())
-                            .worktreePath(worktreePath != null ? worktreePath : repoRoot)
+                            .worktreePath(directory)
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);

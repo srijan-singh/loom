@@ -412,6 +412,8 @@ class WorkflowEngineTest {
                 .when(agentNodeExecutor)
                 .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
 
+        when(agentNodeExecutor.abortNode(anyString(), anyString())).thenReturn(true);
+
         // Build a separate engine with 1-second timeout
         StateManager sm2 = new StateManager(execRepo);
         ExecutorService timeoutNodeExecutor = Executors.newSingleThreadExecutor();

@@ -44,6 +44,9 @@ import com.loom.transport.SSEManager;
 
 @Slf4j
 public class NodeRunner {
+    /** How long a timed-out worker may take to save and remove its worktree. */
+    private static final long SETTLE_SECONDS = 30;
+
     private final AgentNodeExecutor nodeExecutor;
     private final StateManager stateManager;
     private final ExecutorService executorService;
@@ -100,7 +103,17 @@ public class NodeRunner {
         Future<String> future = null;
         try {
             future = executorService.submit(nodeTask);
-            String output = future.get(timeoutSeconds, TimeUnit.SECONDS);
+            String output;
+            try {
+                output = future.get(timeoutSeconds, TimeUnit.SECONDS);
+            } catch (TimeoutException te) {
+                if (nodeExecutor.abortNode(sessionId, node.getId())) {
+                    throw te;
+                }
+                // The worker had already claimed its result: that is the node's outcome, so
+                // the timeout and a published report can never both take effect.
+                output = future.get(SETTLE_SECONDS, TimeUnit.SECONDS);
+            }
             stateManager.setStatus(sessionId, node.getId(), AgentExecutionStatus.COMPLETED);
             broadcast(sessionId, EventType.NODE_COMPLETED, Map.of("nodeId", node.getId()));
             return new NodeResult(COMPLETED, output);
@@ -111,6 +124,9 @@ public class NodeRunner {
             if (future != null) {
                 future.cancel(true);
             }
+            // The worker saves and removes its worktree first; only then is TIMED_OUT true to
+            // record (a restart before this point still finds the execution RUNNING).
+            nodeExecutor.awaitSettled(sessionId, node.getId(), SETTLE_SECONDS);
             stateManager.setStatus(sessionId, node.getId(), AgentExecutionStatus.TIMED_OUT);
             broadcast(
                     sessionId,

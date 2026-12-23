@@ -74,12 +74,13 @@ class LocalServerBVT {
         sseManager = new SSEManager();
         AgentNodeExecutor agentNodeExecutor =
                 new AgentNodeExecutor(
-                        new MockAgentBackend(),
-                        sseManager,
-                        knowledgeRepo,
-                        execRepo,
-                        sessionRepo,
-                        agentRepo);
+                                new MockAgentBackend(),
+                                sseManager,
+                                knowledgeRepo,
+                                execRepo,
+                                sessionRepo,
+                                agentRepo)
+                        .withRepoRoot("/repo");
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);

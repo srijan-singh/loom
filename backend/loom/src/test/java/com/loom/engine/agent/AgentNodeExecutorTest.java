@@ -91,12 +91,28 @@ class AgentNodeExecutorTest {
 
     private AgentNodeExecutor executor(AgentBackend agentBackend) {
         return new AgentNodeExecutor(
-                agentBackend,
-                sseManager,
-                knowledgeRepository,
-                executionRepository,
-                sessionRepository,
-                agentRepository);
+                        agentBackend,
+                        sseManager,
+                        knowledgeRepository,
+                        executionRepository,
+                        sessionRepository,
+                        agentRepository)
+                .withRepoRoot("/repo");
+    }
+
+    @Test
+    void nodeFailsWhenNoRepositoryIsSelected() {
+        AgentNodeExecutor noRepo =
+                new AgentNodeExecutor(
+                        backend,
+                        sseManager,
+                        knowledgeRepository,
+                        executionRepository,
+                        sessionRepository,
+                        agentRepository);
+
+        assertThatThrownBy(() -> noRepo.executeNode("s1", node, "topic"))
+                .hasMessageContaining("no git repository is selected");
     }
 
     @Test
@@ -173,6 +189,11 @@ class AgentNodeExecutorTest {
             }
             calls.add("create");
             return "/wt/" + nodeId;
+        }
+
+        @Override
+        public boolean exists(String worktreePath) {
+            return true;
         }
 
         @Override
@@ -279,6 +300,20 @@ class AgentNodeExecutorTest {
                 .executeNode("s1", node, "topic", true);
 
         assertThat(worktrees.calls).containsExactly("create", "preserve");
+    }
+
+    @Test
+    void retrySavesTheWorktreeAnEarlierAttemptKeptBeforeForgettingIt() {
+        AgentExecution earlier = new AgentExecution();
+        earlier.setWorktreePath("/wt/old");
+        when(executionRepository.findBySessionIdAndNodeId("s1", "n1"))
+                .thenReturn(Optional.of(earlier));
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+
+        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic");
+
+        assertThat(worktrees.calls).containsExactly("preserve", "cleanup");
+        assertThat(earlier.getWorktreePath()).isNull();
     }
 
     @Test

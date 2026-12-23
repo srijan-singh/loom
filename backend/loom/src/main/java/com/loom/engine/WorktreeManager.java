@@ -198,9 +198,10 @@ public class WorktreeManager {
 
     /** The checkout of the repository the worktree was created from (git lists it first). */
     private static Path mainWorktree(Path worktree) throws WorktreeException {
-        for (String line : git(worktree, "worktree", "list", "--porcelain").split("\n")) {
-            if (line.startsWith("worktree ")) {
-                return Paths.get(line.substring("worktree ".length()).strip());
+        // NUL-delimited, so a path with a newline or trailing space is read exactly as written.
+        for (String record : git(worktree, "worktree", "list", "--porcelain", "-z").split("\0")) {
+            if (record.startsWith("worktree ")) {
+                return Paths.get(record.substring("worktree ".length()));
             }
         }
         throw new WorktreeException("No source repository found for worktree " + worktree);

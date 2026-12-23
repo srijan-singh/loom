@@ -69,6 +69,11 @@ public class SSEManager {
                     clients.remove(client);
                     log.info("Client disconnected. {} clients remaining", getClientCount());
                 });
+        // A failed snapshot write closes the client before onClose is registered above, so its
+        // callback never runs; later sends skip a terminated client and never evict it.
+        if (client.terminated()) {
+            clients.remove(client);
+        }
 
         log.info("Client connected. {} total clients", getClientCount());
 

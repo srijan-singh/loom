@@ -78,7 +78,7 @@ public class Main {
                                 LoomEnv.LOOM_REPO_ROOT.getOrDefault(System.getProperty("user.dir")))
                         .orElse(null);
         if (repoRoot == null) {
-            log.warn("No git repository selected (LOOM_REPO_ROOT); parallel workers cannot run");
+            log.warn("No git repository selected (LOOM_REPO_ROOT); agent nodes cannot run");
         }
 
         SSEManager sseManager = new SSEManager();

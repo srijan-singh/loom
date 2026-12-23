@@ -35,11 +35,9 @@ import com.loom.auth.TokenGenerator;
 import com.loom.domain.SessionStatus;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.MockAgentBackend;
 import com.loom.engine.graph.GraphResolver;
-import com.loom.llm.MockLLMProvider;
-import com.loom.mcp.MCPClient;
-import com.loom.mcp.StubMCPClient;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.TestFixtures;
 import com.loom.storage.repository.*;
@@ -50,13 +48,13 @@ import org.junit.jupiter.api.*;
  * End-to-end BVT covering:
  *
  * <ul>
- *   <li>CRUD routes for Skills, Agents, MCPs, Sessions
- *   <li>Full execution loop via POST /sessions/{id}/run using MockLLMProvider
+ *   <li>CRUD routes for Agents, Sessions
+ *   <li>Full execution loop via POST /sessions/{id}/run using MockAgentBackend
  *   <li>SSE event ordering: SESSION_STARTED → AGENT_TOKEN(s) → AGENT_REPORT_WRITTEN →
  *       SESSION_COMPLETED
  * </ul>
  */
-@DisplayName("Routes + AgentRuntime BVT")
+@DisplayName("Routes + AgentNodeExecutor BVT")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class RoutesBVT {
 
@@ -85,36 +83,29 @@ class RoutesBVT {
         DatabaseManager db = new DatabaseManager(dbFile.toAbsolutePath().toString());
         TestFixtures.load(db);
 
-        SkillRepository skillRepo = new SkillRepository(db);
-        MCPConnectionRepository mcpRepo = new MCPConnectionRepository(db);
         AgentRepository agentRepo = new AgentRepository(db);
         WorkflowRepository workflowRepo = new WorkflowRepository(db);
         WorkspaceRepository workspaceRepo = new WorkspaceRepository(db);
         sessionRepo = new SessionRepository(db);
         execRepo = new AgentExecutionRepository(db);
         knowledgeRepo = new WorkspaceKnowledgeRepository(db);
-        LLMConnectionRepository llmConnectionRepo = new LLMConnectionRepository(db);
 
         sseManager = new SSEManager();
-        MCPClient mcpClient = new StubMCPClient();
-        AgentRuntime agentRuntime =
-                new AgentRuntime(
-                        new MockLLMProvider(),
-                        mcpClient,
-                        sseManager,
-                        skillRepo,
-                        knowledgeRepo,
-                        execRepo,
-                        sessionRepo,
-                        workflowRepo,
-                        agentRepo,
-                        llmConnectionRepo);
+        AgentNodeExecutor agentNodeExecutor =
+                new AgentNodeExecutor(
+                                new MockAgentBackend(),
+                                sseManager,
+                                knowledgeRepo,
+                                execRepo,
+                                sessionRepo,
+                                agentRepo)
+                        .withRepoRoot("/repo");
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);
         WorkflowEngine workflowEngine =
                 new WorkflowEngine(
-                        agentRuntime,
+                        agentNodeExecutor,
                         stateManager,
                         graphResolver,
                         sessionRepo,
@@ -128,17 +119,13 @@ class RoutesBVT {
                 new LocalServer(
                         TOKEN,
                         sseManager,
-                        agentRuntime,
                         workflowEngine,
                         agentRepo,
-                        skillRepo,
-                        mcpRepo,
                         sessionRepo,
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
-                        graphResolver,
-                        llmConnectionRepo);
+                        graphResolver);
         server.start(port);
 
         http = HttpClient.newHttpClient();
@@ -194,61 +181,6 @@ class RoutesBVT {
                 HttpResponse.BodyHandlers.ofString());
     }
 
-    // ── 1. Skill CRUD ──────────────────────────────────────────────────────────
-
-    @Test
-    @Order(1)
-    @DisplayName("GET /skills returns list including fixture skill")
-    void skillGetAll() throws Exception {
-        HttpResponse<String> res = get("/skills");
-        assertEquals(200, res.statusCode());
-        JsonNode arr = MAPPER.readTree(res.body());
-        assertTrue(arr.isArray() && arr.size() >= 1);
-    }
-
-    @Test
-    @Order(2)
-    @DisplayName("POST /skills creates skill; GET /skills/{id} returns it; DELETE removes it")
-    void skillCrud() throws Exception {
-        // create
-        HttpResponse<String> create =
-                post(
-                        "/skills",
-                        "{\"name\":\"Test Skill\",\"description\":\"desc\",\"content\":\"# Test\"}");
-        assertEquals(201, create.statusCode());
-        JsonNode created = MAPPER.readTree(create.body());
-        String id = created.path("id").asText();
-        assertFalse(id.isBlank(), "id must be present");
-        assertEquals("Test Skill", created.path("name").asText());
-
-        // GET by id
-        HttpResponse<String> found = get("/skills/" + id);
-        assertEquals(200, found.statusCode());
-        assertEquals("Test Skill", MAPPER.readTree(found.body()).path("name").asText());
-
-        // PUT update
-        HttpResponse<String> updated =
-                put("/skills/" + id, "{\"name\":\"Updated Skill\",\"description\":\"new desc\"}");
-        assertEquals(200, updated.statusCode());
-        assertEquals("Updated Skill", MAPPER.readTree(updated.body()).path("name").asText());
-
-        // DELETE
-        HttpResponse<String> del = delete("/skills/" + id);
-        assertEquals(204, del.statusCode());
-
-        // 404 after delete
-        assertEquals(404, get("/skills/" + id).statusCode());
-    }
-
-    @Test
-    @Order(3)
-    @DisplayName("POST /skills with missing name returns 400")
-    void skillCreateValidation() throws Exception {
-        HttpResponse<String> res = post("/skills", "{\"description\":\"no name\"}");
-        assertEquals(400, res.statusCode());
-        assertEquals("name is required", MAPPER.readTree(res.body()).path("error").asText());
-    }
-
     // ── 2. Agent CRUD ──────────────────────────────────────────────────────────
 
     @Test
@@ -301,24 +233,6 @@ class RoutesBVT {
         assertEquals("not_found", MAPPER.readTree(res.body()).path("error").asText());
     }
 
-    // ── 3. MCP routes ──────────────────────────────────────────────────────────
-
-    @Test
-    @Order(7)
-    @DisplayName("GET /mcps returns list; POST /mcps creates; DELETE removes")
-    void mcpCrud() throws Exception {
-        HttpResponse<String> list = get("/mcps");
-        assertEquals(200, list.statusCode());
-
-        HttpResponse<String> create = post("/mcps", "{\"name\":\"Test MCP\",\"type\":\"stdio\"}");
-        assertEquals(201, create.statusCode());
-        String id = MAPPER.readTree(create.body()).path("id").asText();
-        assertFalse(id.isBlank());
-
-        assertEquals(204, delete("/mcps/" + id).statusCode());
-        assertEquals(404, delete("/mcps/" + id).statusCode());
-    }
-
     // ── 4. Session create + run (full execution loop) ──────────────────────────
 
     @Test
@@ -366,8 +280,10 @@ class RoutesBVT {
         while (System.currentTimeMillis() < deadline) {
             String msg = sse.waitForMessage(1);
             if (msg == null) continue;
-            events.add(msg);
             JsonNode node = MAPPER.readTree(msg);
+            // The connect-time permission snapshot is not part of the run's event sequence.
+            if ("AGENT_PERMISSIONS_SYNC".equals(node.path("eventType").asText())) continue;
+            events.add(msg);
             if ("SESSION_COMPLETED".equals(node.path("eventType").asText())) {
                 completed = true;
                 break;
@@ -430,16 +346,5 @@ class RoutesBVT {
                 post("/sessions", "{\"workflowDefinitionId\":\"wf-research-pipeline\"}");
         assertEquals(400, res.statusCode());
         assertEquals("workspaceId is required", MAPPER.readTree(res.body()).path("error").asText());
-    }
-
-    // ── 5. LLM connections route (smoke) ───────────────────────────────────────
-
-    @Test
-    @Order(11)
-    @DisplayName("GET /llm/connections returns 200 (endpoint is registered and reachable)")
-    void llmConnectionsEndpointRegistered() throws Exception {
-        HttpResponse<String> res = get("/llm/connections");
-        assertEquals(200, res.statusCode());
-        assertTrue(MAPPER.readTree(res.body()).isArray(), "Response must be a JSON array");
     }
 }

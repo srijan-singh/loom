@@ -33,11 +33,9 @@ import com.loom.auth.TokenGenerator;
 import com.loom.domain.SessionStatus;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.MockAgentBackend;
 import com.loom.engine.graph.GraphResolver;
-import com.loom.llm.MockLLMProvider;
-import com.loom.mcp.MCPClient;
-import com.loom.mcp.StubMCPClient;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.TestFixtures;
 import com.loom.storage.repository.*;
@@ -106,36 +104,29 @@ class WorkflowRoutesBVT {
         DatabaseManager db = new DatabaseManager(dbFile.toAbsolutePath().toString());
         TestFixtures.load(db);
 
-        SkillRepository skillRepo = new SkillRepository(db);
-        MCPConnectionRepository mcpRepo = new MCPConnectionRepository(db);
         AgentRepository agentRepo = new AgentRepository(db);
         WorkflowRepository workflowRepo = new WorkflowRepository(db);
         WorkspaceRepository workspaceRepo = new WorkspaceRepository(db);
         sessionRepo = new SessionRepository(db);
         execRepo = new AgentExecutionRepository(db);
         WorkspaceKnowledgeRepository knowledgeRepo = new WorkspaceKnowledgeRepository(db);
-        LLMConnectionRepository llmConnectionRepo = new LLMConnectionRepository(db);
 
         SSEManager sseManager = new SSEManager();
-        MCPClient mcpClient = new StubMCPClient();
-        AgentRuntime agentRuntime =
-                new AgentRuntime(
-                        new MockLLMProvider(),
-                        mcpClient,
-                        sseManager,
-                        skillRepo,
-                        knowledgeRepo,
-                        execRepo,
-                        sessionRepo,
-                        workflowRepo,
-                        agentRepo,
-                        llmConnectionRepo);
+        AgentNodeExecutor agentNodeExecutor =
+                new AgentNodeExecutor(
+                                new MockAgentBackend(),
+                                sseManager,
+                                knowledgeRepo,
+                                execRepo,
+                                sessionRepo,
+                                agentRepo)
+                        .withRepoRoot("/repo");
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);
         WorkflowEngine workflowEngine =
                 new WorkflowEngine(
-                        agentRuntime,
+                        agentNodeExecutor,
                         stateManager,
                         graphResolver,
                         sessionRepo,
@@ -149,17 +140,13 @@ class WorkflowRoutesBVT {
                 new LocalServer(
                         TOKEN,
                         sseManager,
-                        agentRuntime,
                         workflowEngine,
                         agentRepo,
-                        skillRepo,
-                        mcpRepo,
                         sessionRepo,
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
-                        graphResolver,
-                        llmConnectionRepo);
+                        graphResolver);
         server.start(port);
 
         http = HttpClient.newHttpClient();
@@ -427,7 +414,7 @@ class WorkflowRoutesBVT {
         assertEquals(
                 SessionStatus.COMPLETED,
                 finalStatus,
-                "Session must COMPLETE (MockLLMProvider never fails)");
+                "Session must COMPLETE (MockAgentBackend never fails)");
 
         // 5. GET /sessions/{id} must show session + executions
         HttpResponse<String> getRes = get("/sessions/" + sessionId);

@@ -30,6 +30,8 @@ public enum EventType {
     AGENT_TOOL_RESULT,
     AGENT_PERMISSION_REQUEST,
     AGENT_PERMISSION_RESOLVED,
+    /** Sent to each newly attached client: every permission request still pending. */
+    AGENT_PERMISSIONS_SYNC,
     AGENT_REPORT_WRITTEN,
     WORKFLOW_STATE_CHANGE
 }

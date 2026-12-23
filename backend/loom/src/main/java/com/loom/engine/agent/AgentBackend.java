@@ -29,7 +29,7 @@ public interface AgentBackend {
     /**
      * Start a new agent session.
      *
-     * @param request parameters for the session (skill, allowed MCP ids, worktree path, etc.)
+     * @param request parameters for the session (agent id, worktree path)
      * @return an opaque backend session id used in subsequent calls
      * @throws AgentBackendException if the backend refuses to create the session
      */

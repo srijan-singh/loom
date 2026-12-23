@@ -3,22 +3,8 @@
 -- JSON columns use the same serialization format as the repository layer
 -- (Jackson, camelCase field names).
 
-INSERT INTO skills (id, name, description, content, tags, created_at, updated_at) VALUES
-  ('skill-web-research', 'Web Research', 'Searches the web',
-   '# Web Research'||char(10)||'Use Tavily to search.',
-   '["search","web","research"]',
-   1700000000000, 1700000000000);
-
-INSERT INTO mcp_connections (id, name, type, config, status, created_at) VALUES
-  ('mcp-brave', 'Brave Search', 'stdio',
-   '{"command":"npx","args":["-y","brave-search-mcp"]}',
-   'CONNECTED',
-   1700000000000);
-
-INSERT INTO agent_definitions (id, name, role_description, skill_id, allowed_mcp_ids, created_at, updated_at) VALUES
+INSERT INTO agent_definitions (id, name, role_description, created_at, updated_at) VALUES
   ('agent-researcher', 'Researcher', 'Performs web research tasks',
-   'skill-web-research',
-   '["mcp-brave"]',
    1700000000000, 1700000000000);
 
 INSERT INTO workflow_definitions (id, name, type, created_by, graph, created_at, updated_at) VALUES

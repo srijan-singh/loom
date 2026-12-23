@@ -45,7 +45,10 @@ class SseService {
         .get<ResponseBody>(
       '$_baseUrl/events',
       queryParameters: {'token': token},
-      options: Options(responseType: ResponseType.stream),
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {'Accept': 'text/event-stream'},
+      ),
       cancelToken: _cancel,
     )
         .then((response) {

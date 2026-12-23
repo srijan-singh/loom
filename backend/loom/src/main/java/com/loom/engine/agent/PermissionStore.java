@@ -59,6 +59,19 @@ public class PermissionStore {
     }
 
     /**
+     * Withdraws a pending request without a decision: the waiting agent thread is released with a
+     * cancellation and a later {@link #resolve} for the same id finds nothing.
+     *
+     * @return {@code true} if the request was pending
+     */
+    public boolean revoke(String requestId) {
+        CompletableFuture<PermissionDecision> future = pending.remove(requestId);
+        if (future == null) return false;
+        future.cancel(false);
+        return true;
+    }
+
+    /**
      * Returns the pending future for the given request id, without removing it.
      *
      * @param requestId the permission request id

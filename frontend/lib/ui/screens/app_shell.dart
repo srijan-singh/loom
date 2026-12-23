@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
+import 'package:loom_ui/ui/components/permission_prompt.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 /// Persistent left-rail navigation shell.
@@ -87,6 +88,13 @@ class AppShell extends ConsumerWidget {
               logPath: ref.read(engineProcessServiceProvider).logPath,
               onRetry: () => ref.invalidate(engineStateProvider),
             ),
+
+          // Agent approval requests the engine is blocked on.
+          const Positioned(
+            right: 16,
+            bottom: 16,
+            child: PermissionPrompt(),
+          ),
         ],
       ),
     );

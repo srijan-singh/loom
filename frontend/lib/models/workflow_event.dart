@@ -11,6 +11,9 @@ enum WorkflowEventType {
   agentToken,
   agentToolCall,
   agentToolResult,
+  agentPermissionRequest,
+  agentPermissionResolved,
+  agentPermissionsSync,
   agentReportWritten,
   workflowStateChange,
   unknown,
@@ -40,6 +43,12 @@ WorkflowEventType _typeFromString(String? s) {
       return WorkflowEventType.agentToolCall;
     case 'AGENT_TOOL_RESULT':
       return WorkflowEventType.agentToolResult;
+    case 'AGENT_PERMISSION_REQUEST':
+      return WorkflowEventType.agentPermissionRequest;
+    case 'AGENT_PERMISSION_RESOLVED':
+      return WorkflowEventType.agentPermissionResolved;
+    case 'AGENT_PERMISSIONS_SYNC':
+      return WorkflowEventType.agentPermissionsSync;
     case 'AGENT_REPORT_WRITTEN':
       return WorkflowEventType.agentReportWritten;
     case 'WORKFLOW_STATE_CHANGE':

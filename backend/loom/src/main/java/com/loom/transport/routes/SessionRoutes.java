@@ -31,6 +31,7 @@ import com.loom.engine.agent.PermissionDecision;
 import com.loom.engine.agent.PermissionStore;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.SessionRepository;
+import com.loom.transport.SSEManager;
 
 /**
  * Registers the HTTP routes that manage {@link com.loom.domain.Session} lifecycle:
@@ -51,6 +52,7 @@ public class SessionRoutes {
     private final WorkflowEngine workflowEngine;
     private final AgentExecutionRepository executionRepository;
     private final PermissionStore permissionStore;
+    private final SSEManager sseManager;
 
     /**
      * Constructs a SessionRoutes with the required collaborators.
@@ -59,26 +61,19 @@ public class SessionRoutes {
      * @param workflowEngine engine used to submit and track async workflow runs
      * @param executionRepository repository for reading agent execution records
      * @param permissionStore store for pending agent permission request futures
+     * @param sseManager knows which session announced each pending permission request
      */
     public SessionRoutes(
             SessionRepository sessionRepository,
             WorkflowEngine workflowEngine,
             AgentExecutionRepository executionRepository,
-            PermissionStore permissionStore) {
+            PermissionStore permissionStore,
+            SSEManager sseManager) {
         this.sessionRepository = sessionRepository;
         this.workflowEngine = workflowEngine;
         this.executionRepository = executionRepository;
         this.permissionStore = permissionStore;
-    }
-
-    /**
-     * Backward-compatible constructor without permission store (permission routes will return 503).
-     */
-    public SessionRoutes(
-            SessionRepository sessionRepository,
-            WorkflowEngine workflowEngine,
-            AgentExecutionRepository executionRepository) {
-        this(sessionRepository, workflowEngine, executionRepository, new PermissionStore());
+        this.sseManager = sseManager;
     }
 
     /**
@@ -157,7 +152,9 @@ public class SessionRoutes {
                         ctx.status(404).json(RouteHelper.notFound());
                         return;
                     }
-                    boolean resolved = permissionStore.resolve(requestId, PermissionDecision.ALLOW);
+                    boolean resolved =
+                            sseManager.isPermissionPendingFor(sessionId, requestId)
+                                    && permissionStore.resolve(requestId, PermissionDecision.ALLOW);
                     if (!resolved) {
                         ctx.status(404)
                                 .json(
@@ -178,7 +175,9 @@ public class SessionRoutes {
                         ctx.status(404).json(RouteHelper.notFound());
                         return;
                     }
-                    boolean resolved = permissionStore.resolve(requestId, PermissionDecision.DENY);
+                    boolean resolved =
+                            sseManager.isPermissionPendingFor(sessionId, requestId)
+                                    && permissionStore.resolve(requestId, PermissionDecision.DENY);
                     if (!resolved) {
                         ctx.status(404)
                                 .json(

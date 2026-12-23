@@ -23,16 +23,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Manages per-node git worktrees that provide filesystem isolation for parallel SUPERVISOR worker
- * nodes. Each node execution gets its own worktree so it can write files without interfering with
- * sibling nodes running concurrently.
+ * nodes. Each node attempt gets its own worktree so it can write files without interfering with
+ * sibling nodes running concurrently, and a worktree kept after a failed attempt never blocks the
+ * next one.
  *
  * <p>Worktrees are only created for SUPERVISOR worker nodes running in parallel; sequential chain
  * nodes share the main working directory and do not need worktrees.
  *
- * <p>Worktree root: {@code <applicationSupportDir>/loom/worktrees/<executionId>-<nodeId>/}
+ * <p>Worktree root: {@code
+ * <applicationSupportDir>/loom/worktrees/<executionId>-<nodeId>-<attempt>/}. After creation a
+ * worktree is identified by its path (recorded on the execution), which every other operation
+ * takes.
  */
 @Slf4j
 public class WorktreeManager {
@@ -54,8 +59,26 @@ public class WorktreeManager {
     }
 
     /**
-     * Creates a new git worktree for the given node execution. Returns the absolute path of the new
-     * worktree.
+     * Resolves {@code candidate} to the top-level directory of the git work tree containing it.
+     *
+     * @return the repository root, or empty when {@code candidate} is not inside a git work tree
+     */
+    public static Optional<String> resolveRepoRoot(String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String top = git(Paths.get(candidate), "rev-parse", "--show-toplevel").strip();
+            return top.isEmpty() ? Optional.empty() : Optional.of(top);
+        } catch (WorktreeException e) {
+            log.warn("WorktreeManager: {} is not a git repository: {}", candidate, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Creates a new git worktree for one attempt of the given node execution. Returns the absolute
+     * path of the new worktree.
      *
      * <p>Git is invoked with {@code -C repoPath} so the operation is scoped to the correct
      * repository regardless of the JVM working directory.
@@ -69,8 +92,8 @@ public class WorktreeManager {
      */
     public String create(String nodeId, String executionId, String repoPath)
             throws WorktreeException {
-        String dirName = executionId + "-" + nodeId;
-        Path worktreePath = worktreeRoot.resolve(dirName);
+        String attempt = UUID.randomUUID().toString().substring(0, 8);
+        Path worktreePath = worktreeRoot.resolve(executionId + "-" + nodeId + "-" + attempt);
 
         // createDirectories is idempotent: it succeeds even when another concurrent worker
         // created the directory between our existence check and the mkdir call.
@@ -85,96 +108,137 @@ public class WorktreeManager {
                     e);
         }
 
-        try {
-            int exit =
-                    new ProcessBuilder(
-                                    "git",
-                                    "-C",
-                                    repoPath,
-                                    "worktree",
-                                    "add",
-                                    worktreePath.toString())
-                            .inheritIO()
-                            .start()
-                            .waitFor();
-            if (exit != 0) {
-                throw new WorktreeException(
-                        "git worktree add exited with code " + exit + " for path " + worktreePath);
-            }
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            throw new WorktreeException(
-                    "Failed to create worktree at " + worktreePath + ": " + e.getMessage(), e);
-        }
+        git(Paths.get(repoPath), "worktree", "add", "--detach", worktreePath.toString());
 
         log.info("WorktreeManager: created worktree at {}", worktreePath);
         return worktreePath.toString();
     }
 
     /**
-     * Removes the worktree for the given node execution after it completes or fails.
+     * Saves the worktree's work onto a branch ({@code loom/<worktree name>-<time>}) so that
+     * removing the worktree does not discard it: uncommitted and untracked changes are committed
+     * there, and commits made on the detached HEAD that no branch, tag or remote references are
+     * kept by the branch.
      *
-     * <p>Git is invoked with {@code -C repoPath} so the operation is scoped to the correct
-     * repository regardless of the JVM working directory.
-     *
-     * @param nodeId the workflow node id
-     * @param executionId the agent execution id
-     * @param repoPath absolute path of the source repository (the directory containing {@code
-     *     .git})
+     * @param worktreePath path returned by {@link #create}
+     * @return the branch holding the work, or empty when the worktree has nothing to preserve
+     * @throws WorktreeException if the work could not be saved; the worktree must then be kept
      */
-    public void cleanup(String nodeId, String executionId, String repoPath) {
-        String dirName = executionId + "-" + nodeId;
-        Path worktreePath = worktreeRoot.resolve(dirName);
+    public Optional<String> preserve(String worktreePath) throws WorktreeException {
+        Path dir = owned(worktreePath);
+        // Untracked files are requested explicitly: status.showUntrackedFiles=no must not hide
+        // them.
+        boolean dirty = !git(dir, "status", "--porcelain", "--untracked-files=all").isBlank();
+        boolean unreferencedCommits =
+                !"0"
+                        .equals(
+                                git(
+                                                dir,
+                                                "rev-list",
+                                                "--count",
+                                                "HEAD",
+                                                "--not",
+                                                "--branches",
+                                                "--tags",
+                                                "--remotes")
+                                        .strip());
+        if (!dirty && !unreferencedCommits) {
+            return Optional.empty();
+        }
+        String name = dir.getFileName().toString();
+        String branch = "loom/" + name + "-" + System.currentTimeMillis();
+        git(dir, "checkout", "-b", branch);
+        if (dirty) {
+            git(dir, "add", "-A");
+            git(
+                    dir,
+                    "-c",
+                    "user.name=Loom",
+                    "-c",
+                    "user.email=loom@localhost",
+                    "commit",
+                    "--no-verify",
+                    "-m",
+                    "Loom: work from " + name);
+        }
+        log.info("WorktreeManager: preserved work from {} on branch {}", dir, branch);
+        return Optional.of(branch);
+    }
 
+    /**
+     * Removes the worktree after its work was preserved. The source repository is read from the
+     * worktree itself, so recovery after a restart needs no repository path.
+     *
+     * @param worktreePath path returned by {@link #create}
+     * @return {@code true} if the worktree is gone; {@code false} if it was kept (details logged)
+     */
+    public boolean cleanup(String worktreePath) {
         try {
-            int exit =
-                    new ProcessBuilder(
-                                    "git",
-                                    "-C",
-                                    repoPath,
-                                    "worktree",
-                                    "remove",
-                                    "--force",
-                                    worktreePath.toString())
-                            .inheritIO()
-                            .start()
-                            .waitFor();
-            if (exit != 0) {
-                log.warn(
-                        "WorktreeManager: git worktree remove exited with code {} for path {}",
-                        exit,
-                        worktreePath);
-            } else {
-                log.info("WorktreeManager: removed worktree at {}", worktreePath);
+            Path dir = owned(worktreePath);
+            git(mainWorktree(dir), "worktree", "remove", "--force", dir.toString());
+            log.info("WorktreeManager: removed worktree at {}", dir);
+            return true;
+        } catch (WorktreeException e) {
+            log.warn(
+                    "WorktreeManager: could not remove worktree at {}: {}",
+                    worktreePath,
+                    e.getMessage());
+            return false;
+        }
+    }
+
+    /** Whether the worktree directory still exists, for use in crash recovery. */
+    public boolean exists(String worktreePath) {
+        try {
+            return Files.isDirectory(owned(worktreePath));
+        } catch (WorktreeException e) {
+            return false;
+        }
+    }
+
+    /** The checkout of the repository the worktree was created from (git lists it first). */
+    private static Path mainWorktree(Path worktree) throws WorktreeException {
+        // NUL-delimited, so a path with a newline or trailing space is read exactly as written.
+        for (String record : git(worktree, "worktree", "list", "--porcelain", "-z").split("\0")) {
+            if (record.startsWith("worktree ")) {
+                return Paths.get(record.substring("worktree ".length()));
             }
+        }
+        throw new WorktreeException("No source repository found for worktree " + worktree);
+    }
+
+    /** The path as a directory inside this manager's root; anything else is refused. */
+    private Path owned(String worktreePath) throws WorktreeException {
+        Path path = Paths.get(worktreePath).toAbsolutePath().normalize();
+        if (!path.startsWith(worktreeRoot) || path.equals(worktreeRoot)) {
+            throw new WorktreeException("Not a Loom worktree: " + worktreePath);
+        }
+        return path;
+    }
+
+    /** Runs git in {@code dir} and returns its output; a non-zero exit is a failure. */
+    private static String git(Path dir, String... args) throws WorktreeException {
+        String[] command = new String[args.length + 3];
+        command[0] = "git";
+        command[1] = "-C";
+        command[2] = dir.toString();
+        System.arraycopy(args, 0, command, 3, args.length);
+        try {
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes());
+            if (process.waitFor() != 0) {
+                throw new WorktreeException(
+                        "git " + String.join(" ", args) + " failed in " + dir + ": " + output);
+            }
+            return output;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            log.warn(
-                    "WorktreeManager: failed to remove worktree at {}: {}",
-                    worktreePath,
-                    e.getMessage());
+            throw new WorktreeException(
+                    "git " + String.join(" ", args) + " failed in " + dir + ": " + e.getMessage(),
+                    e);
         }
-    }
-
-    /**
-     * Returns the path of an existing worktree for the given node execution, for use in crash
-     * recovery.
-     *
-     * @param nodeId the workflow node id
-     * @param executionId the agent execution id
-     * @return the path if the worktree directory exists, or empty
-     */
-    public Optional<String> find(String nodeId, String executionId) {
-        String dirName = executionId + "-" + nodeId;
-        Path worktreePath = worktreeRoot.resolve(dirName);
-        if (worktreePath.toFile().isDirectory()) {
-            return Optional.of(worktreePath.toString());
-        }
-        return Optional.empty();
     }
 
     /** Thrown when a worktree operation fails. */

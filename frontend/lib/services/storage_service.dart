@@ -5,15 +5,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Manages local persistence for app flags.
 ///
-/// API keys and LLM connection data are stored exclusively in the backend;
-/// the backend is the source of truth.  This service only persists
-/// non-sensitive onboarding state.
+/// This service only persists non-sensitive onboarding state; the backend
+/// is the source of truth for everything else.
 class StorageService {
   static const _keyOnboardingDone = 'loom_onboarding_done';
   static const _keyAgent = 'loom_agent';
-  // Legacy: type and path were stored under separate keys.
-  static const _keyAgentType = 'loom_agent_type';
-  static const _keyAgentPath = 'loom_agent_path';
+  // Legacy pair written before the combined value; read only as a fallback.
+  static const _keyLegacyAgentType = 'loom_agent_type';
+  static const _keyLegacyAgentPath = 'loom_agent_path';
 
   final SharedPreferences _prefs;
 
@@ -26,9 +25,8 @@ class StorageService {
   bool isOnboardingComplete() => _prefs.getBool(_keyOnboardingDone) ?? false;
 
   /// Onboarding finished *and* a coding agent is configured. A completed flag
-  /// from before agent setup existed does not count, so those installs are
-  /// sent through agent setup (existing LLM connections live in the backend
-  /// and are untouched).
+  /// without a saved agent does not count, so the user is sent through agent
+  /// setup.
   bool isAgentSetupComplete() =>
       isOnboardingComplete() && loadAgentConfig() != null;
 
@@ -43,37 +41,32 @@ class StorageService {
   // ---------------------------------------------------------------------------
 
   /// Loads the saved selection. Type and path live in one preference value so
-  /// they can never be read as a mismatched pair; selections saved under the
-  /// legacy separate keys are still honoured until the next save.
+  /// they can never be read as a mismatched pair. The combined value is
+  /// authoritative; the legacy type/path pair is used only when it is absent.
   AgentConfig? loadAgentConfig() {
     final combined = _prefs.getString(_keyAgent);
-    if (combined != null) {
-      try {
-        final json = jsonDecode(combined);
-        if (json is Map && json['type'] is String && json['path'] is String) {
-          return AgentConfig(
-              type: json['type'] as String, path: json['path'] as String);
-        }
-      } on FormatException {
-        // Corrupt value: treat as no selection.
-      }
-      return null;
+    if (combined == null) {
+      final type = _prefs.getString(_keyLegacyAgentType);
+      final path = _prefs.getString(_keyLegacyAgentPath);
+      if (type == null || path == null) return null;
+      return AgentConfig(type: type, path: path);
     }
-    final type = _prefs.getString(_keyAgentType);
-    final path = _prefs.getString(_keyAgentPath);
-    if (type == null || path == null) return null;
-    return AgentConfig(type: type, path: path);
+    try {
+      final json = jsonDecode(combined);
+      if (json is Map && json['type'] is String && json['path'] is String) {
+        return AgentConfig(
+            type: json['type'] as String, path: json['path'] as String);
+      }
+    } on FormatException {
+      // Corrupt value: treat as no selection.
+    }
+    return null;
   }
 
   /// Persists [config] in a single write. Returns `false` (leaving any
   /// previously saved selection in place) if the write fails.
-  Future<bool> saveAgentConfig(AgentConfig config) async {
-    final ok = await _prefs.setString(
+  Future<bool> saveAgentConfig(AgentConfig config) {
+    return _prefs.setString(
         _keyAgent, jsonEncode({'type': config.type, 'path': config.path}));
-    if (!ok) return false;
-    // The combined value now takes precedence; drop the legacy keys.
-    await _prefs.remove(_keyAgentType);
-    await _prefs.remove(_keyAgentPath);
-    return true;
   }
 }

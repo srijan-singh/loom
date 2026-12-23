@@ -230,7 +230,8 @@ public class SupervisorExecutor {
             Runnable task =
                     () -> {
                         NodeResult r =
-                                nodeRunner.run(sessionId, workerNode, inputContext, timeoutSeconds);
+                                nodeRunner.run(
+                                        sessionId, workerNode, inputContext, timeoutSeconds, true);
                         if (r.status() != AgentExecutionStatus.COMPLETED) {
                             workerFailedRef[0] = true;
                         }

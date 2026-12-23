@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loom_ui/models/agent_definition.dart';
-import 'package:loom_ui/models/mcp_connection.dart';
-import 'package:loom_ui/models/skill.dart';
 import 'package:loom_ui/providers/library_providers.dart';
 import 'package:loom_ui/ui/components/agent_card.dart';
 import 'package:loom_ui/ui/components/confirm_dialog.dart';
@@ -19,11 +17,7 @@ class AgentsTabView extends ConsumerStatefulWidget {
   final void Function(AgentDefinition agent)? onSelectAgent;
   final VoidCallback? onNewAgent;
 
-  const AgentsTabView({
-    super.key,
-    this.onSelectAgent,
-    this.onNewAgent,
-  });
+  const AgentsTabView({super.key, this.onSelectAgent, this.onNewAgent});
 
   @override
   ConsumerState<AgentsTabView> createState() => _AgentsTabViewState();
@@ -96,9 +90,7 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
         await ref.read(agentsProvider.notifier).deleteAgent(id);
       } catch (e) {
         if (mounted) {
-          messenger.showSnackBar(
-            SnackBar(content: Text('Delete failed: $e')),
-          );
+          messenger.showSnackBar(SnackBar(content: Text('Delete failed: $e')));
         }
         return;
       }
@@ -108,30 +100,6 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
         });
       }
     }
-  }
-
-  String? _resolveSkillName(String? skillId, List<Skill> skills) {
-    if (skillId == null) return null;
-    for (final s in skills) {
-      if (s.id == skillId) return s.name;
-    }
-    return null;
-  }
-
-  List<String> _resolveMcpNames(
-    List<String> allowedIds,
-    List<MCPConnection> mcps,
-  ) {
-    final names = <String>[];
-    for (final id in allowedIds) {
-      for (final mcp in mcps) {
-        if (mcp.id == id) {
-          names.add(mcp.name);
-          break;
-        }
-      }
-    }
-    return names;
   }
 
   Widget _buildRightPanel(LoomColors colors, List<AgentDefinition> agents) {
@@ -195,12 +163,6 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
   Widget build(BuildContext context) {
     final colors = LoomColors.of(context);
     final agentsAsync = ref.watch(agentsProvider);
-    final skillsAsync = ref.watch(skillsProvider);
-    final mcpsAsync = ref.watch(mcpsProvider);
-
-    final skills = skillsAsync.valueOrNull ?? const <Skill>[];
-    final mcps = mcpsAsync.valueOrNull ?? const <MCPConnection>[];
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 800;
@@ -251,8 +213,9 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
                             fontWeight: FontWeight.w500,
                           ),
                           shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(LoomRadius.control),
+                            borderRadius: BorderRadius.circular(
+                              LoomRadius.control,
+                            ),
                           ),
                         ),
                       ),
@@ -287,19 +250,12 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
                                 const SizedBox(height: LoomSpace.s8),
                             itemBuilder: (ctx, i) {
                               final agent = agents[i];
-                              final skillName =
-                                  _resolveSkillName(agent.skillId, skills);
-                              final mcpNames = _resolveMcpNames(
-                                agent.allowedMcpIds,
-                                mcps,
-                              );
 
                               return AgentCard(
                                 key: ValueKey('agent-card-${agent.id}'),
                                 agent: agent,
-                                skillName: skillName,
-                                mcpNames: mcpNames,
-                                isSelected: isWide &&
+                                isSelected:
+                                    isWide &&
                                     _selectedAgentId == agent.id &&
                                     !_isCreatingNew,
                                 onTap: () =>
@@ -323,19 +279,9 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  flex: 5,
-                  child: listWidget,
-                ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: colors.line,
-                ),
-                Expanded(
-                  flex: 5,
-                  child: _buildRightPanel(colors, agents),
-                ),
+                Expanded(flex: 5, child: listWidget),
+                VerticalDivider(width: 1, thickness: 1, color: colors.line),
+                Expanded(flex: 5, child: _buildRightPanel(colors, agents)),
               ],
             );
           },

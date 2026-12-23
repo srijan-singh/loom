@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -93,6 +92,14 @@ public class AgentConnection implements AutoCloseable {
         return backend;
     }
 
+    /**
+     * The store the agent blocks on for permission requests, or {@code null} when the connection
+     * failed before the backend was built. Route handlers resolve decisions through it.
+     */
+    public PermissionStore permissionStore() {
+        return backend == null ? null : backend.getPermissionStore();
+    }
+
     /** Starts connecting in a background thread; no-op if the connection already failed. */
     public void start(boolean verifyPrompt) {
         if (backend == null) {
@@ -152,7 +159,6 @@ public class AgentConnection implements AutoCloseable {
                 backend.createSession(
                         AgentSessionRequest.builder()
                                 .agentId("agent-verify")
-                                .allowedMcpIds(List.of())
                                 .worktreePath(scratch.toString())
                                 .build());
         AtomicBoolean answered = new AtomicBoolean();
@@ -185,6 +191,19 @@ public class AgentConnection implements AutoCloseable {
         error = message == null ? "Agent connection failed" : message;
         state = State.FAILED;
         log.warn("Agent connection failed: {}", error);
+    }
+
+    /**
+     * Why the agent cannot take work yet, or {@code null} when it can. Work is only accepted once
+     * the connection — including the model check, when one was requested — has finished.
+     */
+    public String notReadyReason() {
+        State observed = state;
+        return switch (observed) {
+            case CONNECTED -> null;
+            case CONNECTING -> "the coding agent is still connecting or being verified";
+            case FAILED -> "the coding agent is not available: " + error;
+        };
     }
 
     /** Snapshot for {@code GET /health}: {@code state}, plus {@code version} or {@code error}. */

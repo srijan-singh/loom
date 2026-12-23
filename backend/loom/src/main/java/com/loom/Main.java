@@ -18,23 +18,20 @@ package com.loom;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.file.Path;
+
 import com.loom.auth.TokenGenerator;
+import com.loom.engine.StartupReconciler;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.WorktreeManager;
 import com.loom.engine.agent.AgentConnection;
-import com.loom.engine.agent.AgentRuntime;
+import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.graph.GraphResolver;
-import com.loom.llm.LLMGateway;
-import com.loom.llm.LLMProviderFactory;
-import com.loom.mcp.MCPClient;
-import com.loom.mcp.StubMCPClient;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
-import com.loom.storage.repository.LLMConnectionRepository;
-import com.loom.storage.repository.MCPConnectionRepository;
 import com.loom.storage.repository.SessionRepository;
-import com.loom.storage.repository.SkillRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
@@ -53,39 +50,57 @@ public class Main {
         // Storage
         DatabaseManager db = new DatabaseManager();
 
-        SkillRepository skillRepo = new SkillRepository(db);
-        MCPConnectionRepository mcpRepo = new MCPConnectionRepository(db);
         AgentRepository agentRepo = new AgentRepository(db);
         WorkflowRepository workflowRepo = new WorkflowRepository(db);
         WorkspaceRepository workspaceRepo = new WorkspaceRepository(db);
         SessionRepository sessionRepo = new SessionRepository(db);
         AgentExecutionRepository execRepo = new AgentExecutionRepository(db);
         WorkspaceKnowledgeRepository knowledgeRepo = new WorkspaceKnowledgeRepository(db);
-        LLMConnectionRepository llmConnectionRepo = new LLMConnectionRepository(db);
+
+        // Coding agent: built here, connected in the background once the server is up;
+        // progress is reported on /health.
+        AgentConnection agentConnection = null;
+        if (agentType != null || agentPath != null) {
+            agentConnection = AgentConnection.create(agentType, agentPath);
+            Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
+        }
 
         // Engine
-        SSEManager sseManager = new SSEManager();
-        LLMGateway llmGateway = LLMProviderFactory.create(llmConnectionRepo);
-        MCPClient mcpClient = new StubMCPClient();
+        WorktreeManager worktreeManager =
+                new WorktreeManager(Path.of(System.getProperty("user.home"), ".loom").toString());
+        // Executions the previous process left RUNNING can never finish; settle them first.
+        new StartupReconciler(execRepo, sessionRepo, worktreeManager).reconcile();
 
-        AgentRuntime agentRuntime =
-                new AgentRuntime(
-                        llmGateway,
-                        mcpClient,
+        // The repository agents work in and worker worktrees branch from: LOOM_REPO_ROOT, else the
+        // launch directory, and either way it must be a git work tree.
+        String repoRoot =
+                WorktreeManager.resolveRepoRoot(
+                                LoomEnv.LOOM_REPO_ROOT.getOrDefault(System.getProperty("user.dir")))
+                        .orElse(null);
+        if (repoRoot == null) {
+            log.warn("No git repository selected (LOOM_REPO_ROOT); agent nodes cannot run");
+        }
+
+        SSEManager sseManager = new SSEManager();
+        AgentNodeExecutor agentNodeExecutor =
+                new AgentNodeExecutor(
+                        agentConnection == null ? null : agentConnection.backend(),
                         sseManager,
-                        skillRepo,
                         knowledgeRepo,
                         execRepo,
                         sessionRepo,
-                        workflowRepo,
-                        agentRepo,
-                        llmConnectionRepo);
+                        agentRepo);
+        agentNodeExecutor.withWorktreeManager(worktreeManager).withRepoRoot(repoRoot);
+        if (agentConnection != null) {
+            // Work is only accepted once the connection, and any model check, has settled.
+            agentNodeExecutor.withReadiness(agentConnection::notReadyReason);
+        }
 
         GraphResolver graphResolver = new GraphResolver();
         StateManager stateManager = new StateManager(execRepo);
         WorkflowEngine workflowEngine =
                 new WorkflowEngine(
-                        agentRuntime,
+                        agentNodeExecutor,
                         stateManager,
                         graphResolver,
                         sessionRepo,
@@ -102,22 +117,15 @@ public class Main {
                 new LocalServer(
                         token,
                         sseManager,
-                        agentRuntime,
                         workflowEngine,
                         agentRepo,
-                        skillRepo,
-                        mcpRepo,
                         sessionRepo,
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
-                        graphResolver,
-                        llmConnectionRepo);
+                        graphResolver);
 
-        // Coding agent: connect in the background; progress is reported on /health.
-        if (agentType != null || agentPath != null) {
-            AgentConnection agentConnection = AgentConnection.create(agentType, agentPath);
-            Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
+        if (agentConnection != null) {
             localServer.withAgentConnection(agentConnection);
             agentConnection.start(hasFlag(args, "--verify-agent"));
         }

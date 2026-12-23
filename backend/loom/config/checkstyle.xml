@@ -138,7 +138,7 @@
 
         <!-- NPathComplexity: the number of acyclic execution paths through a
              method. Grows exponentially with nesting. Values in this codebase
-             range from 242 (LLM streaming parsers) to 8,626,176 (GraphResolver
+             range from low hundreds to 8,626,176 (GraphResolver
              resolveChain — deep nested if chains over workflow validation).
 
              NPath above ~1,000 signals that a method is impossible to fully
@@ -158,8 +158,6 @@
         <!-- ClassFanOutComplexity: how many distinct types a class references.
              Measured maximums in this codebase:
                WorkflowEngine  = 36  (orchestrator — by design)
-               AgentRuntime    = 24  (runtime — by design)
-               LLM providers   = 22-23
 
              Setting the ceiling at 40 passes current code while flagging
              any new class that becomes even more tightly coupled.             -->
@@ -198,12 +196,12 @@
         </module>
 
         <!-- InnerAssignment: assignment inside an expression (e.g. while
-             ((line = reader.readLine()) != null)) is allowed because the
-             streaming parsers in ClaudeProvider and GPTProvider use this
-             pattern legitimately. Not enabling this rule.                      -->
+             ((line = reader.readLine()) != null)) is allowed because
+             stream-reading code uses this pattern legitimately. Not
+             enabling this rule.                      -->
 
         <!-- MissingSwitchDefault: every switch must have a default.
-             The LLMResponse type-switches all have a default.                 -->
+             Existing type-switches all have a default.                        -->
         <module name="MissingSwitchDefault"/>
 
         <!-- FallThrough: switch cases must not fall through without a comment. -->

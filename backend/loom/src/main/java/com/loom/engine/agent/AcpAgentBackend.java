@@ -22,7 +22,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -60,7 +62,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
  * {@link AgentBackendEvent.Type#PERMISSION_REQUEST} and block until the {@link PermissionStore}
  * future is resolved.
  *
- * <p>Limitations: {@code allowedMcpIds} is not yet mapped to ACP MCP server configs, and {@code
+ * <p>Limitations: the session opens with no MCP servers (the agent uses its own), and {@code
  * persistExecution} only records the worktree in memory (the caller owns database persistence of
  * {@code AgentExecution.backendSessionId}).
  */
@@ -80,8 +82,14 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
     private final ConcurrentHashMap<String, AgentEventSubscriber> subscribers =
             new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, String> pendingSkill = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> worktrees = new ConcurrentHashMap<>();
+
+    /** Permission request ids awaiting an answer, by ACP session; revoked when it is abandoned. */
+    private final ConcurrentHashMap<String, Set<String>> openPermissionRequests =
+            new ConcurrentHashMap<>();
+
+    /** Sessions aborted while a prompt was running: they may no longer be granted anything. */
+    private final Set<String> abortedSessions = ConcurrentHashMap.newKeySet();
 
     /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> toolNames =
@@ -241,10 +249,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                         : System.getProperty("user.dir");
         try {
             String sessionId = active.newSession(new NewSessionRequest(cwd, List.of())).sessionId();
-            if (request.getSkillContent() != null && !request.getSkillContent().isBlank()) {
-                // ACP has no system-prompt field; the skill is prepended to the first prompt.
-                pendingSkill.put(sessionId, request.getSkillContent());
-            }
             return sessionId;
         } catch (RuntimeException e) {
             throw new AgentBackendException("session/new failed: " + e.getMessage(), e);
@@ -260,12 +264,8 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         }
         subscribers.put(sessionId, subscriber);
         try {
-            // The skill stays pending until the agent accepts the turn (first update or response),
-            // so a request rejected up front can be retried with it.
-            String skill = pendingSkill.get(sessionId);
-            String text = skill == null ? prompt : skill + "\n\n" + prompt;
-            AcpSchema.PromptResponse response = active.prompt(PromptRequest.text(sessionId, text));
-            pendingSkill.remove(sessionId);
+            AcpSchema.PromptResponse response =
+                    active.prompt(PromptRequest.text(sessionId, prompt));
             if (AcpSchema.StopReason.END_TURN.equals(response.stopReason())) {
                 subscriber.onEvent(AgentBackendEvent.sessionEndSuccess());
             } else {
@@ -279,11 +279,19 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         } finally {
             subscribers.remove(sessionId);
             toolNames.remove(sessionId);
+            revokePermissionRequests(sessionId);
+            abortedSessions.remove(sessionId);
         }
     }
 
     @Override
     public void abort(String sessionId) {
+        // Approvals already shown for this session must stop being answerable before the agent is
+        // told to stop: a late Allow would otherwise still be handed back to it.
+        if (subscribers.containsKey(sessionId)) {
+            abortedSessions.add(sessionId);
+        }
+        revokePermissionRequests(sessionId);
         try {
             AcpSyncClient active = client;
             if (active != null) {
@@ -318,7 +326,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         if (subscriber == null) {
             return;
         }
-        pendingSkill.remove(sessionId); // the agent is working on the turn: the skill was delivered
         Object update = notification.update();
         if (update instanceof AgentMessageChunk chunk) {
             if (chunk.content() instanceof TextContent text) {
@@ -363,19 +370,34 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         return text.toString();
     }
 
+    private void revokePermissionRequests(String sessionId) {
+        Set<String> open = openPermissionRequests.remove(sessionId);
+        if (open != null) {
+            open.forEach(permissionStore::revoke);
+        }
+    }
+
     private RequestPermissionResponse onPermissionRequest(RequestPermissionRequest request) {
         AgentEventSubscriber subscriber = subscribers.get(request.sessionId());
-        if (subscriber == null) {
+        if (subscriber == null || abortedSessions.contains(request.sessionId())) {
             return new RequestPermissionResponse(new PermissionCancelled());
         }
-        pendingSkill.remove(request.sessionId());
         String requestId = UUID.randomUUID().toString();
         var decisionFuture = permissionStore.register(requestId);
+        openPermissionRequests
+                .computeIfAbsent(request.sessionId(), id -> ConcurrentHashMap.newKeySet())
+                .add(requestId);
         try {
+            if (abortedSessions.contains(request.sessionId())) {
+                // Aborted between the check above and registering: never announce this one.
+                return new RequestPermissionResponse(new PermissionCancelled());
+            }
             String title = request.toolCall() == null ? null : request.toolCall().title();
             subscriber.onEvent(
                     AgentBackendEvent.permissionRequest(
-                            requestId, title == null ? "Agent requests permission" : title));
+                            requestId,
+                            describe(
+                                    title == null ? "Agent requests permission" : title, request)));
             PermissionDecision decision =
                     decisionFuture.get(permissionTimeout.toMillis(), TimeUnit.MILLISECONDS);
             subscriber.onEvent(
@@ -389,18 +411,45 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         } catch (TimeoutException e) {
             announceUnanswered(subscriber, requestId, "expired");
             return new RequestPermissionResponse(new PermissionCancelled());
-        } catch (java.util.concurrent.ExecutionException e) {
+        } catch (java.util.concurrent.ExecutionException | CancellationException e) {
             announceUnanswered(subscriber, requestId, "cancelled");
             return new RequestPermissionResponse(new PermissionCancelled());
         } finally {
             // No-op once resolved; otherwise drops the request nobody will answer any more.
             permissionStore.resolve(requestId, PermissionDecision.DENY);
+            Set<String> open = openPermissionRequests.get(request.sessionId());
+            if (open != null) {
+                open.remove(requestId);
+            }
         }
+    }
+
+    /**
+     * Allow means "just this once". When the agent offers only a lasting grant, the prompt says so,
+     * since pressing Allow will then select it.
+     */
+    private static String describe(String title, RequestPermissionRequest request) {
+        List<PermissionOption> options = request.options();
+        boolean once = false;
+        boolean always = false;
+        if (options != null) {
+            for (PermissionOption option : options) {
+                once |= PermissionOptionKind.ALLOW_ONCE.equals(option.kind());
+                always |= PermissionOptionKind.ALLOW_ALWAYS.equals(option.kind());
+            }
+        }
+        return always && !once
+                ? title
+                        + "\n\nThe agent only offers a lasting grant: Allow will keep this"
+                        + " permission for later requests too, until revoked in the agent."
+                : title;
     }
 
     /** Tells the subscriber an announced permission request ended without a user decision. */
     private void announceUnanswered(
             AgentEventSubscriber subscriber, String requestId, String reason) {
+        // Withdrawn first, so an answer arriving now is refused rather than acknowledged.
+        permissionStore.revoke(requestId);
         try {
             subscriber.onEvent(AgentBackendEvent.permissionResolved(requestId, reason));
         } catch (RuntimeException e) {

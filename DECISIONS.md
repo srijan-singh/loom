@@ -6,7 +6,7 @@ This document records the key product and technical decisions made for Loom. Eac
 
 ## D-001 — Why build another AI project?
 
-**Status:** Accepted
+**Status:** Accepted; positioning refined by D-012
 
 **Context**  
 Existing multi-agent orchestration tools (AutoGen, CrewAI, LangGraph, etc.) are either SaaS (data leaves the machine, vendor lock-in, opaque internals) or developer-only libraries (no UI, steep learning curve, not usable by non-technical people).
@@ -261,3 +261,25 @@ Loom has no skills. `Skill`, `SkillRepository`, `SkillRoutes`, the `skills` tabl
 - Anything the coding agent owns (skills, tools, MCP servers, model credentials) is configured in the coding agent, not in Loom.
 - Loom owns orchestration: workflows, sessions, executions, reports, workspace knowledge and the permission handoff.
 - Schema changed in place: delete dev databases created before this change (copy them first).
+
+---
+
+## D-012 — Project positioning: human-centric orchestration and observation
+
+**Status:** Accepted
+**Refines:** D-001
+**Related:** D-009, D-010, D-011
+
+**Context**
+D-001 framed Loom as a local-first desktop application where users bring their own AI keys and their own tools. Since D-009 to D-011, Loom no longer runs agents, holds credentials, or models tools, MCP servers and skills. The coding agent, driven over ACP, owns all of that. Loom's remaining responsibility is orchestration and observation, so "local-first" and "bring your own keys and tools" no longer describe what Loom does or what makes it different.
+
+**Decision**
+Position Loom as "a human centric application for building and running your own AI agent workforce: assemble agents into supervisor/worker workflows on a visual canvas and watch them execute in real time". The human stays in control and can see every step, including deciding permission requests. Local storage (SQLite on the user's machine) remains, but it is a property of the design and no longer the headline.
+
+**Consequences**
+- D-001's goals (transparency, no SaaS lock-in, usable by non-developers) stand; only the framing and the claims about keys and tools change.
+- `README.md` and `ARCHITECTURE.md` use the human-centric wording. The "Local first" principle is kept as principle #2.
+- Loom makes no claim about credential or tool handling. Those are the coding agent's concern.
+- Earlier decisions are left as written; they record how the project evolved.
+
+---

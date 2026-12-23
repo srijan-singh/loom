@@ -19,7 +19,7 @@
 
 ## 1. System Overview
 
-Loom is a local-first desktop application. The Flutter shell manages the process lifecycle and renders the UI. All business logic runs inside a Java subprocess, which the Flutter layer communicates with over HTTP (REST + SSE). A single SQLite file on the user's machine provides persistence.
+Loom is a human-centric desktop application for orchestrating and observing AI agents, and it keeps its data local. The Flutter shell manages the process lifecycle and renders the UI. All business logic runs inside a Java subprocess, which the Flutter layer communicates with over HTTP (REST + SSE). A single SQLite file on the user's machine provides persistence.
 
 The Java server binds exclusively to the loopback interface (`127.0.0.1`). The listening port is chosen at startup and handed to the Flutter shell via stdout (or a shared environment variable), so Flutter always knows the exact ephemeral address. Each launch generates a per-launch secret token; Flutter includes this token on every REST request and SSE connection. The server rejects any request that omits a valid token, preventing other local processes from accessing these routes.
 
@@ -51,11 +51,12 @@ The engine talks only to the coding agent, which it launches as a local subproce
 
 | # | Principle | Meaning |
 |---|-----------|---------|
-| 1 | **Local first** | No user data is sent to Loom-operated servers; the configured coding agent (and the MCP servers it uses) may receive workspace context and agent prompts |
-| 2 | **Bring your own AI** | API keys are stored locally; Loom never sees them |
-| 3 | **Modular agents** | One agent, one role, one job |
-| 4 | **Audit everything** | Every execution is fully traceable |
-| 5 | **Simple substrate** | No magic — all wiring is explicit |
+| 1 | **Human centric** | The person stays in control and can see what every agent is doing; permission requests are decided by the user |
+| 2 | **Local first** | No user data is sent to Loom-operated servers; the configured coding agent (and the MCP servers it uses) may receive workspace context and agent prompts |
+| 3 | **Bring your own AI** | Model credentials, tools, MCP servers and skills live in the coding agent; Loom never sees them (D-010, D-011) |
+| 4 | **Modular agents** | One agent, one role, one job |
+| 5 | **Audit everything** | Every execution is fully traceable |
+| 6 | **Simple substrate** | No magic — all wiring is explicit |
 
 ---
 
@@ -462,7 +463,8 @@ workspace_knowledge
 App
  ├── Onboarding (first launch only)
  │    ├── Welcome
- │    └── API Key Setup
+ │    ├── Agent Detection
+ │    └── Agent Test
  │
  ├── Home Dashboard
  │
@@ -477,8 +479,7 @@ App
  │         └── Knowledge (reports browser)
  │
  └── Settings
-      ├── API Keys
-      └── About
+      └── Coding Agent
 ```
 
 ### Canvas Live Execution — Node & Edge States

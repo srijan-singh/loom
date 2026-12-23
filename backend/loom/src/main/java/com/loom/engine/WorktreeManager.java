@@ -36,7 +36,8 @@ import java.util.UUID;
  *
  * <p>Worktree root: {@code
  * <applicationSupportDir>/loom/worktrees/<executionId>-<nodeId>-<attempt>/}. After creation a
- * worktree is identified by its path (recorded on the execution), which every other operation takes.
+ * worktree is identified by its path (recorded on the execution), which every other operation
+ * takes.
  */
 @Slf4j
 public class WorktreeManager {
@@ -116,8 +117,8 @@ public class WorktreeManager {
     /**
      * Saves the worktree's work onto a branch ({@code loom/<worktree name>-<time>}) so that
      * removing the worktree does not discard it: uncommitted and untracked changes are committed
-     * there, and commits made on the detached HEAD that no branch, tag or remote references are kept
-     * by the branch.
+     * there, and commits made on the detached HEAD that no branch, tag or remote references are
+     * kept by the branch.
      *
      * @param worktreePath path returned by {@link #create}
      * @return the branch holding the work, or empty when the worktree has nothing to preserve
@@ -125,9 +126,9 @@ public class WorktreeManager {
      */
     public Optional<String> preserve(String worktreePath) throws WorktreeException {
         Path dir = owned(worktreePath);
-        // Untracked files are requested explicitly: status.showUntrackedFiles=no must not hide them.
-        boolean dirty =
-                !git(dir, "status", "--porcelain", "--untracked-files=all").isBlank();
+        // Untracked files are requested explicitly: status.showUntrackedFiles=no must not hide
+        // them.
+        boolean dirty = !git(dir, "status", "--porcelain", "--untracked-files=all").isBlank();
         boolean unreferencedCommits =
                 !"0"
                         .equals(

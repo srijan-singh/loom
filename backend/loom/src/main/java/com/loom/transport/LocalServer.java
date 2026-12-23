@@ -106,7 +106,11 @@ public class LocalServer {
                 backendStore != null ? backendStore : new PermissionStore();
         SessionRoutes sessionRoutes =
                 new SessionRoutes(
-                        sessionRepository, workflowEngine, executionRepository, permissionStore);
+                        sessionRepository,
+                        workflowEngine,
+                        executionRepository,
+                        permissionStore,
+                        sseManager);
         WorkspaceRoutes workspaceRoutes = new WorkspaceRoutes(workspaceRepository);
 
         app =

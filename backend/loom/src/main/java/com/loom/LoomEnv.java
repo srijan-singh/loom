@@ -39,8 +39,8 @@ public enum LoomEnv {
 
     // ── Workspace ─────────────────────────────────────────────────────────────
     /**
-     * Git repository the coding agent works in and parallel workers' worktrees branch from. Default:
-     * the directory Loom was launched from. Must be inside a git work tree.
+     * Git repository the coding agent works in and parallel workers' worktrees branch from.
+     * Default: the directory Loom was launched from. Must be inside a git work tree.
      */
     LOOM_REPO_ROOT("LOOM_REPO_ROOT", null),
 

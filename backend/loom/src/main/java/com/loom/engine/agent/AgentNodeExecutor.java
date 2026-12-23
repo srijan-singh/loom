@@ -81,10 +81,29 @@ public class AgentNodeExecutor {
      */
     private volatile String repoRoot;
 
-    /** One run of a node. Its terminal writes only take effect while it still owns the node. */
+    /**
+     * One run of a node. Whoever first moves it out of {@code RUNNING} owns the node's terminal
+     * state: the attempt itself (to commit its result or failure) or {@link #abortNode} (timeout or
+     * cancel). No lock is held while the owner persists or broadcasts.
+     */
     private static final class Attempt {
-        /** Set, under the attempt's monitor, once the node was aborted (timeout or cancel). */
-        private boolean revoked;
+        private enum State {
+            RUNNING,
+            COMMITTING,
+            REVOKED
+        }
+
+        private final AtomicReference<State> state = new AtomicReference<>(State.RUNNING);
+
+        /** Claims the terminal write for the attempt; {@code false} once it was revoked. */
+        boolean claim() {
+            return state.compareAndSet(State.RUNNING, State.COMMITTING)
+                    || state.get() == State.COMMITTING;
+        }
+
+        void revoke() {
+            state.compareAndSet(State.RUNNING, State.REVOKED);
+        }
     }
 
     /** "{sessionId}::{nodeId}" → the attempt currently running that node. */
@@ -190,19 +209,15 @@ public class AgentNodeExecutor {
             AgentExecution execution = startExecution(session, node, agent, inputContext);
             try {
                 String output = prompt(session, node, agent, execution, inputContext, isolated);
-                synchronized (attempt) {
-                    // The timeout decision (abortNode) and this result must not both take effect.
-                    if (attempt.revoked || Thread.currentThread().isInterrupted()) {
-                        throw new IllegalStateException("cancelled");
-                    }
-                    completeExecution(session, node, agent, execution, output);
+                // The timeout decision (abortNode) and this result must not both take effect.
+                if (!attempt.claim() || Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("cancelled");
                 }
+                completeExecution(session, node, agent, execution, output);
                 return output;
             } catch (RuntimeException e) {
-                synchronized (attempt) {
-                    if (!attempt.revoked) {
-                        markExecutionFailed(execution, e.getMessage());
-                    }
+                if (attempt.claim()) {
+                    markExecutionFailed(execution, e.getMessage());
                 }
                 throw e;
             }
@@ -218,9 +233,7 @@ public class AgentNodeExecutor {
     public void abortNode(String sessionId, String nodeId) {
         Attempt attempt = attempts.remove(key(sessionId, nodeId));
         if (attempt != null) {
-            synchronized (attempt) {
-                attempt.revoked = true;
-            }
+            attempt.revoke();
         }
         String backendSessionId = activeBackendSessions.remove(key(sessionId, nodeId));
         if (backend == null || backendSessionId == null) {
@@ -279,13 +292,13 @@ public class AgentNodeExecutor {
             String inputContext,
             boolean isolated) {
         String worktreePath = isolated ? createWorktree(node, execution) : null;
-        if (worktreePath != null) {
-            // Recorded before anything else happens, so startup recovery can find the directory
-            // even if the engine stops before the agent session exists.
-            execution.setWorktreePath(worktreePath);
-            executionRepository.save(execution);
-        }
         try {
+            if (worktreePath != null) {
+                // Recorded before anything else happens, so startup recovery can find the
+                // directory even if the engine stops before the agent session exists.
+                execution.setWorktreePath(worktreePath);
+                executionRepository.save(execution);
+            }
             return promptIn(session, node, agent, execution, inputContext, worktreePath);
         } finally {
             if (worktreePath != null) {

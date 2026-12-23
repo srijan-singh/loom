@@ -161,6 +161,16 @@ public class SSEManager {
                         .build());
     }
 
+    /**
+     * Whether {@code requestId} is a pending permission request announced for {@code sessionId}.
+     */
+    public boolean isPermissionPendingFor(String sessionId, String requestId) {
+        synchronized (permissionLock) {
+            WorkflowEvent request = pendingPermissionRequests.get(requestId);
+            return request != null && sessionId.equals(request.getSessionId());
+        }
+    }
+
     /** Get current connection count */
     public int getClientCount() {
         return clients.size();

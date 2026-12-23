@@ -448,6 +448,8 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     /** Tells the subscriber an announced permission request ended without a user decision. */
     private void announceUnanswered(
             AgentEventSubscriber subscriber, String requestId, String reason) {
+        // Withdrawn first, so an answer arriving now is refused rather than acknowledged.
+        permissionStore.revoke(requestId);
         try {
             subscriber.onEvent(AgentBackendEvent.permissionResolved(requestId, reason));
         } catch (RuntimeException e) {

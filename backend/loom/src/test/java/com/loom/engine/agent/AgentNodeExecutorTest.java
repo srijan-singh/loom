@@ -193,7 +193,7 @@ class AgentNodeExecutorTest {
 
         @Override
         public boolean exists(String worktreePath) {
-            return true;
+            return !calls.contains("cleanup");
         }
 
         @Override
@@ -314,6 +314,26 @@ class AgentNodeExecutorTest {
 
         assertThat(worktrees.calls).containsExactly("preserve", "cleanup");
         assertThat(earlier.getWorktreePath()).isNull();
+    }
+
+    @Test
+    void retryIsRefusedWhileAnEarlierWorktreeStillHoldsUnsavedWork() {
+        AgentExecution earlier = new AgentExecution();
+        earlier.setWorktreePath("/wt/old");
+        when(executionRepository.findBySessionIdAndNodeId("s1", "n1"))
+                .thenReturn(Optional.of(earlier));
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+        worktrees.failPreserve = true;
+
+        assertThatThrownBy(
+                        () ->
+                                executor(backend)
+                                        .withWorktreeManager(worktrees)
+                                        .executeNode("s1", node, "topic"))
+                .hasMessageContaining("/wt/old");
+
+        assertThat(earlier.getWorktreePath()).isEqualTo("/wt/old");
+        verify(executionRepository, never()).save(any());
     }
 
     @Test

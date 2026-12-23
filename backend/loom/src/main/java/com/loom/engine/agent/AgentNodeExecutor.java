@@ -299,12 +299,20 @@ public class AgentNodeExecutor {
                     session.getId(),
                     execution.getBackendSessionId(),
                     execution.getWorktreePath());
-            // Clearing the row drops the only record of a worktree an earlier attempt kept, so
-            // save its work (and remove it) first; if that fails the error log names the path.
+            // Clearing the row would drop the only record of a worktree an earlier attempt kept.
+            // Save its work (and remove it) first; if that is not possible, keep the row naming it
+            // and refuse the retry until the work is dealt with. Startup recovery retries it too.
             String kept = execution.getWorktreePath();
             WorktreeManager manager = worktreeManager;
             if (kept != null && manager != null && manager.exists(kept)) {
                 removeWorktree(node, kept);
+                if (manager.exists(kept)) {
+                    throw new IllegalStateException(
+                            """
+                            worktree %s from an earlier attempt of node %s still holds work \
+                            that could not be saved; recover or remove it before retrying"""
+                                    .formatted(kept, node.getId()));
+                }
             }
             // The record describes the attempt now running, which is what startup recovery reads.
             execution.setBackendSessionId(null);

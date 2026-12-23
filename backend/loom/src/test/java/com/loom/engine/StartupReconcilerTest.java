@@ -109,6 +109,18 @@ class StartupReconcilerTest {
     }
 
     @Test
+    void worktreeKeptByAFinishedExecutionIsSavedAtStartup() {
+        AgentExecution execution = running("/wt/n1");
+        execution.setStatus(AgentExecutionStatus.COMPLETED);
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+
+        new StartupReconciler(executions, sessions, worktrees).reconcile();
+
+        assertThat(worktrees.calls).containsExactly("preserve", "cleanup");
+        assertThat(execution.getStatus()).isEqualTo(AgentExecutionStatus.COMPLETED);
+    }
+
+    @Test
     void finishedExecutionsAreLeftAlone() {
         AgentExecution execution = running(null);
         execution.setStatus(AgentExecutionStatus.COMPLETED);

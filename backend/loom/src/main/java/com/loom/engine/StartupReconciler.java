@@ -58,6 +58,13 @@ public class StartupReconciler {
         for (AgentExecution execution : executionRepository.findAll()) {
             if (AgentExecutionStatus.RUNNING.equals(execution.getStatus())) {
                 interrupt(execution);
+            } else if (keptWorktree(execution)) {
+                // A finished attempt whose worktree could not be saved or removed at the time.
+                log.warn(
+                        "Execution {} (node {}): {}",
+                        execution.getId(),
+                        execution.getNodeId(),
+                        settleWorktree(execution));
             }
         }
         for (Session session : sessionRepository.findByStatus(SessionStatus.RUNNING)) {
@@ -66,6 +73,12 @@ public class StartupReconciler {
             sessionRepository.save(session);
             log.warn("Session {} was interrupted by an engine restart", session.getId());
         }
+    }
+
+    private boolean keptWorktree(AgentExecution execution) {
+        return execution.getWorktreePath() != null
+                && worktreeManager != null
+                && worktreeManager.exists(execution.getWorktreePath());
     }
 
     private void interrupt(AgentExecution execution) {

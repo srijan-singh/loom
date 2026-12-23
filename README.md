@@ -5,4 +5,10 @@
 > [!NOTE]
 > **Exploring the architecture?** Browse the complete codebase index and query docs on [DeepWiki](https://deepwiki.com/srijan-singh/loom).
 
-A local-first desktop application for building and running your own AI agent workforce. Define agents, assemble them into supervisor/worker workflows on a visual canvas, and watch them execute in real time - all while your data and API keys stay on your machine.
+A human centric application for building and running your own AI agent workforce. Assemble agents into supervisor/worker workflows on a visual canvas and watch them execute in real time.
+
+Most AI tools today are either single-chatbot wrappers or opaque cloud platforms where you can't see what the agents are doing. loom puts people at the center. It's a desktop-native environment for orchestrating and observing a team of AI agents. You define workflow roles, and each one is a small, single-purpose worker with a name and a role description. loom runs them through the coding agent you already use (OpenCode, Claude Code, Codex, etc.) over the Agent Client Protocol (ACP). That agent keeps its own model credentials, tools, MCP servers and skills.
+
+You assemble roles into workflows on a visual canvas, as chains, supervisor/worker trees, or parallel branches. When you run a workflow, you watch it execute in real time. Nodes pulse as agents run, edges animate as work moves between them, and a live output panel streams each agent's reasoning and tool calls token by token. When an agent needs permission to act, you decide whether to allow or deny it. When an agent finishes, it writes a structured report to a workspace knowledge store, so later agents (and you) can build on what came before.
+
+You stay in control at every step, and everything about a run is visible and traceable. Your workflows, sessions and reports are stored locally in SQLite on your machine.

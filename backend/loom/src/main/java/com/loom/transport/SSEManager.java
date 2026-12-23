@@ -20,13 +20,16 @@ import io.javalin.http.sse.SseClient;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 
@@ -37,24 +40,29 @@ public class SSEManager {
     private final ObjectMapper mapper = new ObjectMapper();
 
     /**
-     * Permission requests announced but not yet resolved, by request id. Replayed to each newly
-     * attached client so a request broadcast while the desktop was disconnected is not lost.
+     * Guards {@link #pendingPermissionRequests} together with delivery of permission events and the
+     * attach-time snapshot, so a snapshot never contains a request whose resolution was already
+     * delivered, and no client misses a change made while it attaches.
      */
-    private final Map<String, String> pendingPermissionRequests = new ConcurrentHashMap<>();
+    private final Object permissionLock = new Object();
 
-    /** Called by Javalin when a new client connects to /events */
+    /** Permission requests announced but not yet resolved, oldest first, by request id. */
+    private final Map<String, WorkflowEvent> pendingPermissionRequests = new LinkedHashMap<>();
+
+    /**
+     * Called by Javalin when a new client connects to /events. The client first receives an {@link
+     * EventType#AGENT_PERMISSIONS_SYNC} listing every pending permission request, so it can both
+     * pick up requests it missed and drop ones resolved while it was disconnected.
+     */
     public void attach(SseClient client) {
-        clients.add(client);
-        pendingPermissionRequests
-                .values()
-                .forEach(
-                        message -> {
-                            try {
-                                client.sendEvent("message", message);
-                            } catch (Exception e) {
-                                log.warn("Failed to replay permission request: {}", e.getMessage());
-                            }
-                        });
+        synchronized (permissionLock) {
+            clients.add(client);
+            try {
+                client.sendEvent("message", permissionSnapshot());
+            } catch (Exception e) {
+                log.warn("Failed to send permission snapshot: {}", e.getMessage());
+            }
+        }
 
         client.onClose(
                 () -> {
@@ -81,8 +89,17 @@ public class SSEManager {
             log.error("Failed to serialize event: {}", event, e);
             return; // Skip broadcasting this event
         }
-        trackPermissionRequest(event, eventMessage);
+        if (isPermissionEvent(event)) {
+            synchronized (permissionLock) {
+                trackPermissionRequest(event);
+                send(eventMessage);
+            }
+        } else {
+            send(eventMessage);
+        }
+    }
 
+    private void send(String eventMessage) {
         // Track failed clients
         List<SseClient> failedClients = new ArrayList<>();
 
@@ -107,16 +124,41 @@ public class SSEManager {
         }
     }
 
-    private void trackPermissionRequest(WorkflowEvent event, String eventMessage) {
-        if (event.getData() == null || !event.getData().hasNonNull("requestId")) {
-            return;
-        }
+    private static boolean isPermissionEvent(WorkflowEvent event) {
+        return event.getData() != null
+                && event.getData().hasNonNull("requestId")
+                && (EventType.AGENT_PERMISSION_REQUEST.equals(event.getEventType())
+                        || EventType.AGENT_PERMISSION_RESOLVED.equals(event.getEventType()));
+    }
+
+    /** Must be called with {@link #permissionLock} held. */
+    private void trackPermissionRequest(WorkflowEvent event) {
         String requestId = event.getData().get("requestId").asText();
         if (EventType.AGENT_PERMISSION_REQUEST.equals(event.getEventType())) {
-            pendingPermissionRequests.put(requestId, eventMessage);
-        } else if (EventType.AGENT_PERMISSION_RESOLVED.equals(event.getEventType())) {
+            pendingPermissionRequests.put(requestId, event);
+        } else {
             pendingPermissionRequests.remove(requestId);
         }
+    }
+
+    /** Must be called with {@link #permissionLock} held. */
+    private String permissionSnapshot() throws JsonProcessingException {
+        ArrayNode requests = mapper.createArrayNode();
+        for (WorkflowEvent request : pendingPermissionRequests.values()) {
+            JsonNode data = request.getData();
+            ObjectNode entry = requests.addObject();
+            entry.put("sessionId", request.getSessionId());
+            entry.put("requestId", data.get("requestId").asText());
+            entry.put("nodeId", data.path("nodeId").asText(null));
+            entry.put("description", data.path("description").asText(null));
+        }
+        ObjectNode data = mapper.createObjectNode();
+        data.set("requests", requests);
+        return mapper.writeValueAsString(
+                WorkflowEvent.builder()
+                        .eventType(EventType.AGENT_PERMISSIONS_SYNC)
+                        .data(data)
+                        .build());
     }
 
     /** Get current connection count */

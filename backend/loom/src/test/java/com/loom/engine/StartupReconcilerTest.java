@@ -49,13 +49,12 @@ class StartupReconcilerTest {
         }
 
         @Override
-        public Optional<String> find(String nodeId, String executionId) {
-            return Optional.of("/wt/" + nodeId);
+        public boolean exists(String worktreePath) {
+            return true;
         }
 
         @Override
-        public Optional<String> preserve(String nodeId, String executionId)
-                throws WorktreeException {
+        public Optional<String> preserve(String worktreePath) throws WorktreeException {
             calls.add("preserve");
             if (failPreserve) {
                 throw new WorktreeException("commit failed");
@@ -64,8 +63,9 @@ class StartupReconcilerTest {
         }
 
         @Override
-        public void cleanup(String nodeId, String executionId, String repoPath) {
+        public boolean cleanup(String worktreePath) {
             calls.add("cleanup");
+            return true;
         }
     }
 
@@ -87,7 +87,7 @@ class StartupReconcilerTest {
         when(sessions.findByStatus(SessionStatus.RUNNING)).thenReturn(List.of(session));
         RecordingWorktrees worktrees = new RecordingWorktrees(false);
 
-        new StartupReconciler(executions, sessions, worktrees, "/repo").reconcile();
+        new StartupReconciler(executions, sessions, worktrees).reconcile();
 
         assertThat(execution.getStatus()).isEqualTo(AgentExecutionStatus.FAILED);
         assertThat(execution.getOutput()).contains("acp-1").contains("branch loom/saved");
@@ -102,7 +102,7 @@ class StartupReconcilerTest {
         AgentExecution execution = running("/wt/n1");
         RecordingWorktrees worktrees = new RecordingWorktrees(true);
 
-        new StartupReconciler(executions, sessions, worktrees, "/repo").reconcile();
+        new StartupReconciler(executions, sessions, worktrees).reconcile();
 
         assertThat(execution.getOutput()).contains("kept for inspection");
         assertThat(worktrees.calls).containsExactly("preserve");
@@ -113,7 +113,7 @@ class StartupReconcilerTest {
         AgentExecution execution = running(null);
         execution.setStatus(AgentExecutionStatus.COMPLETED);
 
-        new StartupReconciler(executions, sessions, null, "/repo").reconcile();
+        new StartupReconciler(executions, sessions, null).reconcile();
 
         assertThat(execution.getStatus()).isEqualTo(AgentExecutionStatus.COMPLETED);
     }

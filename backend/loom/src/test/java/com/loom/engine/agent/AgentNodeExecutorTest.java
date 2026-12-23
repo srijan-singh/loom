@@ -176,18 +176,18 @@ class AgentNodeExecutorTest {
         }
 
         @Override
-        public java.util.Optional<String> preserve(String nodeId, String executionId)
-                throws WorktreeException {
+        public Optional<String> preserve(String worktreePath) throws WorktreeException {
             calls.add("preserve");
             if (failPreserve) {
                 throw new WorktreeException("commit failed");
             }
-            return java.util.Optional.of("loom/" + executionId + "-" + nodeId);
+            return Optional.of("loom/saved");
         }
 
         @Override
-        public void cleanup(String nodeId, String executionId, String repoPath) {
+        public boolean cleanup(String worktreePath) {
             calls.add("cleanup");
+            return true;
         }
     }
 
@@ -195,7 +195,10 @@ class AgentNodeExecutorTest {
     void isolatedNodeRunsInItsOwnWorktreeThatIsPersistedAndCleanedUp() {
         RecordingWorktrees worktrees = new RecordingWorktrees(false);
 
-        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
+        executor(backend)
+                .withWorktreeManager(worktrees)
+                .withRepoRoot("/repo")
+                .executeNode("s1", node, "topic", true);
 
         assertThat(worktrees.calls).containsExactly("create", "preserve", "cleanup");
         assertThat(backend.getPersistedWorktreePath("mock-session-1")).isEqualTo("/wt/n1");
@@ -223,6 +226,7 @@ class AgentNodeExecutorTest {
                         () ->
                                 executor(backend)
                                         .withWorktreeManager(worktrees)
+                                        .withRepoRoot("/repo")
                                         .executeNode("s1", node, "topic", true))
                 .hasMessageContaining("could not create a worktree");
 
@@ -257,6 +261,7 @@ class AgentNodeExecutorTest {
                         () ->
                                 executor(backend)
                                         .withWorktreeManager(worktrees)
+                                        .withRepoRoot("/repo")
                                         .executeNode("s1", node, "topic", true))
                 .hasMessage("boom");
 
@@ -268,7 +273,10 @@ class AgentNodeExecutorTest {
         RecordingWorktrees worktrees = new RecordingWorktrees(false);
         worktrees.failPreserve = true;
 
-        executor(backend).withWorktreeManager(worktrees).executeNode("s1", node, "topic", true);
+        executor(backend)
+                .withWorktreeManager(worktrees)
+                .withRepoRoot("/repo")
+                .executeNode("s1", node, "topic", true);
 
         assertThat(worktrees.calls).containsExactly("create", "preserve");
     }

@@ -69,9 +69,17 @@ public class Main {
         WorktreeManager worktreeManager =
                 new WorktreeManager(Path.of(System.getProperty("user.home"), ".loom").toString());
         // Executions the previous process left RUNNING can never finish; settle them first.
-        new StartupReconciler(
-                        execRepo, sessionRepo, worktreeManager, System.getProperty("user.dir"))
-                .reconcile();
+        new StartupReconciler(execRepo, sessionRepo, worktreeManager).reconcile();
+
+        // The repository agents work in and worker worktrees branch from: LOOM_REPO_ROOT, else the
+        // launch directory, and either way it must be a git work tree.
+        String repoRoot =
+                WorktreeManager.resolveRepoRoot(
+                                LoomEnv.LOOM_REPO_ROOT.getOrDefault(System.getProperty("user.dir")))
+                        .orElse(null);
+        if (repoRoot == null) {
+            log.warn("No git repository selected (LOOM_REPO_ROOT); parallel workers cannot run");
+        }
 
         SSEManager sseManager = new SSEManager();
         AgentNodeExecutor agentNodeExecutor =
@@ -82,7 +90,7 @@ public class Main {
                         execRepo,
                         sessionRepo,
                         agentRepo);
-        agentNodeExecutor.withWorktreeManager(worktreeManager);
+        agentNodeExecutor.withWorktreeManager(worktreeManager).withRepoRoot(repoRoot);
         if (agentConnection != null) {
             // Work is only accepted once the connection, and any model check, has settled.
             agentNodeExecutor.withReadiness(agentConnection::notReadyReason);

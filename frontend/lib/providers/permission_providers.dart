@@ -37,6 +37,10 @@ class PendingPermissions extends Notifier<List<PermissionRequest>> {
   }
 
   void _onEvent(WorkflowEvent event) {
+    if (event.type == WorkflowEventType.agentPermissionsSync) {
+      _sync(event.data?['requests']);
+      return;
+    }
     final data = event.data;
     final requestId = data?['requestId'] as String?;
     final sessionId = event.sessionId;
@@ -57,6 +61,34 @@ class PendingPermissions extends Notifier<List<PermissionRequest>> {
     } else if (event.type == WorkflowEventType.agentPermissionResolved) {
       _remove(requestId);
     }
+  }
+
+  /// Replaces the queue with the engine's pending requests, sent on every
+  /// (re)connection: requests answered while disconnected leave the queue and
+  /// requests the desktop never saw join it. Known requests keep their place.
+  void _sync(Object? requests) {
+    if (requests is! List) return;
+    final pending = <String, PermissionRequest>{};
+    for (final entry in requests) {
+      if (entry is! Map<String, dynamic>) continue;
+      final requestId = entry['requestId'] as String?;
+      final sessionId = entry['sessionId'] as String?;
+      if (requestId == null || sessionId == null) continue;
+      pending[requestId] = PermissionRequest(
+        sessionId: sessionId,
+        requestId: requestId,
+        nodeId: entry['nodeId'] as String?,
+        description:
+            entry['description'] as String? ?? 'The agent requests permission',
+      );
+    }
+    state = [
+      for (final known in state)
+        if (pending.containsKey(known.requestId)) known,
+      for (final request in pending.values)
+        if (!state.any((known) => known.requestId == request.requestId))
+          request,
+    ];
   }
 
   /// Sends the decision. The request stays listed if the engine could not be

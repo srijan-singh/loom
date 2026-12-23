@@ -116,6 +116,34 @@ void main() {
     expect(find.byKey(const ValueKey('permission-prompt')), findsNothing);
   });
 
+  testWidgets('a sync drops requests resolved while disconnected and adds missed ones',
+      (tester) async {
+    await tester.pumpWidget(app());
+    sse.controller.add(_event('AGENT_PERMISSION_REQUEST', request: 'stale'));
+    await tester.pump();
+    expect(find.text('Run rm -rf'), findsOneWidget);
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'AGENT_PERMISSIONS_SYNC',
+      'timestamp': 1,
+      'data': {
+        'requests': [
+          {
+            'sessionId': 's1',
+            'requestId': 'fresh',
+            'nodeId': 'n1',
+            'description': 'Edit main.dart',
+          },
+        ],
+      },
+    }));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Run rm -rf'), findsNothing);
+    expect(find.text('Edit main.dart'), findsOneWidget);
+  });
+
   testWidgets('keeps the request and shows an error when sending fails',
       (tester) async {
     api.failWith = 500;

@@ -125,6 +125,12 @@ class LocalServerBVT {
             assertTrue(client.isConnected(), "SSE client must connect successfully");
             Thread.sleep(200); // let Javalin register the SseClient
 
+            // A new client first receives the pending-permission snapshot
+            String sync = client.waitForMessage(5);
+            assertNotNull(sync, "permission snapshot must be received on connect");
+            assertEquals(
+                    "AGENT_PERMISSIONS_SYNC", MAPPER.readTree(sync).path("eventType").asText());
+
             // 2 — broadcast a WorkflowEvent
             WorkflowEvent event =
                     WorkflowEvent.builder()

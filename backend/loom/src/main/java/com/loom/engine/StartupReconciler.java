@@ -40,21 +40,17 @@ public class StartupReconciler {
     private final AgentExecutionRepository executionRepository;
     private final SessionRepository sessionRepository;
     private final WorktreeManager worktreeManager;
-    private final String repoPath;
 
     /**
      * @param worktreeManager manager owning the worktrees, or {@code null} when none are used
-     * @param repoPath repository the worktrees were created from
      */
     public StartupReconciler(
             AgentExecutionRepository executionRepository,
             SessionRepository sessionRepository,
-            WorktreeManager worktreeManager,
-            String repoPath) {
+            WorktreeManager worktreeManager) {
         this.executionRepository = executionRepository;
         this.sessionRepository = sessionRepository;
         this.worktreeManager = worktreeManager;
-        this.repoPath = repoPath;
     }
 
     /** Fails interrupted executions and sessions. Call once at startup, before serving requests. */
@@ -93,18 +89,20 @@ public class StartupReconciler {
     /** Saves the worktree's work on a branch and removes it; keeps it when that is not possible. */
     private String settleWorktree(AgentExecution execution) {
         String path = execution.getWorktreePath();
-        if (worktreeManager == null
-                || worktreeManager.find(execution.getNodeId(), execution.getId()).isEmpty()) {
+        if (worktreeManager == null || !worktreeManager.exists(path)) {
             return "Its worktree " + path + " is not available to recover.";
         }
+        Optional<String> branch;
         try {
-            Optional<String> branch =
-                    worktreeManager.preserve(execution.getNodeId(), execution.getId());
-            worktreeManager.cleanup(execution.getNodeId(), execution.getId(), repoPath);
-            return branch.map(b -> "Its work was saved on branch " + b + ".")
-                    .orElse("Its worktree held no changes and was removed.");
+            branch = worktreeManager.preserve(path);
         } catch (WorktreeManager.WorktreeException e) {
             return "Its worktree " + path + " was kept for inspection: " + e.getMessage();
         }
+        String saved =
+                branch.map(b -> "Its work was saved on branch " + b + ".")
+                        .orElse("Its worktree held no changes.");
+        return worktreeManager.cleanup(path)
+                ? saved
+                : saved + " The worktree could not be removed and remains at " + path + ".";
     }
 }

@@ -279,8 +279,10 @@ class RoutesBVT {
         while (System.currentTimeMillis() < deadline) {
             String msg = sse.waitForMessage(1);
             if (msg == null) continue;
-            events.add(msg);
             JsonNode node = MAPPER.readTree(msg);
+            // The connect-time permission snapshot is not part of the run's event sequence.
+            if ("AGENT_PERMISSIONS_SYNC".equals(node.path("eventType").asText())) continue;
+            events.add(msg);
             if ("SESSION_COMPLETED".equals(node.path("eventType").asText())) {
                 completed = true;
                 break;

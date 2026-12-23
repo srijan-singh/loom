@@ -75,6 +75,21 @@ public class AgentNodeExecutor {
      */
     private volatile Supplier<String> readiness;
 
+    /**
+     * Validated git repository worker worktrees are created from and agents work in; {@code null}
+     * when none was selected, which makes isolated nodes fail rather than guess a directory.
+     */
+    private volatile String repoRoot;
+
+    /** One run of a node. Its terminal writes only take effect while it still owns the node. */
+    private static final class Attempt {
+        /** Set, under the attempt's monitor, once the node was aborted (timeout or cancel). */
+        private boolean revoked;
+    }
+
+    /** "{sessionId}::{nodeId}" → the attempt currently running that node. */
+    private final ConcurrentHashMap<String, Attempt> attempts = new ConcurrentHashMap<>();
+
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
@@ -105,6 +120,15 @@ public class AgentNodeExecutor {
      */
     public AgentNodeExecutor withWorktreeManager(WorktreeManager manager) {
         this.worktreeManager = manager;
+        return this;
+    }
+
+    /**
+     * Sets the git repository root that isolated worktrees branch from and that agents work in.
+     * Callers validate it (see {@link WorktreeManager#resolveRepoRoot}).
+     */
+    public AgentNodeExecutor withRepoRoot(String root) {
+        this.repoRoot = root;
         return this;
     }
 
@@ -159,14 +183,31 @@ public class AgentNodeExecutor {
             throw new IllegalStateException(notReady);
         }
 
-        AgentExecution execution = startExecution(session, node, agent, inputContext);
+        String attemptKey = key(sessionId, node.getId());
+        Attempt attempt = new Attempt();
+        attempts.put(attemptKey, attempt);
         try {
-            String output = prompt(session, node, agent, execution, inputContext, isolated);
-            completeExecution(session, node, agent, execution, output);
-            return output;
-        } catch (RuntimeException e) {
-            markExecutionFailed(execution, e.getMessage());
-            throw e;
+            AgentExecution execution = startExecution(session, node, agent, inputContext);
+            try {
+                String output = prompt(session, node, agent, execution, inputContext, isolated);
+                synchronized (attempt) {
+                    // The timeout decision (abortNode) and this result must not both take effect.
+                    if (attempt.revoked || Thread.currentThread().isInterrupted()) {
+                        throw new IllegalStateException("cancelled");
+                    }
+                    completeExecution(session, node, agent, execution, output);
+                }
+                return output;
+            } catch (RuntimeException e) {
+                synchronized (attempt) {
+                    if (!attempt.revoked) {
+                        markExecutionFailed(execution, e.getMessage());
+                    }
+                }
+                throw e;
+            }
+        } finally {
+            attempts.remove(attemptKey, attempt);
         }
     }
 
@@ -175,6 +216,12 @@ public class AgentNodeExecutor {
      * thread; never throws.
      */
     public void abortNode(String sessionId, String nodeId) {
+        Attempt attempt = attempts.remove(key(sessionId, nodeId));
+        if (attempt != null) {
+            synchronized (attempt) {
+                attempt.revoked = true;
+            }
+        }
         String backendSessionId = activeBackendSessions.remove(key(sessionId, nodeId));
         if (backend == null || backendSessionId == null) {
             return;
@@ -207,6 +254,9 @@ public class AgentNodeExecutor {
                     session.getId(),
                     execution.getBackendSessionId(),
                     execution.getWorktreePath());
+            // The record describes the attempt now running, which is what startup recovery reads.
+            execution.setBackendSessionId(null);
+            execution.setWorktreePath(null);
         }
         execution.setSessionId(session.getId());
         execution.setNodeId(node.getId());
@@ -228,48 +278,65 @@ public class AgentNodeExecutor {
             AgentExecution execution,
             String inputContext,
             boolean isolated) {
-        String repoPath = System.getProperty("user.dir");
-        String worktreePath = isolated ? createWorktree(node, execution, repoPath) : null;
+        String worktreePath = isolated ? createWorktree(node, execution) : null;
+        if (worktreePath != null) {
+            // Recorded before anything else happens, so startup recovery can find the directory
+            // even if the engine stops before the agent session exists.
+            execution.setWorktreePath(worktreePath);
+            executionRepository.save(execution);
+        }
         try {
             return promptIn(session, node, agent, execution, inputContext, worktreePath);
         } finally {
             if (worktreePath != null) {
-                removeWorktree(node, execution, repoPath, worktreePath);
+                removeWorktree(node, worktreePath);
             }
         }
     }
 
     /** Removes the worktree once its work is saved on a branch; keeps it if saving fails. */
-    private void removeWorktree(
-            WorkflowNode node, AgentExecution execution, String repoPath, String worktreePath) {
+    private void removeWorktree(WorkflowNode node, String worktreePath) {
+        // A timed-out node is interrupted; git must still be able to save its work.
+        boolean interrupted = Thread.interrupted();
         try {
             worktreeManager
-                    .preserve(node.getId(), execution.getId())
+                    .preserve(worktreePath)
                     .ifPresent(
                             branch ->
                                     log.info(
                                             "Work from node {} kept on branch {}",
                                             node.getId(),
                                             branch));
+            if (!worktreeManager.cleanup(worktreePath)) {
+                log.error("Worktree {} could not be removed and is kept", worktreePath);
+            }
         } catch (WorktreeManager.WorktreeException e) {
             log.error(
                     "Could not preserve work in {}; keeping the worktree for recovery: {}",
                     worktreePath,
                     e.getMessage());
-            return;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
-        worktreeManager.cleanup(node.getId(), execution.getId(), repoPath);
     }
 
-    /** The new worktree's path; throws when isolation was requested but cannot be provided. */
-    private String createWorktree(WorkflowNode node, AgentExecution execution, String repoPath) {
+    /**
+     * The new worktree's path; throws when isolation was requested but cannot be provided. Every
+     * attempt gets its own directory, so a worktree kept from an earlier attempt never blocks it.
+     */
+    private String createWorktree(WorkflowNode node, AgentExecution execution) {
         WorktreeManager manager = worktreeManager;
-        if (manager == null) {
+        String repo = repoRoot;
+        if (manager == null || repo == null) {
             throw new IllegalStateException(
-                    "node " + node.getId() + " needs an isolated worktree, but none is available");
+                    "node "
+                            + node.getId()
+                            + " needs an isolated worktree, but no git repository is selected");
         }
         try {
-            return manager.create(node.getId(), execution.getId(), repoPath);
+            return manager.create(node.getId(), execution.getId(), repo);
         } catch (WorktreeManager.WorktreeException e) {
             throw new IllegalStateException(
                     "could not create a worktree for node " + node.getId() + ": " + e.getMessage(),
@@ -322,7 +389,7 @@ public class AgentNodeExecutor {
             return backend.createSession(
                     AgentSessionRequest.builder()
                             .agentId(agent.getId())
-                            .worktreePath(worktreePath)
+                            .worktreePath(worktreePath != null ? worktreePath : repoRoot)
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);

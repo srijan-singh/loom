@@ -26,7 +26,7 @@ void main() {
     test('ignores login-profile output before the path marker', () async {
       final detector = AgentDetector(
         isWindows: false,
-        runner: (_, __) async => _result(0,
+        runner: (_, _) async => _result(0,
             'Welcome back\n/not/the/agent\nLOOM_AGENT_PATH=/opt/claude\n1.0.0\n'),
       );
       final found = await detector.detect('claude');
@@ -37,7 +37,7 @@ void main() {
     test('returns null when the path marker is missing', () async {
       final detector = AgentDetector(
         isWindows: false,
-        runner: (_, __) async => _result(0, '/usr/bin/x\nx 1.0\n'),
+        runner: (_, _) async => _result(0, '/usr/bin/x\nx 1.0\n'),
       );
       expect(await detector.detect('x'), isNull);
     });
@@ -45,7 +45,7 @@ void main() {
     test('returns null on non-zero exit', () async {
       final detector = AgentDetector(
         isWindows: false,
-        runner: (_, __) async => _result(1, ''),
+        runner: (_, _) async => _result(1, ''),
       );
       expect(await detector.detect('nope'), isNull);
     });
@@ -53,7 +53,7 @@ void main() {
     test('returns null when the process cannot start', () async {
       final detector = AgentDetector(
         isWindows: false,
-        runner: (_, __) async => throw const ProcessException('x', []),
+        runner: (_, _) async => throw const ProcessException('x', []),
       );
       expect(await detector.detect('nope'), isNull);
     });
@@ -61,7 +61,7 @@ void main() {
     test('returns null for blank input without running anything', () async {
       final detector = AgentDetector(
         isWindows: false,
-        runner: (_, __) async => fail('should not run'),
+        runner: (_, _) async => fail('should not run'),
       );
       expect(await detector.detect('  '), isNull);
     });

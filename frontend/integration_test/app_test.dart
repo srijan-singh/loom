@@ -79,7 +79,7 @@ void main() {
             routes: [
               GoRoute(
                 path: Routes.onboardingWelcome,
-                builder: (_, __) => const OnboardingWelcomeScreen(),
+                builder: (_, _) => const OnboardingWelcomeScreen(),
               ),
             ],
           ),

@@ -246,7 +246,7 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
                               LoomSpace.s16,
                             ),
                             itemCount: agents.length,
-                            separatorBuilder: (_, __) =>
+                            separatorBuilder: (_, _) =>
                                 const SizedBox(height: LoomSpace.s8),
                             itemBuilder: (ctx, i) {
                               final agent = agents[i];

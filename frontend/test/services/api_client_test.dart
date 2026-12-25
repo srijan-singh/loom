@@ -246,6 +246,7 @@ void main() {
 
         final container = ProviderContainer(
           overrides: [apiClientProvider.overrideWithValue(fakeClient)],
+          retry: (_, _) => null,
         );
         addTearDown(container.dispose);
 

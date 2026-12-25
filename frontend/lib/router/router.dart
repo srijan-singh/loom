@@ -56,17 +56,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: Routes.onboardingWelcome,
         name: 'onboarding-welcome',
-        builder: (_, __) => const OnboardingWelcomeScreen(),
+        builder: (_, _) => const OnboardingWelcomeScreen(),
       ),
       GoRoute(
         path: Routes.onboardingAgent,
         name: 'onboarding-agent',
-        builder: (_, __) => const AgentDetectionScreen(),
+        builder: (_, _) => const AgentDetectionScreen(),
       ),
       GoRoute(
         path: Routes.onboardingAgentTest,
         name: 'onboarding-agent-test',
-        builder: (_, __) => const AgentTestScreen(),
+        builder: (_, _) => const AgentTestScreen(),
       ),
 
       // ------------------------------------------------------------------
@@ -78,37 +78,37 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: Routes.dashboard,
             name: 'dashboard',
-            builder: (_, __) => const DashboardScreen(),
+            builder: (_, _) => const DashboardScreen(),
           ),
           GoRoute(
             path: Routes.library,
             name: 'library',
-            builder: (_, __) => const LibraryScreen(),
+            builder: (_, _) => const LibraryScreen(),
           ),
           GoRoute(
             path: Routes.workspaces,
             name: 'workspaces',
-            builder: (_, __) => const WorkspacesScreen(),
+            builder: (_, _) => const WorkspacesScreen(),
           ),
           GoRoute(
             path: Routes.workspacesNew,
             name: 'workspaces-new',
-            builder: (_, __) => const WorkspacesScreen(),
+            builder: (_, _) => const WorkspacesScreen(),
           ),
           GoRoute(
             path: Routes.templates,
             name: 'templates',
-            builder: (_, __) => const LibraryScreen(),
+            builder: (_, _) => const LibraryScreen(),
           ),
           GoRoute(
             path: Routes.settings,
             name: 'settings',
-            builder: (_, __) => const SettingsScreen(),
+            builder: (_, _) => const SettingsScreen(),
           ),
           GoRoute(
             path: '${Routes.sessions}/:id',
             name: 'session-detail',
-            builder: (_, __) => const DashboardScreen(),
+            builder: (_, _) => const DashboardScreen(),
           ),
         ],
       ),

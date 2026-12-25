@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/session.dart';
+import 'package:loom_ui/models/workflow_event.dart';
+import 'package:loom_ui/providers/permission_providers.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/empty_state.dart';
@@ -22,6 +24,16 @@ final _agentsCountProvider = FutureProvider.autoDispose<int>((ref) async {
 final _recentSessionsProvider = FutureProvider.autoDispose<List<Session>>((
   ref,
 ) async {
+  // A session starting or ending changes the list; reload it instead of
+  // showing what was true when the screen opened.
+  final sub = ref.watch(sseServiceProvider).events.listen((event) {
+    if (event.type == WorkflowEventType.sessionStarted ||
+        event.type == WorkflowEventType.sessionCompleted ||
+        event.type == WorkflowEventType.sessionFailed) {
+      ref.invalidateSelf();
+    }
+  });
+  ref.onDispose(sub.cancel);
   final list = await ref.watch(apiClientProvider).getRecentSessions(limit: 5);
   return list.map((j) => Session.fromJson(j as Map<String, dynamic>)).toList();
 });

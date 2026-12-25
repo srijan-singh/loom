@@ -74,12 +74,13 @@ public class SessionRepository extends BaseRepository<Session> {
     }
 
     public void save(Session session) {
+        String workflowId = existing("workflow_definitions", session.getWorkflowDefinitionId());
         db().update(
                         SAVE,
                         ps -> {
                             ps.setString(1, session.getId());
                             ps.setString(2, session.getWorkspaceId());
-                            ps.setString(3, session.getWorkflowDefinitionId());
+                            ps.setString(3, workflowId);
                             ps.setString(
                                     4,
                                     session.getStatus() != null

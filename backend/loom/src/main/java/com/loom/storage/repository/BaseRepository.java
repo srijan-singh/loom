@@ -93,6 +93,22 @@ abstract class BaseRepository<T> {
         db.updateAllWithId(id, all);
     }
 
+    /**
+     * The id if a row with it exists in {@code table}, else {@code null}. Lets {@code save()} write
+     * a reference to a row that may have been deleted meanwhile as NULL instead of failing the
+     * foreign key.
+     */
+    protected final String existing(String table, String id) {
+        if (id == null) {
+            return null;
+        }
+        return db.queryOne(
+                        "SELECT id FROM " + table + " WHERE id = ?",
+                        ps -> ps.setString(1, id),
+                        rs -> rs.getString(1))
+                .orElse(null);
+    }
+
     /** Exposes {@link DatabaseManager} to subclasses for {@code save()} and custom queries. */
     protected DatabaseManager db() {
         return db;

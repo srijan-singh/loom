@@ -197,7 +197,13 @@ class AgentNodeExecutorTest {
         }
 
         @Override
-        public Optional<String> preserve(String worktreePath) throws WorktreeException {
+        public String head(String worktreePath) {
+            return "base";
+        }
+
+        @Override
+        public Optional<String> preserve(String worktreePath, String baseCommit)
+                throws WorktreeException {
             calls.add("preserve");
             if (failPreserve) {
                 throw new WorktreeException("commit failed");

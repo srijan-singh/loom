@@ -182,20 +182,29 @@ public class DatabaseManager {
             boolean existing = tableExists(stmt, "sessions");
             String schemaSQL = loadSchemaFromResource();
 
-            // Split by semicolon and execute each statement.
-            // Strip leading comment lines from each chunk before checking emptiness —
-            // a chunk that starts with "-- comment\nCREATE TABLE..." is valid SQL.
-            String[] statements = schemaSQL.split(";");
-            for (String sql : statements) {
-                String trimmed = sql.trim();
-                // Remove leading comment lines so the DDL beneath them is not skipped
-                trimmed = trimmed.replaceAll("(?m)^--[^\n]*\\n?", "").trim();
-                if (!trimmed.isEmpty()) {
-                    stmt.executeUpdate(trimmed);
+            // One transaction for the tables and the version, so a crash between them cannot
+            // leave a fresh database that a later migration tries to alter again.
+            conn.setAutoCommit(false);
+            try {
+                // Split by semicolon and execute each statement.
+                // Strip leading comment lines from each chunk before checking emptiness —
+                // a chunk that starts with "-- comment\nCREATE TABLE..." is valid SQL.
+                String[] statements = schemaSQL.split(";");
+                for (String sql : statements) {
+                    String trimmed = sql.trim();
+                    // Remove leading comment lines so the DDL beneath them is not skipped
+                    trimmed = trimmed.replaceAll("(?m)^--[^\n]*\\n?", "").trim();
+                    if (!trimmed.isEmpty()) {
+                        stmt.executeUpdate(trimmed);
+                    }
                 }
-            }
 
-            migrate(conn, stmt, existing);
+                migrate(stmt, existing);
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            }
 
             log.info("Database schema initialized successfully");
 
@@ -222,7 +231,7 @@ public class DatabaseManager {
      * Brings a database made by an older schema up to date and records the version in {@code PRAGMA
      * user_version}. A fresh database already has the latest shape and only gets the version.
      */
-    private void migrate(Connection conn, Statement stmt, boolean existing) throws SQLException {
+    private void migrate(Statement stmt, boolean existing) throws SQLException {
         int target = BASE_VERSION + MIGRATIONS.size();
         int version = target;
         if (existing) {
@@ -238,18 +247,11 @@ public class DatabaseManager {
                             + target
                             + ")");
         }
-        conn.setAutoCommit(false);
-        try {
-            for (int i = version - BASE_VERSION; i < MIGRATIONS.size(); i++) {
-                log.info("Migrating database schema to version {}", BASE_VERSION + i + 1);
-                stmt.executeUpdate(MIGRATIONS.get(i));
-            }
-            stmt.executeUpdate("PRAGMA user_version = " + target);
-            conn.commit();
-        } catch (SQLException e) {
-            conn.rollback();
-            throw e;
+        for (int i = version - BASE_VERSION; i < MIGRATIONS.size(); i++) {
+            log.info("Migrating database schema to version {}", BASE_VERSION + i + 1);
+            stmt.executeUpdate(MIGRATIONS.get(i));
         }
+        stmt.executeUpdate("PRAGMA user_version = " + target);
     }
 
     private String loadSchemaFromResource() throws IOException {

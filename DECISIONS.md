@@ -215,6 +215,8 @@ public interface AgentBackend {
 
 If the engine dies mid-session, `StartupReconciler` finds the leftover `session-<id>` worktree at the next start, commits whatever the agents had written to `loom/session-<id>`, and removes the directory (and the branch too, if nothing was written).
 
+"Nothing was written" is decided against the commit the branch was cut from, which is recorded in the repository's config as `branch.<name>.loomBase` when the session starts; a branch whose tip is still there is deleted, any other (or one with no recorded start) is kept. Commits an agent made on a detached HEAD, or on a branch of its own, in the session worktree are saved on `loom/session-<id>-head-<millis>` (or reported under their own branch) rather than lost with the worktree. A worktree that cannot be saved is kept for the next startup. Only one engine may run per `~/.loom`: it takes an exclusive lock on `~/.loom/engine.lock` before startup recovery, and exits if another process holds it. Cancelling a session is refused once the executor has decided its outcome, so a late cancel can no longer turn a finished session into a cancelled one.
+
 **Removal of the old stack (done):** `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`, `LLMConnection`, `LLMProviderFactory`, `LLMRoutes` and `LLMConnectionRepository` are deleted, along with the `llm_connections` table and `AgentDefinition.llmConnectionId` in the schema. `AgentNodeExecutor` runs each node through the backend. The schema was changed in place with no migration, because Loom is not yet in production; delete any local dev database created before this change.
 
 **First real adapter:**

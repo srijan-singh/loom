@@ -132,6 +132,13 @@ public class WorktreeManager {
                     "Failed to create worktree root directory: " + worktreeRoot, e);
         }
         git(Paths.get(repoPath), "worktree", "add", "-b", branch, path.toString(), "HEAD");
+        // Remembered so that, whatever the agent did to the branch, "no work" means "the tip is
+        // still where it was cut"; git drops this setting together with the branch.
+        git(
+                Paths.get(repoPath),
+                "config",
+                "branch." + branch + ".loomBase",
+                git(path, "rev-parse", "HEAD").strip());
         log.info("WorktreeManager: created session worktree {} on branch {}", path, branch);
         return new SessionWorktree(path.toString(), branch);
     }
@@ -190,13 +197,10 @@ public class WorktreeManager {
      * @return the branch holding the session's work, or empty when there is none
      */
     public Optional<String> finishSession(SessionWorktree session) throws WorktreeException {
-        Path dir = owned(session.path());
-        commit(dir, "Loom: final state of " + session.branch(), true);
-        Path repo = mainWorktree(dir);
-        if (!cleanup(session.path())) {
-            return Optional.of(session.branch()); // kept with its work; details were logged
-        }
-        return keepBranchIfItHoldsWork(repo, session.branch());
+        return settle(
+                owned(session.path()),
+                session.branch(),
+                "Loom: final state of " + session.branch());
     }
 
     /**
@@ -213,35 +217,74 @@ public class WorktreeManager {
             return Optional.empty();
         }
         String branch = "loom/session-" + sessionId;
-        commit(dir, "Loom: state of " + branch + " when the engine stopped", true);
-        Path repo = mainWorktree(dir);
-        if (!cleanup(dir.toString())) {
-            return Optional.of(branch);
-        }
-        return keepBranchIfItHoldsWork(repo, branch);
+        return settle(dir, branch, "Loom: state of " + branch + " when the engine stopped");
     }
 
-    /** Deletes the branch when it has no commit that no other branch, tag or HEAD has. */
+    /**
+     * Commits what is left in a session worktree and removes it. If the agent moved the worktree
+     * off the session's branch (a detached HEAD, or another branch), the commits made there are
+     * kept too and that branch is the one reported.
+     */
+    private Optional<String> settle(Path dir, String branch, String message)
+            throws WorktreeException {
+        commit(dir, message, true);
+        Path repo = mainWorktree(dir);
+        String stray = null;
+        if (!git(dir, "rev-parse", "HEAD")
+                .strip()
+                .equals(git(repo, "rev-parse", "refs/heads/" + branch).strip())) {
+            stray = currentBranch(dir);
+            if (stray == null && hasUnreferencedCommits(dir)) {
+                stray = branch + "-head-" + System.currentTimeMillis();
+                git(dir, "branch", stray, "HEAD");
+                log.warn("WorktreeManager: {} left its branch; its commits are kept on {}", dir, stray);
+            }
+        }
+        if (!cleanup(dir.toString())) {
+            return Optional.of(stray != null ? stray : branch); // kept; details were logged
+        }
+        Optional<String> own = keepBranchIfItHoldsWork(repo, branch);
+        return stray != null ? Optional.of(stray) : own;
+    }
+
+    /** The branch checked out in the worktree, or null when HEAD is detached. */
+    private static String currentBranch(Path dir) {
+        try {
+            return git(dir, "symbolic-ref", "--short", "-q", "HEAD").strip();
+        } catch (WorktreeException e) {
+            return null;
+        }
+    }
+
+    private static boolean hasUnreferencedCommits(Path dir) throws WorktreeException {
+        return !"0"
+                .equals(
+                        git(dir, "rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes")
+                                .strip());
+    }
+
+    /**
+     * Deletes the branch when its tip is still where it was cut from. A branch with no recorded
+     * starting point is kept.
+     */
     private Optional<String> keepBranchIfItHoldsWork(Path repo, String branch)
             throws WorktreeException {
-        String unique =
-                git(
-                                repo,
-                                "rev-list",
-                                "--count",
-                                branch,
-                                "--not",
-                                "--exclude=" + branch,
-                                "--branches",
-                                "--tags",
-                                "--remotes",
-                                "HEAD")
-                        .strip();
-        if ("0".equals(unique)) {
+        String base;
+        try {
+            base = git(repo, "config", "--get", "branch." + branch + ".loomBase").strip();
+        } catch (WorktreeException e) {
+            return Optional.of(branch);
+        }
+        if (base.equals(git(repo, "rev-parse", "refs/heads/" + branch).strip())) {
             git(repo, "branch", "-D", branch);
             return Optional.empty();
         }
         return Optional.of(branch);
+    }
+
+    /** The commit the worktree's HEAD is at. */
+    public String head(String worktreePath) throws WorktreeException {
+        return git(owned(worktreePath), "rev-parse", "HEAD").strip();
     }
 
     private static void commit(Path dir, String message) throws WorktreeException {
@@ -277,23 +320,24 @@ public class WorktreeManager {
      * @throws WorktreeException if the work could not be saved; the worktree must then be kept
      */
     public Optional<String> preserve(String worktreePath) throws WorktreeException {
+        return preserve(worktreePath, null);
+    }
+
+    /**
+     * Same as {@link #preserve(String)}; given the commit the worktree started at, a HEAD that
+     * moved away from it counts as work too, even when a branch the worktree made already
+     * references it.
+     */
+    public Optional<String> preserve(String worktreePath, String baseCommit)
+            throws WorktreeException {
         Path dir = owned(worktreePath);
         // Untracked files are requested explicitly: status.showUntrackedFiles=no must not hide
         // them.
         boolean dirty = !git(dir, "status", "--porcelain", "--untracked-files=all").isBlank();
         boolean unreferencedCommits =
-                !"0"
-                        .equals(
-                                git(
-                                                dir,
-                                                "rev-list",
-                                                "--count",
-                                                "HEAD",
-                                                "--not",
-                                                "--branches",
-                                                "--tags",
-                                                "--remotes")
-                                        .strip());
+                hasUnreferencedCommits(dir)
+                        || (baseCommit != null
+                                && !baseCommit.equals(git(dir, "rev-parse", "HEAD").strip()));
         if (!dirty && !unreferencedCommits) {
             return Optional.empty();
         }

@@ -90,6 +90,51 @@ class DeleteWithHistoryTest {
     }
 
     @Test
+    void savingAfterTheReferencedRowWasDeletedStoresNoReference() {
+        var execution = executions.findById(EXEC_ID).orElseThrow();
+        var session = sessions.findById(SESSION_ID).orElseThrow();
+        agents.delete(AGENT_ID);
+        workflows.delete(WORKFLOW_ID);
+
+        // an engine thread still holding the objects it loaded earlier
+        executions.save(execution);
+        sessions.save(session);
+
+        assertNull(executions.findById(EXEC_ID).orElseThrow().getAgentDefinitionId());
+        assertNull(sessions.findById(SESSION_ID).orElseThrow().getWorkflowDefinitionId());
+    }
+
+    @Test
+    void deletesLeaveUnrelatedRowsReferencesAlone() {
+        var otherAgent = agents.findById(AGENT_ID).orElseThrow();
+        otherAgent.setId("agent-other");
+        agents.save(otherAgent);
+        var otherWorkflow = workflows.findById(WORKFLOW_ID).orElseThrow();
+        otherWorkflow.setId("wf-other");
+        workflows.save(otherWorkflow);
+        var otherSession = sessions.findById(SESSION_ID).orElseThrow();
+        otherSession.setId("session-other");
+        otherSession.setWorkflowDefinitionId("wf-other");
+        sessions.save(otherSession);
+        var otherExec = executions.findById(EXEC_ID).orElseThrow();
+        otherExec.setId("exec-other");
+        otherExec.setSessionId("session-other");
+        otherExec.setAgentDefinitionId("agent-other");
+        executions.save(otherExec);
+
+        agents.delete(AGENT_ID);
+        workflows.delete(WORKFLOW_ID);
+        sessions.delete(SESSION_ID);
+
+        assertEquals(
+                "agent-other",
+                executions.findById("exec-other").orElseThrow().getAgentDefinitionId());
+        assertEquals(
+                "wf-other",
+                sessions.findById("session-other").orElseThrow().getWorkflowDefinitionId());
+    }
+
+    @Test
     void sessionsAreListedByExecutionAndWorkspace() {
         assertEquals(1, executions.findBySessionId(SESSION_ID).size());
         assertEquals(0, executions.findBySessionId("nope").size());

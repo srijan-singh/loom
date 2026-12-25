@@ -18,7 +18,12 @@ package com.loom;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StartupReconciler;
@@ -42,10 +47,20 @@ import com.loom.transport.SSEManager;
 // Main is the composition root: it instantiates every repository by design.
 @SuppressWarnings("checkstyle:ClassDataAbstractionCoupling")
 public class Main {
+    /** Held for the life of the process; the OS releases the lock when the process dies. */
+    private static FileChannel engineLock;
+
     public static void main(String[] args) {
         int port = LoomEnv.LOOM_PORT.getInt();
         String agentType = argValue(args, "--agent-type");
         String agentPath = argValue(args, "--agent-path");
+
+        // Before anything touches the database: startup recovery settles whatever is RUNNING,
+        // which would wreck the work of a second engine that is still alive.
+        if (!acquireEngineLock(Path.of(System.getProperty("user.home"), ".loom"))) {
+            log.error("Another Loom engine is already running; exiting");
+            System.exit(1);
+        }
 
         // Storage
         DatabaseManager db = new DatabaseManager();
@@ -136,6 +151,30 @@ public class Main {
         System.out.println("LOOM_PORT=" + port);
         System.out.println("LOOM_TOKEN=" + token);
         System.out.flush();
+    }
+
+    /** Takes the engine's exclusive lock in {@code dir}; {@code false} if another one holds it. */
+    private static boolean acquireEngineLock(Path dir) {
+        try {
+            Files.createDirectories(dir);
+            FileChannel channel =
+                    FileChannel.open(
+                            dir.resolve("engine.lock"),
+                            StandardOpenOption.CREATE,
+                            StandardOpenOption.WRITE);
+            FileLock lock = channel.tryLock();
+            if (lock == null) {
+                channel.close();
+                return false;
+            }
+            engineLock = channel;
+            return true;
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            return false;
+        } catch (IOException e) {
+            log.warn("Could not take the engine lock in {}: {}", dir, e.getMessage());
+            return true; // cannot tell; do not stop the engine over it
+        }
     }
 
     private static boolean hasFlag(String[] args, String flag) {

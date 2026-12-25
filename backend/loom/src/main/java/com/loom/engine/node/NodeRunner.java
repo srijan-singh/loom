@@ -149,6 +149,8 @@ public class NodeRunner {
             if (future != null) {
                 future.cancel(true);
             }
+            // Let the worker save and remove its worktree before the session is wound up.
+            nodeExecutor.awaitSettled(sessionId, node.getId(), SETTLE_SECONDS);
             Thread.currentThread().interrupt();
             stateManager.setStatus(sessionId, node.getId(), AgentExecutionStatus.FAILED);
             broadcast(
@@ -200,14 +202,20 @@ public class NodeRunner {
             throws InterruptedException, ExecutionException, TimeoutException {
         long remainingNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
         long last = System.nanoTime();
+        boolean wasWorking = false;
         while (true) {
             try {
                 return future.get(POLL_MILLIS, TimeUnit.MILLISECONDS);
             } catch (TimeoutException poll) {
                 long now = System.nanoTime();
-                if (started.get() && !nodeExecutor.isAwaitingPermission(sessionId, node.getId())) {
+                boolean working =
+                        started.get() && !nodeExecutor.isAwaitingPermission(sessionId, node.getId());
+                // Charge an interval only if the node was working at both of its ends, so a
+                // permission wait that began or ended inside it is never billed.
+                if (working && wasWorking) {
                     remainingNanos -= now - last;
                 }
+                wasWorking = working;
                 last = now;
                 if (remainingNanos <= 0) {
                     throw poll;

@@ -781,6 +781,73 @@ class WorkflowEngineTest {
     }
 
     @Test
+    void timeOutBudgetIsNotChargedWhileTheNodeWaitsForAThread() throws Exception {
+        Session s = session("s-queue", "wf-queue");
+        when(sessionRepository.findById("s-queue")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-queue"))
+                .thenReturn(Optional.of(singleWorkerWorkflow("wf-queue")));
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenReturn("done");
+        ExecutorService busyPool = Executors.newSingleThreadExecutor();
+        // Occupy the only thread for longer than the 1s node timeout, so the node starts late.
+        busyPool.submit(
+                () -> {
+                    try {
+                        Thread.sleep(1800);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+        WorkflowEngine queuedEngine =
+                new WorkflowEngine(
+                        agentNodeExecutor,
+                        new StateManager(execRepo),
+                        graphResolver,
+                        sessionRepository,
+                        workflowRepository,
+                        execRepo,
+                        sseManager,
+                        syncExecutor,
+                        busyPool);
+        queuedEngine.nodeTimeoutOverride = 1L;
+
+        try {
+            queuedEngine.run("s-queue", "input");
+        } finally {
+            busyPool.shutdownNow();
+        }
+
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+    }
+
+    @Test
+    void timeOutBudgetIsNotChargedForIntervalsTouchingAPermissionWait() throws Exception {
+        Session s = session("s-flip", "wf-flip");
+        when(sessionRepository.findById("s-flip")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-flip"))
+                .thenReturn(Optional.of(singleWorkerWorkflow("wf-flip")));
+        // The node is asking for permission on every other check, so no interval is
+        // working at both of its ends.
+        java.util.concurrent.atomic.AtomicInteger checks =
+                new java.util.concurrent.atomic.AtomicInteger();
+        when(agentNodeExecutor.isAwaitingPermission(anyString(), anyString()))
+                .thenAnswer(inv -> checks.getAndIncrement() % 2 == 0);
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenAnswer(
+                        inv -> {
+                            Thread.sleep(2500); // far longer than the 1s node timeout
+                            return "done";
+                        });
+        engine.nodeTimeoutOverride = 1;
+
+        engine.run("s-flip", "input");
+
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+    }
+
+    @Test
     void cancelStopsRunningSessionAsFailedCancelled() throws Exception {
         Session s = session("s-cancel", "wf-cancel");
         when(sessionRepository.findById("s-cancel")).thenReturn(Optional.of(s));

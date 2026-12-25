@@ -195,6 +195,64 @@ class SessionWorkspacesTest {
     }
 
     @Test
+    void workerThatCommittedOnABranchOfItsOwnIsStillMerged() throws Exception {
+        workspaces.open("s1");
+        String dir = workspaces.createNodeWorktree("s1", "w1", "exec-w1");
+        git(Path.of(dir), "checkout", "-b", "feature");
+        Files.writeString(Path.of(dir).resolve("f.txt"), "committed\n");
+        git(Path.of(dir), "add", "-A");
+        git(Path.of(dir), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "work");
+        workspaces.removeNodeWorktree("s1", "w1", dir);
+
+        SessionWorkspaces.MergeReport report = workspaces.mergeWorkerWork("s1", Set.of("w1"));
+
+        assertThat(report.merged()).containsExactly("w1");
+        assertThat(Path.of(workspaces.directoryFor("s1")).resolve("f.txt")).exists();
+        workspaces.close("s1");
+    }
+
+    @Test
+    void sessionBranchIsKeptWhenAWorkerBranchReferencesItsCommits() throws Exception {
+        workspaces.open("s1");
+        Files.writeString(Path.of(workspaces.directoryFor("s1")).resolve("plan.txt"), "plan\n");
+        runWorker("w1", "one.txt", "1\n"); // the worker's branch now contains the plan commit
+
+        assertThat(workspaces.close("s1")).contains("loom/session-s1");
+        assertThat(git(repo, "show", "loom/session-s1:plan.txt")).isEqualTo("plan\n");
+    }
+
+    @Test
+    void commitsMadeOnADetachedHeadInTheSessionAreKept() throws Exception {
+        workspaces.open("s1");
+        Path dir = Path.of(workspaces.directoryFor("s1"));
+        git(dir, "checkout", "--detach");
+        Files.writeString(dir.resolve("stray.txt"), "stray\n");
+        git(dir, "add", "-A");
+        git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "stray");
+
+        Optional<String> branch = workspaces.close("s1");
+
+        assertThat(branch).hasValueSatisfying(b -> assertThat(b).startsWith("loom/session-s1-head-"));
+        assertThat(git(repo, "show", branch.get() + ":stray.txt")).isEqualTo("stray\n");
+    }
+
+    @Test
+    void anEarlierAttemptsWorkIsSavedButNotOfferedForMerging() throws Exception {
+        workspaces.open("s1");
+        String dir = workspaces.createNodeWorktree("s1", "w1", "exec-w1");
+        Files.writeString(Path.of(dir).resolve("old.txt"), "old\n");
+
+        workspaces.removeEarlierAttempt(dir);
+
+        assertThat(Files.exists(Path.of(dir))).isFalse();
+        assertThat(git(repo, "branch", "--list", "loom/exec-w1-*")).isNotBlank();
+        SessionWorkspaces.MergeReport report = workspaces.mergeWorkerWork("s1", Set.of("w1"));
+        assertThat(report.merged()).isEmpty();
+        assertThat(report.notMerged()).isEmpty();
+        workspaces.close("s1");
+    }
+
+    @Test
     void nextBatchBuildsOnTheMergedWork() throws Exception {
         workspaces.open("s1");
         runWorker("w1", "one.txt", "1\n");

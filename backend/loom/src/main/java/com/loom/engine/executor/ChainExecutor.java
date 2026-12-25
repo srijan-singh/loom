@@ -33,6 +33,7 @@ import com.loom.domain.NodeType;
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
 import com.loom.domain.WorkflowNode;
+import com.loom.engine.SessionRuns;
 import com.loom.engine.StateManager;
 import com.loom.engine.graph.ExecutionPlan;
 import com.loom.engine.node.NodeResult;
@@ -49,17 +50,20 @@ public class ChainExecutor {
     private final NodeRunner nodeRunner;
     private final SessionRepository sessionRepository;
     private final SSEManager sseManager;
+    private final SessionRuns runs;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public ChainExecutor(
             StateManager stateManager,
             NodeRunner nodeRunner,
             SessionRepository sessionRepository,
-            SSEManager sseManager) {
+            SSEManager sseManager,
+            SessionRuns runs) {
         this.stateManager = stateManager;
         this.nodeRunner = nodeRunner;
         this.sessionRepository = sessionRepository;
         this.sseManager = sseManager;
+        this.runs = runs;
     }
 
     public void run(
@@ -158,8 +162,9 @@ public class ChainExecutor {
             propagateWaiting(sessionId, nodeId, plan, result.status());
         }
 
-        // Clears the flag, so the final writes below are not themselves interrupted.
-        boolean cancelled = Thread.interrupted();
+        // The outcome is decided here: a cancel accepted before this point is reflected in it, one
+        // after it is refused. Also clears the interrupt flag for the final writes below.
+        boolean cancelled = runs.settle(sessionId);
         Optional<String> branch = nodeRunner.endSession(sessionId);
 
         // Compute terminal status

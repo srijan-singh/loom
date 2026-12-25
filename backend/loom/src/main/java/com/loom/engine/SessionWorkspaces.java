@@ -64,12 +64,18 @@ public class SessionWorkspaces {
         /** Worker node id → branch holding its work, in the order the workers ended. */
         final Map<String, String> workerBranches = new LinkedHashMap<>();
 
+        /** Worker node id → worktree kept because its work could not be saved. */
+        final Map<String, String> unsaved = new LinkedHashMap<>();
+
         Workspace(WorktreeManager.SessionWorktree tree) {
             this.tree = tree;
         }
     }
 
     private final ConcurrentHashMap<String, Workspace> open = new ConcurrentHashMap<>();
+
+    /** Node worktree path → the commit it was created at. */
+    private final ConcurrentHashMap<String, String> nodeBases = new ConcurrentHashMap<>();
     private volatile WorktreeManager manager;
     private volatile String repoRoot;
 
@@ -132,14 +138,18 @@ public class SessionWorkspaces {
         }
         Workspace ws = open.get(sessionId);
         try {
+            String path;
             if (ws == null) {
-                return m.create(nodeId, executionId, repo);
+                path = m.create(nodeId, executionId, repo);
+            } else {
+                // Branch from what the session has so far, including edits not yet committed.
+                synchronized (ws) {
+                    m.commitAll(ws.tree.path(), "Loom: state before " + nodeId);
+                    path = m.create(nodeId, executionId, ws.tree.path());
+                }
             }
-            // Branch from what the session has so far, including edits not yet committed.
-            synchronized (ws) {
-                m.commitAll(ws.tree.path(), "Loom: state before " + nodeId);
-                return m.create(nodeId, executionId, ws.tree.path());
-            }
+            nodeBases.put(path, m.head(path));
+            return path;
         } catch (WorktreeManager.WorktreeException e) {
             throw new IllegalStateException(
                     "could not create a worktree for node " + nodeId + ": " + e.getMessage(), e);
@@ -151,18 +161,31 @@ public class SessionWorkspaces {
      * the work cannot be saved. The branch is remembered for {@link #mergeWorkerWork}.
      */
     public void removeNodeWorktree(String sessionId, String nodeId, String worktreePath) {
+        retire(sessionId, nodeId, worktreePath);
+    }
+
+    /**
+     * Saves and removes a node worktree left by an earlier attempt of a node that is running
+     * again. Its branch is kept for the user but is not offered for merging: the new attempt's
+     * work supersedes it.
+     */
+    public void removeEarlierAttempt(String worktreePath) {
+        retire(null, null, worktreePath);
+    }
+
+    private void retire(String sessionId, String nodeId, String worktreePath) {
         WorktreeManager m = manager;
         if (m == null) {
             return;
         }
         // A timed-out node is interrupted; git must still be able to save its work.
         boolean interrupted = Thread.interrupted();
+        Workspace ws = sessionId == null ? null : open.get(sessionId);
         try {
-            Optional<String> branch = m.preserve(worktreePath);
+            Optional<String> branch = m.preserve(worktreePath, nodeBases.get(worktreePath));
             branch.ifPresent(
                     b -> {
-                        log.info("Work from node {} kept on branch {}", nodeId, b);
-                        Workspace ws = open.get(sessionId);
+                        log.info("Work from {} kept on branch {}", worktreePath, b);
                         if (ws != null) {
                             synchronized (ws) {
                                 ws.workerBranches.put(nodeId, b);
@@ -172,11 +195,17 @@ public class SessionWorkspaces {
             if (!m.cleanup(worktreePath)) {
                 log.error("Worktree {} could not be removed and is kept", worktreePath);
             }
+            nodeBases.remove(worktreePath);
         } catch (WorktreeManager.WorktreeException e) {
             log.error(
                     "Could not preserve work in {}; keeping the worktree for recovery: {}",
                     worktreePath,
                     e.getMessage());
+            if (ws != null) {
+                synchronized (ws) {
+                    ws.unsaved.put(nodeId, worktreePath);
+                }
+            }
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
@@ -202,6 +231,13 @@ public class SessionWorkspaces {
             synchronized (ws) {
                 Map<String, String> branches = new LinkedHashMap<>(ws.workerBranches);
                 ws.workerBranches.clear();
+                ws.unsaved.forEach(
+                        (node, path) ->
+                                notMerged.put(
+                                        node,
+                                        "its work could not be saved; the worktree is kept at "
+                                                + path));
+                ws.unsaved.clear();
                 try {
                     m.commitAll(ws.tree.path(), "Loom: state before merging workers");
                     for (Map.Entry<String, String> e : branches.entrySet()) {
@@ -258,7 +294,8 @@ public class SessionWorkspaces {
                     sessionId,
                     ws.tree.path(),
                     e.getMessage());
-            return Optional.of(ws.tree.branch());
+            // The worktree is kept as it is; startup recovery settles it and finds the branch.
+            return Optional.empty();
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();

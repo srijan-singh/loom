@@ -82,7 +82,9 @@ public class WorkflowEngine {
     private final Set<String> activeSessions = ConcurrentHashMap.newKeySet();
 
     /** The thread running each active session, so it can be cancelled. */
-    private final Map<String, Thread> runThreads = new ConcurrentHashMap<>();
+    private final SessionRuns runs = new SessionRuns();
+
+    private final NodeRunner nodeRunner;
 
     /** Thread pool for async session execution. */
     private final ExecutorService executor;
@@ -145,8 +147,9 @@ public class WorkflowEngine {
 
         NodeRunner nodeRunner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
+        this.nodeRunner = nodeRunner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
+                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
                         stateManager,
@@ -154,7 +157,8 @@ public class WorkflowEngine {
                         workerExecutor,
                         knowledgeRepository,
                         sessionRepository,
-                        sseManager);
+                        sseManager,
+                        runs);
     }
 
     // ── constructor for testing: accepts pre-built executors ─────────────────
@@ -191,11 +195,12 @@ public class WorkflowEngine {
 
         NodeRunner nodeRunner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
+        this.nodeRunner = nodeRunner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
+                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
-                        stateManager, nodeRunner, executor, null, sessionRepository, sseManager);
+                        stateManager, nodeRunner, executor, null, sessionRepository, sseManager, runs);
     }
 
     /**
@@ -222,8 +227,9 @@ public class WorkflowEngine {
 
         NodeRunner nodeRunner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
+        this.nodeRunner = nodeRunner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
+                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
                         stateManager,
@@ -231,7 +237,8 @@ public class WorkflowEngine {
                         workerExecutor,
                         knowledgeRepository,
                         sessionRepository,
-                        sseManager);
+                        sseManager,
+                        runs);
     }
 
     /**
@@ -294,10 +301,15 @@ public class WorkflowEngine {
 
         // 4. Branch on plan type
         long timeoutSeconds = nodeTimeoutSeconds();
-        if (plan instanceof SupervisorExecutionPlan sup) {
-            supervisorExecutor.run(session, sup, inputContext, timeoutSeconds);
-        } else {
-            chainExecutor.run(session, plan, inputContext, timeoutSeconds);
+        try {
+            if (plan instanceof SupervisorExecutionPlan sup) {
+                supervisorExecutor.run(session, sup, inputContext, timeoutSeconds);
+            } else {
+                chainExecutor.run(session, plan, inputContext, timeoutSeconds);
+            }
+        } finally {
+            // Normally the executor already closed it; if it died, the worktree is not left open.
+            nodeRunner.endSession(sessionId);
         }
     }
 
@@ -314,14 +326,25 @@ public class WorkflowEngine {
                     sessionId);
             return false;
         }
+        // Only a session that has not run yet may start; checked after the claim above, so two
+        // concurrent requests cannot both pass it.
+        Optional<Session> current = sessionRepository.findById(sessionId);
+        if (current.isPresent() && current.get().getStatus() != SessionStatus.CREATED) {
+            activeSessions.remove(sessionId);
+            log.info(
+                    "WorkflowEngine: session {} is {}, not starting it again",
+                    sessionId,
+                    current.get().getStatus());
+            return false;
+        }
         try {
             executor.submit(
                     () -> {
-                        runThreads.put(sessionId, Thread.currentThread());
+                        runs.start(sessionId);
                         try {
                             run(sessionId, inputContext);
                         } finally {
-                            runThreads.remove(sessionId);
+                            runs.end(sessionId);
                             activeSessions.remove(sessionId);
                         }
                     });
@@ -341,12 +364,7 @@ public class WorkflowEngine {
      *     false} if it is not running (including still waiting for a free thread)
      */
     public boolean cancel(String sessionId) {
-        Thread thread = runThreads.get(sessionId);
-        if (thread == null) {
-            return false;
-        }
-        thread.interrupt();
-        return true;
+        return runs.cancel(sessionId);
     }
 
     /** Returns true if the session is currently executing. */

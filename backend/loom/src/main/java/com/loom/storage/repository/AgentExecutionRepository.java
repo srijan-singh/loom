@@ -92,13 +92,14 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
     }
 
     public void save(AgentExecution exec) {
+        String agentId = existing("agent_definitions", exec.getAgentDefinitionId());
         db().update(
                         SAVE,
                         ps -> {
                             ps.setString(1, exec.getId());
                             ps.setString(2, exec.getSessionId());
                             ps.setString(3, exec.getNodeId());
-                            ps.setString(4, exec.getAgentDefinitionId());
+                            ps.setString(4, agentId);
                             ps.setString(
                                     5, exec.getStatus() != null ? exec.getStatus().name() : null);
                             ps.setString(6, exec.getInputContext());

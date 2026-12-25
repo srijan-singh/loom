@@ -345,7 +345,7 @@ public class AgentNodeExecutor {
             // and refuse the retry until the work is dealt with. Startup recovery retries it too.
             String kept = execution.getWorktreePath();
             if (kept != null && workspaces.worktreeExists(kept)) {
-                workspaces.removeNodeWorktree(session.getId(), node.getId(), kept);
+                workspaces.removeEarlierAttempt(kept);
                 if (workspaces.worktreeExists(kept)) {
                     throw new IllegalStateException(
                             """

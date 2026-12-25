@@ -118,8 +118,21 @@ class EngineProcessService {
     // A Finder-launched app's working directory is `/`, so the engine's
     // default `./loom.db` is unwritable. Keep its state under ~/.loom, which
     // is also where the engine puts worker worktrees.
-    final loomDir = Directory('${Platform.environment['HOME']}/.loom')
-      ..createSync(recursive: true);
+    final home =
+        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    if (home == null) {
+      throw StateError('Cannot find the home directory (HOME / USERPROFILE).');
+    }
+    final loomDir = Directory('$home/.loom')..createSync(recursive: true);
+    final dbPath =
+        Platform.environment['LOOM_DB_PATH'] ?? '${loomDir.path}/loom.db';
+    // Earlier versions kept the database in the launch directory.
+    final oldDb = File('${Directory.current.path}/loom.db');
+    if (!Platform.environment.containsKey('LOOM_DB_PATH') &&
+        !File(dbPath).existsSync() &&
+        oldDb.existsSync()) {
+      oldDb.copySync(dbPath);
+    }
     // A fixed port would collide with a second instance; the engine announces
     // whichever port it was given. An explicit LOOM_PORT is left alone.
     final port = Platform.environment.containsKey('LOOM_PORT')
@@ -137,8 +150,12 @@ class EngineProcessService {
       environment: {
         'PATH': ?loginPath,
         'LOOM_PORT': ?port?.toString(),
-        'LOOM_DB_PATH': '${loomDir.path}/loom.db',
-        'LOOM_REPO_ROOT': ?repoRoot,
+        'LOOM_DB_PATH': dbPath,
+        // The engine now starts in ~/.loom, so the launch directory it used to
+        // fall back on has to be passed on explicitly.
+        'LOOM_REPO_ROOT': repoRoot ??
+            Platform.environment['LOOM_REPO_ROOT'] ??
+            Directory.current.path,
       },
     );
 

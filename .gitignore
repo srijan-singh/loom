@@ -36,3 +36,6 @@ bin/
 ### AI criven dev
 /.ai-driven-dev
 /spec
+
+### Bundled engine JAR (copied from backend/loom/build/libs at build time)
+frontend/macos/Runner/Resources/loom-engine.jar

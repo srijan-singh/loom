@@ -40,7 +40,9 @@ Future<void> main() async {
   // Only an agent that passed the onboarding test is launched at startup; a
   // saved but untested (or rejected) candidate is not.
   final agent = storage.isAgentSetupComplete() ? storage.loadAgentConfig() : null;
-  engine.start(_resolveJarPath(), agent: agent).catchError((e) {
+  engine
+      .start(_resolveJarPath(), agent: agent, repoRoot: storage.loadRepoRoot())
+      .catchError((e) {
     // start() failed (JAR not found, Java not installed, port never announced).
     // Record the error so engineStateProvider can emit EngineState.unreachable
     // instead of remaining in starting indefinitely.

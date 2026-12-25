@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class StorageService {
   static const _keyOnboardingDone = 'loom_onboarding_done';
   static const _keyAgent = 'loom_agent';
+  static const _keyRepoRoot = 'loom_repo_root';
   // Legacy pair written before the combined value; read only as a fallback.
   static const _keyLegacyAgentType = 'loom_agent_type';
   static const _keyLegacyAgentPath = 'loom_agent_path';
@@ -69,4 +70,13 @@ class StorageService {
     return _prefs.setString(
         _keyAgent, jsonEncode({'type': config.type, 'path': config.path}));
   }
+
+  // ---------------------------------------------------------------------------
+  // Selected git repository (non-sensitive)
+  // ---------------------------------------------------------------------------
+
+  /// The repository agent nodes work in, or `null` if none was chosen.
+  String? loadRepoRoot() => _prefs.getString(_keyRepoRoot);
+
+  Future<bool> saveRepoRoot(String path) => _prefs.setString(_keyRepoRoot, path);
 }

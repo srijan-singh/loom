@@ -24,6 +24,9 @@ class Session {
   final int? completedAt;
   final int? agentCount;
 
+  /// Git branch holding the work the session's agents did, if any.
+  final String? branch;
+
   const Session({
     required this.id,
     required this.workspaceId,
@@ -32,6 +35,7 @@ class Session {
     required this.startedAt,
     this.completedAt,
     this.agentCount,
+    this.branch,
   });
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
@@ -46,5 +50,6 @@ class Session {
     agentCount: json['agentCount'] != null
         ? (json['agentCount'] as num).toInt()
         : null,
+    branch: json['branch'] as String?,
   );
 }

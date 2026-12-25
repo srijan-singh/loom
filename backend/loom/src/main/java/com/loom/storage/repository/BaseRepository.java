@@ -83,6 +83,16 @@ abstract class BaseRepository<T> {
         db.update(deleteSql, ps -> ps.setString(1, id));
     }
 
+    /**
+     * Deletes the row after first running {@code beforeSql} (each with {@code id} as its only
+     * parameter), all in one transaction. For rows that other tables reference.
+     */
+    protected final void deleteAfter(String id, String... beforeSql) {
+        String[] all = java.util.Arrays.copyOf(beforeSql, beforeSql.length + 1);
+        all[beforeSql.length] = deleteSql;
+        db.updateAllWithId(id, all);
+    }
+
     /** Exposes {@link DatabaseManager} to subclasses for {@code save()} and custom queries. */
     protected DatabaseManager db() {
         return db;

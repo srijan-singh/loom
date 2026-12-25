@@ -21,8 +21,10 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -81,16 +83,31 @@ public class ChainExecutor {
         // Broadcast session as started
         broadcast(sessionId, EventType.SESSION_STARTED, Map.of());
 
-        // Track context and activation
-        Map<String, String> nodeContextMap = new HashMap<>();
+        // The session works on a branch of its own, never in the user's checkout.
+        try {
+            nodeRunner.beginSession(sessionId);
+        } catch (IllegalStateException e) {
+            session.setStatus(SessionStatus.FAILED);
+            session.setCompletedAt(System.currentTimeMillis());
+            sessionRepository.save(session);
+            broadcast(sessionId, EventType.SESSION_FAILED, Map.of("error", e.getMessage()));
+            return;
+        }
+
+        // Track context and activation. A node reached from several predecessors (a join) gets
+        // all their outputs, not just the last one.
+        Map<String, Map<String, String>> nodeInputs = new HashMap<>();
         WorkflowNode startNode = plan.getOrderedNodes().get(0);
-        nodeContextMap.put(startNode.getId(), inputContext);
+        addInput(nodeInputs, startNode.getId(), startNode, inputContext);
 
         Set<String> activatedNodes = new HashSet<>();
         activatedNodes.add(startNode.getId());
 
         // Execute nodes in topological order
         for (WorkflowNode node : plan.getOrderedNodes()) {
+            if (Thread.currentThread().isInterrupted()) {
+                break; // cancelled: start nothing further
+            }
             NodeType nodeType = node.getNodeType();
             final String nodeId = node.getId();
 
@@ -102,7 +119,7 @@ public class ChainExecutor {
                                 sessionId, nodeId, plan, AgentExecutionStatus.COMPLETED);
                 for (WorkflowNode nextNode : nextNodes) {
                     activatedNodes.add(nextNode.getId());
-                    nodeContextMap.put(nextNode.getId(), inputContext);
+                    addInput(nodeInputs, nextNode.getId(), node, inputContext);
                 }
                 propagateWaiting(sessionId, nodeId, plan, AgentExecutionStatus.COMPLETED);
                 continue;
@@ -122,7 +139,7 @@ public class ChainExecutor {
                 continue;
             }
 
-            String ctx = nodeContextMap.getOrDefault(nodeId, inputContext);
+            String ctx = joinInputs(nodeInputs.get(nodeId), inputContext);
 
             // Delegate single-node execution to NodeRunner
             NodeResult result = nodeRunner.run(sessionId, node, ctx, timeoutSeconds);
@@ -132,12 +149,18 @@ public class ChainExecutor {
 
             for (WorkflowNode nextNode : nextNodes) {
                 activatedNodes.add(nextNode.getId());
-                nodeContextMap.put(
+                addInput(
+                        nodeInputs,
                         nextNode.getId(),
+                        node,
                         result.isSuccess() && result.output() != null ? result.output() : ctx);
             }
             propagateWaiting(sessionId, nodeId, plan, result.status());
         }
+
+        // Clears the flag, so the final writes below are not themselves interrupted.
+        boolean cancelled = Thread.interrupted();
+        Optional<String> branch = nodeRunner.endSession(sessionId);
 
         // Compute terminal status
         long completedCount =
@@ -168,7 +191,9 @@ public class ChainExecutor {
                         .count();
 
         SessionStatus terminalStatus;
-        if (failedCount == 0) {
+        if (cancelled) {
+            terminalStatus = SessionStatus.FAILED;
+        } else if (failedCount == 0) {
             terminalStatus = SessionStatus.COMPLETED;
         } else if (completedCount == 0) {
             terminalStatus = SessionStatus.FAILED;
@@ -178,6 +203,7 @@ public class ChainExecutor {
 
         session.setStatus(terminalStatus);
         session.setCompletedAt(System.currentTimeMillis());
+        session.setBranch(branch.orElse(null));
         sessionRepository.save(session);
 
         EventType terminalEvent =
@@ -185,7 +211,39 @@ public class ChainExecutor {
                         ? EventType.SESSION_COMPLETED
                         : EventType.SESSION_FAILED;
 
-        broadcast(sessionId, terminalEvent, Map.of());
+        Map<String, Object> terminalData = new HashMap<>();
+        if (cancelled) {
+            terminalData.put("error", "cancelled");
+        }
+        branch.ifPresent(b -> terminalData.put("branch", b));
+        broadcast(sessionId, terminalEvent, terminalData);
+    }
+
+    private static void addInput(
+            Map<String, Map<String, String>> nodeInputs,
+            String toNodeId,
+            WorkflowNode from,
+            String text) {
+        String name =
+                from.getLabel() != null && !from.getLabel().isBlank()
+                        ? from.getLabel() + " (" + from.getId() + ")"
+                        : from.getId();
+        nodeInputs.computeIfAbsent(toNodeId, id -> new LinkedHashMap<>()).put(name, text);
+    }
+
+    /** One predecessor's output is passed on as is; several are labelled by their node. */
+    private static String joinInputs(Map<String, String> inputs, String fallback) {
+        if (inputs == null || inputs.isEmpty()) {
+            return fallback;
+        }
+        if (inputs.size() == 1) {
+            return inputs.values().iterator().next();
+        }
+        StringBuilder sb = new StringBuilder();
+        inputs.forEach(
+                (from, text) ->
+                        sb.append("## Output of ").append(from).append("\n").append(text).append("\n\n"));
+        return sb.toString().strip();
     }
 
     private void propagateWaiting(

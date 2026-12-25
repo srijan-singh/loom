@@ -186,8 +186,10 @@ com.loom
  │    ├── WorkflowAssembler.java  → Builds workflow JSON from template
  │    └── conditions
  │
- ├── engine/WorktreeManager.java  → Per-node git worktree isolation for parallel SUPERVISOR
- │                                  worker nodes; create/cleanup/find via ProcessBuilder
+ ├── engine/WorktreeManager.java  → git worktree operations via ProcessBuilder (create, commit,
+ │                                  merge, preserve, remove)
+ ├── engine/SessionWorkspaces.java → One worktree + branch per session; parallel workers branch
+ │                                  from it and are merged back after each batch
  │
  ├── domain
  │    ├── AgentDefinition.java

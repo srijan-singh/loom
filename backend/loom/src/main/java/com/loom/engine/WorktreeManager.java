@@ -26,13 +26,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Manages per-node git worktrees that provide filesystem isolation for parallel SUPERVISOR worker
- * nodes. Each node attempt gets its own worktree so it can write files without interfering with
- * sibling nodes running concurrently, and a worktree kept after a failed attempt never blocks the
- * next one.
+ * Manages git worktrees. Each session gets one on its own branch, so the user's checkout is never
+ * edited. Parallel SUPERVISOR worker nodes get a further worktree each, branched from the session's,
+ * so they can write files without interfering with siblings; a worktree kept after a failed
+ * attempt never blocks the next one.
  *
- * <p>Worktrees are only created for SUPERVISOR worker nodes running in parallel; sequential chain
- * nodes share the main working directory and do not need worktrees.
+ * <p>Sequential nodes work directly in the session's worktree.
  *
  * <p>Worktree root: {@code
  * <applicationSupportDir>/loom/worktrees/<executionId>-<nodeId>-<attempt>/}. After creation a
@@ -114,6 +113,159 @@ public class WorktreeManager {
         return worktreePath.toString();
     }
 
+    /** A session's own worktree, on its own branch, that the session's nodes work in. */
+    public record SessionWorktree(String path, String branch) {}
+
+    /**
+     * Creates the session's worktree on a new branch {@code loom/session-<sessionId>} cut from the
+     * repository's current HEAD. The user's checkout is never touched; the session's result is the
+     * branch.
+     */
+    public SessionWorktree createSession(String sessionId, String repoPath)
+            throws WorktreeException {
+        Path path = worktreeRoot.resolve("session-" + sessionId);
+        String branch = "loom/session-" + sessionId;
+        try {
+            Files.createDirectories(worktreeRoot);
+        } catch (IOException e) {
+            throw new WorktreeException(
+                    "Failed to create worktree root directory: " + worktreeRoot, e);
+        }
+        git(Paths.get(repoPath), "worktree", "add", "-b", branch, path.toString(), "HEAD");
+        log.info("WorktreeManager: created session worktree {} on branch {}", path, branch);
+        return new SessionWorktree(path.toString(), branch);
+    }
+
+    /**
+     * Commits everything in the worktree (including untracked files) to its current branch.
+     *
+     * @return {@code true} if a commit was made, {@code false} if there was nothing to commit
+     */
+    public boolean commitAll(String worktreePath, String message) throws WorktreeException {
+        Path dir = owned(worktreePath);
+        if (git(dir, "status", "--porcelain", "--untracked-files=all").isBlank()) {
+            return false;
+        }
+        commit(dir, message);
+        return true;
+    }
+
+    /**
+     * Merges {@code branch} into the branch checked out in the worktree. A merge that cannot be
+     * completed (conflicts) is aborted and leaves the worktree as it was.
+     *
+     * @return {@code true} if merged, {@code false} if it was aborted
+     */
+    public boolean merge(String worktreePath, String branch) throws WorktreeException {
+        Path dir = owned(worktreePath);
+        try {
+            git(
+                    dir,
+                    "-c",
+                    "user.name=Loom",
+                    "-c",
+                    "user.email=loom@localhost",
+                    "merge",
+                    "--no-ff",
+                    "--no-verify",
+                    "-m",
+                    "Loom: merge " + branch,
+                    branch);
+            return true;
+        } catch (WorktreeException e) {
+            log.warn("WorktreeManager: merging {} failed, aborting: {}", branch, e.getMessage());
+            try {
+                git(dir, "merge", "--abort");
+            } catch (WorktreeException ignored) {
+                // nothing to abort: the merge never started
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Ends a session's worktree: commits what is left, removes the directory and, when the session
+     * changed nothing, its branch too.
+     *
+     * @return the branch holding the session's work, or empty when there is none
+     */
+    public Optional<String> finishSession(SessionWorktree session) throws WorktreeException {
+        Path dir = owned(session.path());
+        commit(dir, "Loom: final state of " + session.branch(), true);
+        Path repo = mainWorktree(dir);
+        if (!cleanup(session.path())) {
+            return Optional.of(session.branch()); // kept with its work; details were logged
+        }
+        return keepBranchIfItHoldsWork(repo, session.branch());
+    }
+
+    /**
+     * Settles a session worktree an earlier engine process left behind (it crashed or was stopped
+     * mid-session): whatever its agents had written is committed to the session's branch and the
+     * directory is removed.
+     *
+     * @return the branch holding the session's work, or empty when there was no worktree or the
+     *     session had changed nothing
+     */
+    public Optional<String> recoverSession(String sessionId) throws WorktreeException {
+        Path dir = worktreeRoot.resolve("session-" + sessionId);
+        if (!Files.isDirectory(dir)) {
+            return Optional.empty();
+        }
+        String branch = "loom/session-" + sessionId;
+        commit(dir, "Loom: state of " + branch + " when the engine stopped", true);
+        Path repo = mainWorktree(dir);
+        if (!cleanup(dir.toString())) {
+            return Optional.of(branch);
+        }
+        return keepBranchIfItHoldsWork(repo, branch);
+    }
+
+    /** Deletes the branch when it has no commit that no other branch, tag or HEAD has. */
+    private Optional<String> keepBranchIfItHoldsWork(Path repo, String branch)
+            throws WorktreeException {
+        String unique =
+                git(
+                                repo,
+                                "rev-list",
+                                "--count",
+                                branch,
+                                "--not",
+                                "--exclude=" + branch,
+                                "--branches",
+                                "--tags",
+                                "--remotes",
+                                "HEAD")
+                        .strip();
+        if ("0".equals(unique)) {
+            git(repo, "branch", "-D", branch);
+            return Optional.empty();
+        }
+        return Optional.of(branch);
+    }
+
+    private static void commit(Path dir, String message) throws WorktreeException {
+        commit(dir, message, false);
+    }
+
+    private static void commit(Path dir, String message, boolean onlyIfDirty)
+            throws WorktreeException {
+        if (onlyIfDirty && git(dir, "status", "--porcelain", "--untracked-files=all").isBlank()) {
+            return;
+        }
+        git(dir, "add", "-A");
+        git(
+                dir,
+                "-c",
+                "user.name=Loom",
+                "-c",
+                "user.email=loom@localhost",
+                "commit",
+                "--no-verify",
+                "-m",
+                message);
+    }
+
     /**
      * Saves the worktree's work onto a branch ({@code loom/<worktree name>-<time>}) so that
      * removing the worktree does not discard it: uncommitted and untracked changes are committed
@@ -149,17 +301,7 @@ public class WorktreeManager {
         String branch = "loom/" + name + "-" + System.currentTimeMillis();
         git(dir, "checkout", "-b", branch);
         if (dirty) {
-            git(dir, "add", "-A");
-            git(
-                    dir,
-                    "-c",
-                    "user.name=Loom",
-                    "-c",
-                    "user.email=loom@localhost",
-                    "commit",
-                    "--no-verify",
-                    "-m",
-                    "Loom: work from " + name);
+            commit(dir, "Loom: work from " + name);
         }
         log.info("WorktreeManager: preserved work from {} on branch {}", dir, branch);
         return Optional.of(branch);

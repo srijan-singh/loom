@@ -30,6 +30,9 @@ public class Session {
     private long startedAt;
     private Long completedAt;
 
+    /** Git branch holding the work the session's agents did; {@code null} when there is none. */
+    private String branch;
+
     public Session() {
         this.id = UUID.randomUUID().toString();
     }

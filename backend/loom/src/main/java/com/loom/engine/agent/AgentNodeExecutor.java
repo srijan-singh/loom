@@ -18,9 +18,13 @@ package com.loom.engine.agent;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +38,7 @@ import com.loom.domain.AgentExecutionStatus;
 import com.loom.domain.Session;
 import com.loom.domain.WorkflowNode;
 import com.loom.domain.WorkspaceKnowledge;
+import com.loom.engine.SessionWorkspaces;
 import com.loom.engine.WorktreeManager;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
@@ -58,6 +63,9 @@ import com.loom.transport.SSEManager;
 @Slf4j
 public class AgentNodeExecutor {
 
+    /** Most characters of workspace knowledge put in one prompt; the newest entries win. */
+    private static final int MAX_KNOWLEDGE_CHARS = 50_000;
+
     private final AgentBackend backend;
     private final SSEManager sseManager;
     private final WorkspaceKnowledgeRepository knowledgeRepository;
@@ -68,20 +76,14 @@ public class AgentNodeExecutor {
     private final EventTranslator eventTranslator = new EventTranslator();
     private final ObjectMapper mapper = new ObjectMapper();
 
-    /** Creates per-node worktrees for parallel nodes; {@code null} disables isolation. */
-    private volatile WorktreeManager worktreeManager;
+    /** Where sessions and their parallel nodes work on disk. */
+    private final SessionWorkspaces workspaces = new SessionWorkspaces();
 
     /**
      * Reports why the agent cannot take work yet ({@code null} when it can); {@code null} disables
      * the check. Lets the connection's verification decide before any node runs.
      */
     private volatile Supplier<String> readiness;
-
-    /**
-     * Validated git repository worker worktrees are created from and agents work in; {@code null}
-     * when none was selected, which makes isolated nodes fail rather than guess a directory.
-     */
-    private volatile String repoRoot;
 
     /**
      * One run of a node. Whoever first moves it out of {@code RUNNING} owns the node's terminal
@@ -120,6 +122,9 @@ public class AgentNodeExecutor {
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
 
+    /** "{sessionId}::{nodeId}" → number of permission requests the user has not answered yet. */
+    private final ConcurrentHashMap<String, Integer> pendingPermissions = new ConcurrentHashMap<>();
+
     /**
      * @param backend the coding-agent backend, or {@code null} when none is configured; nodes then
      *     fail with a descriptive error
@@ -141,21 +146,49 @@ public class AgentNodeExecutor {
     }
 
     /**
-     * Gives parallel nodes their own git worktree. Optional; without it every node shares the
-     * agent's default working directory.
+     * Gives each session, and each parallel node, its own git worktree. Optional; without it
+     * sessions have no worktree and parallel nodes are refused.
      */
     public AgentNodeExecutor withWorktreeManager(WorktreeManager manager) {
-        this.worktreeManager = manager;
+        workspaces.setManager(manager);
         return this;
     }
 
     /**
-     * Sets the git repository root that isolated worktrees branch from and that agents work in.
-     * Callers validate it (see {@link WorktreeManager#resolveRepoRoot}).
+     * Sets the git repository root that worktrees branch from and that agents work in. Callers
+     * validate it (see {@link WorktreeManager#resolveRepoRoot}). {@code null} when none was
+     * selected, which makes nodes fail rather than guess a directory.
      */
     public AgentNodeExecutor withRepoRoot(String root) {
-        this.repoRoot = root;
+        workspaces.setRepoRoot(root);
         return this;
+    }
+
+    /**
+     * Opens the session's own worktree, on a branch of its own, for its nodes to work in. Does
+     * nothing without a repository.
+     *
+     * @throws IllegalStateException if the worktree cannot be created
+     */
+    public void beginSession(String sessionId) {
+        workspaces.open(sessionId);
+    }
+
+    /**
+     * Merges the work of parallel nodes that ended since the last call into the session's branch.
+     * Only nodes in {@code completed} are merged.
+     */
+    public SessionWorkspaces.MergeReport mergeWorkerWork(String sessionId, Set<String> completed) {
+        return workspaces.mergeWorkerWork(sessionId, completed);
+    }
+
+    /**
+     * Closes the session's worktree. The work stays on the session's branch.
+     *
+     * @return that branch, or empty when the session changed nothing (or none was open)
+     */
+    public Optional<String> endSession(String sessionId) {
+        return workspaces.close(sessionId);
     }
 
     /**
@@ -235,6 +268,14 @@ public class AgentNodeExecutor {
     }
 
     /**
+     * Whether the node is blocked on a permission request the user has not answered yet. Its time
+     * budget does not run meanwhile: the wait is the user's, not the agent's.
+     */
+    public boolean isAwaitingPermission(String sessionId, String nodeId) {
+        return pendingPermissions.containsKey(key(sessionId, nodeId));
+    }
+
+    /**
      * Aborts the backend session currently running for this node, if any. Safe to call from any
      * thread; never throws.
      *
@@ -303,10 +344,9 @@ public class AgentNodeExecutor {
             // Save its work (and remove it) first; if that is not possible, keep the row naming it
             // and refuse the retry until the work is dealt with. Startup recovery retries it too.
             String kept = execution.getWorktreePath();
-            WorktreeManager manager = worktreeManager;
-            if (kept != null && manager != null && manager.exists(kept)) {
-                removeWorktree(node, kept);
-                if (manager.exists(kept)) {
+            if (kept != null && workspaces.worktreeExists(kept)) {
+                workspaces.removeNodeWorktree(session.getId(), node.getId(), kept);
+                if (workspaces.worktreeExists(kept)) {
                     throw new IllegalStateException(
                             """
                             worktree %s from an earlier attempt of node %s still holds work \
@@ -338,7 +378,11 @@ public class AgentNodeExecutor {
             AgentExecution execution,
             String inputContext,
             boolean isolated) {
-        String worktreePath = isolated ? createWorktree(node, execution) : null;
+        String worktreePath =
+                isolated
+                        ? workspaces.createNodeWorktree(
+                                session.getId(), node.getId(), execution.getId())
+                        : null;
         try {
             if (worktreePath != null) {
                 // Recorded before anything else happens, so startup recovery can find the
@@ -349,58 +393,8 @@ public class AgentNodeExecutor {
             return promptIn(session, node, agent, execution, inputContext, worktreePath);
         } finally {
             if (worktreePath != null) {
-                removeWorktree(node, worktreePath);
+                workspaces.removeNodeWorktree(session.getId(), node.getId(), worktreePath);
             }
-        }
-    }
-
-    /** Removes the worktree once its work is saved on a branch; keeps it if saving fails. */
-    private void removeWorktree(WorkflowNode node, String worktreePath) {
-        // A timed-out node is interrupted; git must still be able to save its work.
-        boolean interrupted = Thread.interrupted();
-        try {
-            worktreeManager
-                    .preserve(worktreePath)
-                    .ifPresent(
-                            branch ->
-                                    log.info(
-                                            "Work from node {} kept on branch {}",
-                                            node.getId(),
-                                            branch));
-            if (!worktreeManager.cleanup(worktreePath)) {
-                log.error("Worktree {} could not be removed and is kept", worktreePath);
-            }
-        } catch (WorktreeManager.WorktreeException e) {
-            log.error(
-                    "Could not preserve work in {}; keeping the worktree for recovery: {}",
-                    worktreePath,
-                    e.getMessage());
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    /**
-     * The new worktree's path; throws when isolation was requested but cannot be provided. Every
-     * attempt gets its own directory, so a worktree kept from an earlier attempt never blocks it.
-     */
-    private String createWorktree(WorkflowNode node, AgentExecution execution) {
-        WorktreeManager manager = worktreeManager;
-        String repo = repoRoot;
-        if (manager == null || repo == null) {
-            throw new IllegalStateException(
-                    "node "
-                            + node.getId()
-                            + " needs an isolated worktree, but no git repository is selected");
-        }
-        try {
-            return manager.create(node.getId(), execution.getId(), repo);
-        } catch (WorktreeManager.WorktreeException e) {
-            throw new IllegalStateException(
-                    "could not create a worktree for node " + node.getId() + ": " + e.getMessage(),
-                    e);
         }
     }
 
@@ -412,7 +406,7 @@ public class AgentNodeExecutor {
             AgentExecution execution,
             String inputContext,
             String worktreePath) {
-        String backendSessionId = createBackendSession(agent, worktreePath);
+        String backendSessionId = createBackendSession(agent, session.getId(), worktreePath);
         String activeKey = key(session.getId(), node.getId());
         activeBackendSessions.put(activeKey, backendSessionId);
         try {
@@ -441,11 +435,19 @@ public class AgentNodeExecutor {
             return output.toString();
         } finally {
             activeBackendSessions.remove(activeKey);
+            pendingPermissions.remove(activeKey);
         }
     }
 
-    private String createBackendSession(AgentDefinition agent, String worktreePath) {
-        String directory = worktreePath != null ? worktreePath : repoRoot;
+    private String createBackendSession(
+            AgentDefinition agent, String sessionId, String worktreePath) {
+        String directory = worktreePath;
+        if (directory == null) {
+            directory = workspaces.directoryFor(sessionId);
+        }
+        if (directory == null) {
+            directory = workspaces.repoRoot();
+        }
         if (directory == null) {
             // Never let the backend guess a directory: it could be somewhere the operator did not
             // select.
@@ -479,6 +481,7 @@ public class AgentNodeExecutor {
                 session.getWorkspaceId() != null
                         ? knowledgeRepository.findByWorkspaceId(session.getWorkspaceId())
                         : Collections.emptyList();
+        knowledge = selectKnowledge(knowledge, inputContext);
         if (!knowledge.isEmpty()) {
             prompt.append("\n\n## Workspace Knowledge\n");
             for (WorkspaceKnowledge k : knowledge) {
@@ -489,6 +492,32 @@ public class AgentNodeExecutor {
         return prompt.toString();
     }
 
+    /**
+     * The newest knowledge that fits {@link #MAX_KNOWLEDGE_CHARS}, oldest first. An entry equal to
+     * the input context is left out: a chain node's input is its predecessor's output, which is
+     * also stored as that node's report, so it would be sent twice.
+     */
+    private static List<WorkspaceKnowledge> selectKnowledge(
+            List<WorkspaceKnowledge> all, String inputContext) {
+        List<WorkspaceKnowledge> newestFirst = new ArrayList<>(all);
+        newestFirst.sort(Comparator.comparingLong(WorkspaceKnowledge::getCreatedAt).reversed());
+        List<WorkspaceKnowledge> kept = new ArrayList<>();
+        int used = 0;
+        for (WorkspaceKnowledge k : newestFirst) {
+            String content = k.getContent() == null ? "" : k.getContent();
+            if (content.equals(inputContext)) {
+                continue;
+            }
+            used += content.length();
+            if (used > MAX_KNOWLEDGE_CHARS) {
+                break;
+            }
+            kept.add(k);
+        }
+        Collections.reverse(kept);
+        return kept;
+    }
+
     private void onEvent(
             AgentBackendEvent event,
             Session session,
@@ -497,6 +526,11 @@ public class AgentNodeExecutor {
             AtomicReference<String> error) {
         if (event.getType() == AgentBackendEvent.Type.TOKEN && event.getToken() != null) {
             output.append(event.getToken());
+        } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+            pendingPermissions.merge(key(session.getId(), node.getId()), 1, Integer::sum);
+        } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED) {
+            pendingPermissions.computeIfPresent(
+                    key(session.getId(), node.getId()), (k, open) -> open > 1 ? open - 1 : null);
         } else if (event.getType() == AgentBackendEvent.Type.SESSION_END_ERROR) {
             error.set(
                     event.getErrorMessage() != null

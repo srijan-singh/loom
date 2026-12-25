@@ -62,6 +62,12 @@ import com.loom.transport.SSEManager;
 @Slf4j
 public class WorkflowEngine {
 
+    /** Sessions that can run at once; further sessions wait in a queue. */
+    private static final int RUNNER_THREADS = 20;
+
+    /** Nodes that can run at once across all sessions. */
+    private static final int NODE_THREADS = 20;
+
     /** Overridable in tests by setting directly. Package-private by design. */
     @SuppressWarnings("checkstyle:VisibilityModifier")
     long nodeTimeoutOverride = -1L;
@@ -74,6 +80,9 @@ public class WorkflowEngine {
 
     /** Prevents duplicate concurrent runs for the same session. */
     private final Set<String> activeSessions = ConcurrentHashMap.newKeySet();
+
+    /** The thread running each active session, so it can be cancelled. */
+    private final Map<String, Thread> runThreads = new ConcurrentHashMap<>();
 
     /** Thread pool for async session execution. */
     private final ExecutorService executor;
@@ -113,15 +122,7 @@ public class WorkflowEngine {
                     t.setDaemon(true);
                     return t;
                 };
-        this.executor =
-                new ThreadPoolExecutor(
-                        4,
-                        20,
-                        60L,
-                        TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(100),
-                        wfFactory,
-                        new ThreadPoolExecutor.AbortPolicy());
+        this.executor = fixedPool(RUNNER_THREADS, 100, wfFactory);
 
         ThreadFactory nodeFactory =
                 r -> {
@@ -129,15 +130,7 @@ public class WorkflowEngine {
                     t.setDaemon(true);
                     return t;
                 };
-        ExecutorService nodeExecutor =
-                new ThreadPoolExecutor(
-                        4,
-                        20,
-                        60L,
-                        TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(200),
-                        nodeFactory,
-                        new ThreadPoolExecutor.AbortPolicy());
+        ExecutorService nodeExecutor = fixedPool(NODE_THREADS, 200, nodeFactory);
 
         int workerThreads = LoomEnv.LOOM_WORKER_THREADS.getInt();
         ExecutorService workerExecutor =
@@ -242,6 +235,25 @@ public class WorkflowEngine {
     }
 
     /**
+     * A pool that really has {@code threads} threads. A {@link ThreadPoolExecutor} only grows past
+     * its core size when its queue is full, so a bounded queue with a larger maximum never gets
+     * there: the pool stays at its core size and work waits in the queue.
+     */
+    private static ExecutorService fixedPool(int threads, int queueSize, ThreadFactory factory) {
+        ThreadPoolExecutor pool =
+                new ThreadPoolExecutor(
+                        threads,
+                        threads,
+                        60L,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(queueSize),
+                        factory,
+                        new ThreadPoolExecutor.AbortPolicy());
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    /**
      * Synchronous execution of the workflow for the given session. Intended to be called from a
      * background thread via {@link #runAsync}.
      *
@@ -305,9 +317,11 @@ public class WorkflowEngine {
         try {
             executor.submit(
                     () -> {
+                        runThreads.put(sessionId, Thread.currentThread());
                         try {
                             run(sessionId, inputContext);
                         } finally {
+                            runThreads.remove(sessionId);
                             activeSessions.remove(sessionId);
                         }
                     });
@@ -317,6 +331,22 @@ public class WorkflowEngine {
             log.warn("WorkflowEngine: executor overloaded, rejecting session {}", sessionId);
             return false;
         }
+    }
+
+    /**
+     * Cancels a running session: the node in flight is aborted and nothing further is started. The
+     * session then ends FAILED with {@code error: "cancelled"}.
+     *
+     * @return {@code true} if the session was running and cancellation was requested; {@code
+     *     false} if it is not running (including still waiting for a free thread)
+     */
+    public boolean cancel(String sessionId) {
+        Thread thread = runThreads.get(sessionId);
+        if (thread == null) {
+            return false;
+        }
+        thread.interrupt();
+        return true;
     }
 
     /** Returns true if the session is currently executing. */

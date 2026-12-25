@@ -24,6 +24,7 @@ class EngineProcessService {
   String? _token;
   String? _logPath;
   String? _jarPath;
+  String? _repoRoot;
   bool _startFailed = false;
   Future<void> _queue = Future.value();
 
@@ -69,12 +70,17 @@ class EngineProcessService {
   /// When [agent] is given, it is passed to the engine as `--agent-type` and
   /// `--agent-path`; [verifyAgent] adds `--verify-agent`, which makes the engine
   /// require a real model answer from the agent before reporting it connected.
+  ///
+  /// [repoRoot] is the git repository agent nodes work in; it is passed as
+  /// `LOOM_REPO_ROOT`. Without one, agent nodes cannot run.
   Future<void> start(
     String jarPath, {
     AgentConfig? agent,
     bool verifyAgent = false,
+    String? repoRoot,
   }) =>
-      _serialize(() => _start(jarPath, agent: agent, verifyAgent: verifyAgent));
+      _serialize(() => _start(jarPath,
+          agent: agent, verifyAgent: verifyAgent, repoRoot: repoRoot));
 
   /// Chains [op] after any start/restart already in flight, so launches never
   /// overlap and a superseded launch cannot publish its port/token late.
@@ -88,10 +94,12 @@ class EngineProcessService {
     String jarPath, {
     AgentConfig? agent,
     bool verifyAgent = false,
+    String? repoRoot,
   }) async {
     if (_process != null) return;
     await _awaitStopped();
     _jarPath = jarPath;
+    _repoRoot = repoRoot;
 
     final resolved = resolveJarPath(jarPath);
 
@@ -106,6 +114,17 @@ class EngineProcessService {
     // A Finder-launched app has a minimal PATH; the agent adapters (npx/node)
     // and java live in directories added by the user's login profile.
     final loginPath = agent == null ? null : await loginShellPath();
+
+    // A Finder-launched app's working directory is `/`, so the engine's
+    // default `./loom.db` is unwritable. Keep its state under ~/.loom, which
+    // is also where the engine puts worker worktrees.
+    final loomDir = Directory('${Platform.environment['HOME']}/.loom')
+      ..createSync(recursive: true);
+    // A fixed port would collide with a second instance; the engine announces
+    // whichever port it was given. An explicit LOOM_PORT is left alone.
+    final port = Platform.environment.containsKey('LOOM_PORT')
+        ? null
+        : await _freePort();
     _process = await Process.start(
       'java',
       [
@@ -114,7 +133,13 @@ class EngineProcessService {
         if (agent != null) ...['--agent-type', agent.type, '--agent-path', agent.path],
         if (agent != null && verifyAgent) '--verify-agent',
       ],
-      environment: loginPath == null ? null : {'PATH': loginPath},
+      workingDirectory: loomDir.path,
+      environment: {
+        'PATH': ?loginPath,
+        'LOOM_PORT': ?port?.toString(),
+        'LOOM_DB_PATH': '${loomDir.path}/loom.db',
+        'LOOM_REPO_ROOT': ?repoRoot,
+      },
     );
 
     final portCompleter = Completer<String>();
@@ -170,7 +195,8 @@ class EngineProcessService {
           throw StateError('Engine was never started');
         }
         dispose();
-        await _start(jarPath, agent: agent, verifyAgent: verifyAgent);
+        await _start(jarPath,
+            agent: agent, verifyAgent: verifyAgent, repoRoot: _repoRoot);
       });
 
   /// Waits for the process being stopped by [dispose] to exit, killing it if
@@ -186,6 +212,14 @@ class EngineProcessService {
       }
     }
     if (identical(_stopping, old)) _stopping = null;
+  }
+
+  /// A port nothing is listening on right now: bind port 0, read it, release it.
+  Future<int> _freePort() async {
+    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = socket.port;
+    await socket.close();
+    return port;
   }
 
   Future<bool> _exited(Process process, Duration timeout) => process.exitCode

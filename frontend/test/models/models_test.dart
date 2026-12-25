@@ -47,9 +47,11 @@ void main() {
         'startedAt': 1700000000000,
         'completedAt': 1700000060000,
         'agentCount': 3,
+        'branch': 'loom/session-session-1',
       };
       final sessionCompleted = Session.fromJson(jsonCompleted);
       expect(sessionCompleted.status, SessionStatus.completed);
+      expect(sessionCompleted.branch, 'loom/session-session-1');
       expect(sessionCompleted.agentCount, 3);
       expect(sessionCompleted.completedAt, 1700000060000);
 
@@ -61,6 +63,7 @@ void main() {
         'startedAt': 1700000000000,
       };
       expect(Session.fromJson(jsonRunning).status, SessionStatus.running);
+      expect(Session.fromJson(jsonRunning).branch, isNull);
 
       final jsonFailed = {
         'id': 'session-3',

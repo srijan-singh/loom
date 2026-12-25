@@ -32,7 +32,8 @@ import com.loom.storage.repository.SessionRepository;
  * ACP sessions cannot be resumed, so an execution still {@code RUNNING} at startup can never
  * finish: it is marked {@code FAILED}, its session likewise, and any worktree it owned has its work
  * saved on a branch (or is kept for inspection) instead of being forgotten. What happened is
- * written to the execution's output so an operator sees it before deciding to retry.
+ * written to the execution's output so an operator sees it before deciding to retry. The same goes
+ * for a session's own worktree: its work is committed to the session's branch and logged.
  */
 @Slf4j
 public class StartupReconciler {
@@ -72,6 +73,35 @@ public class StartupReconciler {
             session.setCompletedAt(System.currentTimeMillis());
             sessionRepository.save(session);
             log.warn("Session {} was interrupted by an engine restart", session.getId());
+        }
+        recoverSessionWorktrees();
+    }
+
+    /**
+     * A session's worktree holds what its agents wrote so far, uncommitted. If the engine stopped
+     * mid-session it is still on disk: commit it to the session's branch and remove it.
+     */
+    private void recoverSessionWorktrees() {
+        if (worktreeManager == null) {
+            return;
+        }
+        for (Session session : sessionRepository.findAll()) {
+            try {
+                Optional<String> branch = worktreeManager.recoverSession(session.getId());
+                if (branch.isPresent()) {
+                    session.setBranch(branch.get());
+                    sessionRepository.save(session);
+                    log.warn(
+                            "Session {}: its work from before the restart is on branch {}",
+                            session.getId(),
+                            branch.get());
+                }
+            } catch (WorktreeManager.WorktreeException e) {
+                log.error(
+                        "Session {}: its worktree could not be recovered and was kept: {}",
+                        session.getId(),
+                        e.getMessage());
+            }
         }
     }
 

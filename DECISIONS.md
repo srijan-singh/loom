@@ -210,7 +210,10 @@ public interface AgentBackend {
 
 `MockAgentBackend` (test sources only) replaces `MockLLMProvider` for offline tests: it emits a configurable event sequence through the same `AgentEventSubscriber` channel, with `failOnSessionId` and `setEventSequence` hooks.
 
-`WorktreeManager` provides per-node git worktree isolation for parallel SUPERVISOR worker nodes: `create(nodeId, executionId)` runs `git worktree add` via `ProcessBuilder`; `cleanup()` runs `git worktree remove --force`.
+`WorktreeManager` runs the git worktree operations via `ProcessBuilder`, and `SessionWorkspaces` decides where agents work. Every session gets a worktree on its own branch, `loom/session-<id>`, so the user's checkout is never edited; the session's result is that branch (a session that changes nothing leaves no branch). Sequential nodes work in it directly. Each parallel SUPERVISOR worker gets a further worktree branched from the session's current state; when the batch ends, the workers that completed are merged into the session branch in the order they ended, and the supervisor is told which merged. A worker that failed, or whose changes conflict, is not merged: its work stays on its own `loom/*` branch for the user. The session starts from the repository's last commit, so uncommitted changes in the user's checkout are not seen by agents.
+
+
+If the engine dies mid-session, `StartupReconciler` finds the leftover `session-<id>` worktree at the next start, commits whatever the agents had written to `loom/session-<id>`, and removes the directory (and the branch too, if nothing was written).
 
 **Removal of the old stack (done):** `LLMGateway`, `AgentRuntime`, `AgentRunner`, `OpenAICompatibleProvider`, `MockLLMProvider`, `ContextBuilder`, `LLMRequest`, `LLMResponse`, `LLMMessage`, `ProviderConfig`, `LLMConnection`, `LLMProviderFactory`, `LLMRoutes` and `LLMConnectionRepository` are deleted, along with the `llm_connections` table and `AgentDefinition.llmConnectionId` in the schema. `AgentNodeExecutor` runs each node through the backend. The schema was changed in place with no migration, because Loom is not yet in production; delete any local dev database created before this change.
 

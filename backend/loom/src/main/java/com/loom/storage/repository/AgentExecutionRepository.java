@@ -19,6 +19,7 @@ package com.loom.storage.repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.List;
 import java.util.Optional;
 
 import com.loom.domain.AgentExecution;
@@ -71,6 +72,13 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
     public AgentExecutionRepository(DatabaseManager db) {
         super(db, TABLE);
         setMapper(this::map);
+    }
+
+    public List<AgentExecution> findBySessionId(String sessionId) {
+        return db().queryList(
+                        "SELECT * FROM " + TABLE + " WHERE " + COL_SESSION_ID + " = ?",
+                        ps -> ps.setString(1, sessionId),
+                        this::map);
     }
 
     public Optional<AgentExecution> findBySessionIdAndNodeId(String sessionId, String nodeId) {

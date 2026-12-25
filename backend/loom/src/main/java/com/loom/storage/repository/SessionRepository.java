@@ -33,6 +33,7 @@ public class SessionRepository extends BaseRepository<Session> {
     private static final String COL_STATUS = "status";
     private static final String COL_STARTED_AT = "started_at";
     private static final String COL_COMPLETED_AT = "completed_at";
+    private static final String COL_BRANCH = "branch";
 
     // queries
     private static final String TABLE = "sessions";
@@ -50,11 +51,26 @@ public class SessionRepository extends BaseRepository<Session> {
                     COL_WORKFLOW_DEFINITION_ID,
                     COL_STATUS,
                     COL_STARTED_AT,
-                    COL_COMPLETED_AT);
+                    COL_COMPLETED_AT,
+                    COL_BRANCH);
 
     public SessionRepository(DatabaseManager db) {
         super(db, TABLE);
         setMapper(this::map);
+    }
+
+    /**
+     * Deletes the session and its executions. Knowledge written by those executions is workspace
+     * knowledge and stays; it only loses its link to the execution.
+     */
+    @Override
+    public void delete(String id) {
+        deleteAfter(
+                id,
+                "UPDATE workspace_knowledge SET source_execution_id = NULL"
+                        + " WHERE source_execution_id IN"
+                        + " (SELECT id FROM agent_executions WHERE session_id = ?)",
+                "DELETE FROM agent_executions WHERE session_id = ?");
     }
 
     public void save(Session session) {
@@ -73,6 +89,7 @@ public class SessionRepository extends BaseRepository<Session> {
                             if (session.getCompletedAt() != null)
                                 ps.setLong(6, session.getCompletedAt());
                             else ps.setNull(6, Types.BIGINT);
+                            ps.setString(7, session.getBranch());
                         });
     }
 
@@ -93,6 +110,7 @@ public class SessionRepository extends BaseRepository<Session> {
         if (status != null) s.setStatus(SessionStatus.valueOf(status));
         s.setStartedAt(rs.getLong(COL_STARTED_AT));
         s.setCompletedAt(getLongOrNull(rs, COL_COMPLETED_AT));
+        s.setBranch(rs.getString(COL_BRANCH));
         return s;
     }
 }

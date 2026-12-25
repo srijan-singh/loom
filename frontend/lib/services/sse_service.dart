@@ -8,8 +8,9 @@ import 'package:loom_ui/services/engine_process_service.dart';
 /// Connects to the engine's SSE endpoint (`GET /events`) and exposes a
 /// broadcast [Stream<WorkflowEvent>].
 ///
-/// Token is passed as `?token=<token>` because standard [EventSource] /
-/// chunked-stream clients cannot set custom headers.
+/// The token goes in the `X-Loom-Token` header, as on every other request, so it
+/// never appears in a URL. (The engine also accepts `?token=` for clients that
+/// cannot set headers.)
 class SseService {
   static const _devUrl = String.fromEnvironment(
     'LOOM_ENGINE_URL',
@@ -44,10 +45,9 @@ class SseService {
     _dio
         .get<ResponseBody>(
       '$_baseUrl/events',
-      queryParameters: {'token': token},
       options: Options(
         responseType: ResponseType.stream,
-        headers: {'Accept': 'text/event-stream'},
+        headers: {'Accept': 'text/event-stream', 'X-Loom-Token': token},
       ),
       cancelToken: _cancel,
     )

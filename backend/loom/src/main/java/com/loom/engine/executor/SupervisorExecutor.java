@@ -20,16 +20,16 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
@@ -103,15 +103,35 @@ public class SupervisorExecutor {
 
         broadcast(sessionId, EventType.SESSION_STARTED, Map.of());
 
+        // The session works on a branch of its own, never in the user's checkout.
+        try {
+            nodeRunner.beginSession(sessionId);
+        } catch (IllegalStateException e) {
+            session.setStatus(SessionStatus.FAILED);
+            session.setCompletedAt(System.currentTimeMillis());
+            sessionRepository.save(session);
+            broadcast(sessionId, EventType.SESSION_FAILED, Map.of("error", e.getMessage()));
+            return;
+        }
+
         List<WorkspaceKnowledge> workerReports = Collections.EMPTY_LIST;
         int iteration = 0;
         boolean done = false;
         boolean parseFailed = false;
         boolean anyWorkersFailed = false;
+        String mergeNotes = "";
 
-        while (iteration < plan.getMaxIterations() && !done) {
+        while (iteration < plan.getMaxIterations()
+                && !done
+                && !Thread.currentThread().isInterrupted()) {
             // --- SUPERVISOR TURN ---
-            String supervisorCtx = buildSupervisorContext(inputContext, workerReports, iteration);
+            String supervisorCtx =
+                    buildSupervisorContext(
+                            inputContext,
+                            workerReports,
+                            iteration,
+                            plan.getWorkerNodes(),
+                            mergeNotes);
             NodeResult supResult =
                     nodeRunner.run(sessionId, supervisorNode, supervisorCtx, timeoutSeconds);
 
@@ -170,14 +190,29 @@ public class SupervisorExecutor {
                             sessionId,
                             toDispatch,
                             plan,
-                            inputContext,
+                            buildWorkerContext(inputContext, supervisorResponse.getMessage()),
                             timeoutSeconds,
                             workerFailed);
-            anyWorkersFailed |=
-                    joinWorkerBatch(sessionId, outerFutures, toDispatch.size(), timeoutSeconds);
+            anyWorkersFailed |= joinWorkerBatch(sessionId, outerFutures);
 
             if (workerFailed[0]) {
                 anyWorkersFailed = true;
+            }
+
+            // Bring the workers' file changes together in the session's branch, so the next
+            // batch builds on them.
+            if (!Thread.currentThread().isInterrupted()) {
+                Set<String> completed = new HashSet<>();
+                for (String id : toDispatch) {
+                    if (AgentExecutionStatus.COMPLETED.equals(
+                            stateManager.getStatus(sessionId, id))) {
+                        completed.add(id);
+                    }
+                }
+                mergeNotes = nodeRunner.mergeWorkerWork(sessionId, completed).describe();
+                if (mergeNotes.contains("NOT merged")) {
+                    anyWorkersFailed = true;
+                }
             }
 
             workerReports =
@@ -194,8 +229,13 @@ public class SupervisorExecutor {
         }
 
         // --- COMPUTE TERMINAL STATUS ---
+        // Clears the flag, so the final writes below are not themselves interrupted.
+        boolean cancelled = Thread.interrupted();
+        Optional<String> branch = nodeRunner.endSession(sessionId);
         SessionStatus terminalStatus;
-        if (done && !anyWorkersFailed && !parseFailed) {
+        if (cancelled) {
+            terminalStatus = SessionStatus.FAILED;
+        } else if (done && !anyWorkersFailed && !parseFailed) {
             terminalStatus = SessionStatus.COMPLETED;
         } else if (parseFailed || iteration >= plan.getMaxIterations()) {
             terminalStatus = SessionStatus.PARTIAL;
@@ -207,6 +247,7 @@ public class SupervisorExecutor {
 
         session.setStatus(terminalStatus);
         session.setCompletedAt(System.currentTimeMillis());
+        session.setBranch(branch.orElse(null));
         sessionRepository.save(session);
 
         EventType terminalEvent =
@@ -214,7 +255,12 @@ public class SupervisorExecutor {
                         ? EventType.SESSION_COMPLETED
                         : EventType.SESSION_FAILED;
 
-        broadcast(sessionId, terminalEvent, Map.of());
+        Map<String, Object> terminalData = new HashMap<>();
+        if (cancelled) {
+            terminalData.put("error", "cancelled");
+        }
+        branch.ifPresent(b -> terminalData.put("branch", b));
+        broadcast(sessionId, terminalEvent, terminalData);
     }
 
     private List<Future<?>> dispatchWorkerBatch(
@@ -254,33 +300,27 @@ public class SupervisorExecutor {
         return outerFutures;
     }
 
-    private boolean joinWorkerBatch(
-            String sessionId, List<Future<?>> outerFutures, int workerCount, long timeoutSeconds) {
-        long batchDeadline =
-                System.currentTimeMillis() + (workerCount + 1) * timeoutSeconds * 1000L;
-        try {
-            for (int i = 0; i < outerFutures.size(); i++) {
-                long remaining = batchDeadline - System.currentTimeMillis();
-                if (remaining > 0) {
-                    outerFutures.get(i).get(remaining, TimeUnit.MILLISECONDS);
-                } else {
-                    log.warn("runSupervisor: worker batch timed out for session {}", sessionId);
-                    for (int j = i; j < outerFutures.size(); j++) {
-                        outerFutures.get(j).cancel(true);
-                    }
-                    return true;
-                }
+    /**
+     * Waits for every worker of the batch. Each worker is already bounded by its own node timeout
+     * (which excludes queueing and permission waits), so the batch itself has no deadline.
+     *
+     * @return {@code true} when any worker failed or the wait was interrupted
+     */
+    private boolean joinWorkerBatch(String sessionId, List<Future<?>> outerFutures) {
+        boolean failed = false;
+        for (Future<?> future : outerFutures) {
+            try {
+                future.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                outerFutures.forEach(f -> f.cancel(true));
+                return true;
+            } catch (ExecutionException e) {
+                log.warn("runSupervisor: worker failed for session {}", sessionId, e.getCause());
+                failed = true;
             }
-        } catch (TimeoutException bte) {
-            log.warn("runSupervisor: worker batch timed out for session {}", sessionId);
-            for (Future<?> f : outerFutures) {
-                f.cancel(true);
-            }
-            return true;
-        } catch (Exception ignored) {
-            // individual worker failures are already recorded inside NodeRunner
         }
-        return false;
+        return failed;
     }
 
     private Optional<SupervisorResponse> parseSupervisorResponse(String rawOutput) {
@@ -311,11 +351,40 @@ public class SupervisorExecutor {
         return last != null ? Optional.of(last) : Optional.empty();
     }
 
+    /** What a worker is given: the goal, plus the supervisor's instructions when it sent any. */
+    private static String buildWorkerContext(String goal, String instructions) {
+        if (instructions == null || instructions.isBlank()) {
+            return goal;
+        }
+        return "GOAL: " + goal + "\n\nSUPERVISOR INSTRUCTIONS:\n" + instructions;
+    }
+
     private String buildSupervisorContext(
-            String goal, List<WorkspaceKnowledge> reports, int iteration) {
+            String goal,
+            List<WorkspaceKnowledge> reports,
+            int iteration,
+            List<WorkflowNode> workers,
+            String mergeNotes) {
         StringBuilder sb = new StringBuilder();
         sb.append("GOAL: ").append(goal).append("\n\n");
         sb.append("ITERATION: ").append(iteration).append("\n\n");
+        sb.append("WORKERS YOU CAN DISPATCH TO:\n");
+        for (WorkflowNode worker : workers) {
+            sb.append("- ").append(worker.getId());
+            if (worker.getLabel() != null && !worker.getLabel().isBlank()) {
+                sb.append(" (").append(worker.getLabel()).append(")");
+            }
+            sb.append("\n");
+        }
+        sb.append(
+                """
+
+                RESPONSE FORMAT: finish your answer with one JSON object and nothing after it:
+                {"done": false, "dispatchTo": ["<worker id>", ...], "message": "<instructions for those workers>"}
+                Use "done": true with an empty "dispatchTo" once the goal is met. Only the worker ids \
+                listed above are valid.
+
+                """);
         if (reports.isEmpty()) {
             sb.append("No worker reports yet.\n");
         } else {
@@ -327,6 +396,9 @@ public class SupervisorExecutor {
                         .append(r.getContent())
                         .append("\n");
             }
+        }
+        if (mergeNotes != null && !mergeNotes.isBlank()) {
+            sb.append("\nWORKSPACE (file changes of the last batch):\n").append(mergeNotes).append("\n");
         }
         return sb.toString();
     }

@@ -67,6 +67,12 @@ class StartupReconcilerTest {
             calls.add("cleanup");
             return true;
         }
+
+        @Override
+        public Optional<String> recoverSession(String sessionId) {
+            calls.add("recover " + sessionId);
+            return Optional.of("loom/session-" + sessionId);
+        }
     }
 
     private AgentExecution running(String worktreePath) {
@@ -118,6 +124,19 @@ class StartupReconcilerTest {
 
         assertThat(worktrees.calls).containsExactly("preserve", "cleanup");
         assertThat(execution.getStatus()).isEqualTo(AgentExecutionStatus.COMPLETED);
+    }
+
+    @Test
+    void everySessionsWorktreeIsRecovered() {
+        when(executions.findAll()).thenReturn(List.of());
+        Session session = new Session();
+        session.setId("s1");
+        when(sessions.findAll()).thenReturn(List.of(session));
+        RecordingWorktrees worktrees = new RecordingWorktrees(false);
+
+        new StartupReconciler(executions, sessions, worktrees).reconcile();
+
+        assertThat(worktrees.calls).containsExactly("recover s1");
     }
 
     @Test

@@ -76,7 +76,7 @@ class DashboardScreen extends ConsumerWidget {
                   Expanded(
                     child: StatCard(
                       label: 'Agents defined',
-                      count: agentsAsync.valueOrNull,
+                      count: agentsAsync.value,
                       loading: agentsAsync.isLoading,
                       hasError: agentsAsync.hasError,
                       onRetry: () => ref.invalidate(_agentsCountProvider),
@@ -119,7 +119,7 @@ class DashboardScreen extends ConsumerWidget {
             const SizedBox(height: 4),
             sessionsAsync.when(
               loading: () => _SkeletonRows(colors: colors),
-              error: (_, __) => EmptyState(
+              error: (_, _) => EmptyState(
                 icon: Icons.error_outline_rounded,
                 headline: 'Could not load sessions',
                 body: 'Make sure the Loom engine is running.',

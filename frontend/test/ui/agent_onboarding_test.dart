@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/agent_config.dart';
@@ -59,13 +60,13 @@ Widget _app(
   final router = GoRouter(initialLocation: initial, routes: [
     GoRoute(
         path: Routes.onboardingAgent,
-        builder: (_, __) => const AgentDetectionScreen()),
+        builder: (_, _) => const AgentDetectionScreen()),
     GoRoute(
         path: Routes.onboardingAgentTest,
-        builder: (_, __) => const AgentTestScreen()),
+        builder: (_, _) => const AgentTestScreen()),
     GoRoute(
         path: Routes.dashboard,
-        builder: (_, __) => const Scaffold(body: Text('dashboard'))),
+        builder: (_, _) => const Scaffold(body: Text('dashboard'))),
   ]);
   return ProviderScope(
     overrides: [storageServiceProvider.overrideWithValue(storage), ...overrides],

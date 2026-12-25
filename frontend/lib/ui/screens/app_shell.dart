@@ -66,7 +66,7 @@ class AppShell extends ConsumerWidget {
                       ),
                       // Engine status dot
                       _EngineIndicator(
-                          state: engineAsync.valueOrNull, colors: colors),
+                          state: engineAsync.value, colors: colors),
                       const SizedBox(height: 12),
                     ],
                   ),
@@ -80,9 +80,9 @@ class AppShell extends ConsumerWidget {
           // ----------------------------------------------------------------
           // Engine overlays — sit on top of the entire shell
           // ----------------------------------------------------------------
-          if (engineAsync.valueOrNull == EngineState.starting)
+          if (engineAsync.value == EngineState.starting)
             _EngineStartingOverlay(colors: colors),
-          if (engineAsync.valueOrNull == EngineState.unreachable)
+          if (engineAsync.value == EngineState.unreachable)
             _EngineDownOverlay(
               colors: colors,
               logPath: ref.read(engineProcessServiceProvider).logPath,
@@ -227,7 +227,7 @@ class _ProgressBarState extends State<_ProgressBar>
       clipBehavior: Clip.hardEdge,
       child: AnimatedBuilder(
         animation: _anim,
-        builder: (_, __) => FractionallySizedBox(
+        builder: (_, _) => FractionallySizedBox(
           alignment: Alignment(_anim.value * 2 - 1, 0),
           widthFactor: 0.4,
           child: Container(

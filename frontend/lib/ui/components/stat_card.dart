@@ -147,7 +147,7 @@ class _SkeletonLoaderState extends State<SkeletonLoader>
       borderRadius: BorderRadius.circular(LoomRadius.control),
       child: AnimatedBuilder(
         animation: _anim,
-        builder: (_, __) => Container(
+        builder: (_, _) => Container(
           width: widget.width,
           height: widget.height,
           decoration: BoxDecoration(

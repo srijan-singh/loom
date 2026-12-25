@@ -62,6 +62,12 @@ import com.loom.transport.SSEManager;
 @Slf4j
 public class WorkflowEngine {
 
+    /** Sessions that can run at once; further sessions wait in a queue. */
+    private static final int RUNNER_THREADS = 20;
+
+    /** Nodes that can run at once across all sessions. */
+    private static final int NODE_THREADS = 20;
+
     /** Overridable in tests by setting directly. Package-private by design. */
     @SuppressWarnings("checkstyle:VisibilityModifier")
     long nodeTimeoutOverride = -1L;
@@ -74,6 +80,11 @@ public class WorkflowEngine {
 
     /** Prevents duplicate concurrent runs for the same session. */
     private final Set<String> activeSessions = ConcurrentHashMap.newKeySet();
+
+    /** The thread running each active session, so it can be cancelled. */
+    private final SessionRuns runs = new SessionRuns();
+
+    private final NodeRunner nodeRunner;
 
     /** Thread pool for async session execution. */
     private final ExecutorService executor;
@@ -113,15 +124,7 @@ public class WorkflowEngine {
                     t.setDaemon(true);
                     return t;
                 };
-        this.executor =
-                new ThreadPoolExecutor(
-                        4,
-                        20,
-                        60L,
-                        TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(100),
-                        wfFactory,
-                        new ThreadPoolExecutor.AbortPolicy());
+        this.executor = fixedPool(RUNNER_THREADS, 100, wfFactory);
 
         ThreadFactory nodeFactory =
                 r -> {
@@ -129,15 +132,7 @@ public class WorkflowEngine {
                     t.setDaemon(true);
                     return t;
                 };
-        ExecutorService nodeExecutor =
-                new ThreadPoolExecutor(
-                        4,
-                        20,
-                        60L,
-                        TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(200),
-                        nodeFactory,
-                        new ThreadPoolExecutor.AbortPolicy());
+        ExecutorService nodeExecutor = fixedPool(NODE_THREADS, 200, nodeFactory);
 
         int workerThreads = LoomEnv.LOOM_WORKER_THREADS.getInt();
         ExecutorService workerExecutor =
@@ -150,18 +145,20 @@ public class WorkflowEngine {
                         nodeFactory,
                         new ThreadPoolExecutor.AbortPolicy());
 
-        NodeRunner nodeRunner =
+        NodeRunner runner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
+        this.nodeRunner = runner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
+                new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
                         stateManager,
-                        nodeRunner,
+                        runner,
                         workerExecutor,
                         knowledgeRepository,
                         sessionRepository,
-                        sseManager);
+                        sseManager,
+                        runs);
     }
 
     // ── constructor for testing: accepts pre-built executors ─────────────────
@@ -196,13 +193,14 @@ public class WorkflowEngine {
         this.sseManager = sseManager;
         this.executor = executor;
 
-        NodeRunner nodeRunner =
+        NodeRunner runner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
+        this.nodeRunner = runner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
+                new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
-                        stateManager, nodeRunner, executor, null, sessionRepository, sseManager);
+                        stateManager, runner, executor, null, sessionRepository, sseManager, runs);
     }
 
     /**
@@ -227,18 +225,39 @@ public class WorkflowEngine {
         this.sseManager = sseManager;
         this.executor = executor;
 
-        NodeRunner nodeRunner =
+        NodeRunner runner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
+        this.nodeRunner = runner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager);
+                new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
                         stateManager,
-                        nodeRunner,
+                        runner,
                         workerExecutor,
                         knowledgeRepository,
                         sessionRepository,
-                        sseManager);
+                        sseManager,
+                        runs);
+    }
+
+    /**
+     * A pool that really has {@code threads} threads. A {@link ThreadPoolExecutor} only grows past
+     * its core size when its queue is full, so a bounded queue with a larger maximum never gets
+     * there: the pool stays at its core size and work waits in the queue.
+     */
+    private static ExecutorService fixedPool(int threads, int queueSize, ThreadFactory factory) {
+        ThreadPoolExecutor pool =
+                new ThreadPoolExecutor(
+                        threads,
+                        threads,
+                        60L,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(queueSize),
+                        factory,
+                        new ThreadPoolExecutor.AbortPolicy());
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     /**
@@ -282,10 +301,34 @@ public class WorkflowEngine {
 
         // 4. Branch on plan type
         long timeoutSeconds = nodeTimeoutSeconds();
-        if (plan instanceof SupervisorExecutionPlan sup) {
-            supervisorExecutor.run(session, sup, inputContext, timeoutSeconds);
-        } else {
-            chainExecutor.run(session, plan, inputContext, timeoutSeconds);
+        try {
+            if (plan instanceof SupervisorExecutionPlan sup) {
+                supervisorExecutor.run(session, sup, inputContext, timeoutSeconds);
+            } else {
+                chainExecutor.run(session, plan, inputContext, timeoutSeconds);
+            }
+        } finally {
+            // Normally the executor already closed it; if it died, the worktree is not left open.
+            // Its branch holds the session's work, so it is recorded before anything else is lost.
+            nodeRunner.endSession(sessionId).ifPresent(branch -> recordBranch(sessionId, branch));
+        }
+    }
+
+    private void recordBranch(String sessionId, String branch) {
+        try {
+            sessionRepository
+                    .findById(sessionId)
+                    .ifPresent(
+                            s -> {
+                                s.setBranch(branch);
+                                sessionRepository.save(s);
+                            });
+        } catch (RuntimeException e) {
+            log.error(
+                    "Session {}: its work is on branch {} but that could not be saved: {}",
+                    sessionId,
+                    branch,
+                    e.getMessage());
         }
     }
 
@@ -302,21 +345,49 @@ public class WorkflowEngine {
                     sessionId);
             return false;
         }
+        // Only a session that has not run yet may start; checked after the claim above, so two
+        // concurrent requests cannot both pass it.
+        boolean submitted = false;
         try {
+            Optional<Session> current = sessionRepository.findById(sessionId);
+            if (current.isPresent() && current.get().getStatus() != SessionStatus.CREATED) {
+                log.info(
+                        "WorkflowEngine: session {} is {}, not starting it again",
+                        sessionId,
+                        current.get().getStatus());
+                return false;
+            }
             executor.submit(
                     () -> {
+                        runs.start(sessionId);
                         try {
                             run(sessionId, inputContext);
                         } finally {
+                            runs.end(sessionId);
                             activeSessions.remove(sessionId);
                         }
                     });
+            submitted = true;
             return true;
         } catch (RejectedExecutionException ree) {
-            activeSessions.remove(sessionId);
             log.warn("WorkflowEngine: executor overloaded, rejecting session {}", sessionId);
             return false;
+        } finally {
+            if (!submitted) {
+                activeSessions.remove(sessionId);
+            }
         }
+    }
+
+    /**
+     * Cancels a running session: the node in flight is aborted and nothing further is started. The
+     * session then ends FAILED with {@code error: "cancelled"}.
+     *
+     * @return {@code true} if the session was running and cancellation was requested; {@code
+     *     false} if it is not running (including still waiting for a free thread)
+     */
+    public boolean cancel(String sessionId) {
+        return runs.cancel(sessionId);
     }
 
     /** Returns true if the session is currently executing. */

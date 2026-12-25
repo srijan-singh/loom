@@ -41,8 +41,9 @@ import com.loom.transport.SSEManager;
  *   <li>{@code GET /sessions/{id}} — get a session with its execution records
  *   <li>{@code POST /sessions} — create a new session
  *   <li>{@code DELETE /sessions/{id}} — delete a session (409 if active or RUNNING)
- *   <li>{@code POST /sessions/{id}/run} — start async execution; 202 on acceptance, 409 on
- *       duplicate or overload
+ *   <li>{@code POST /sessions/{id}/run} — start async execution of a CREATED session; 202 on
+ *       acceptance, 409 if already run, already running or overloaded
+ *   <li>{@code POST /sessions/{id}/cancel} — stop a running session; 202, or 409 if not running
  * </ul>
  */
 @Slf4j
@@ -83,7 +84,15 @@ public class SessionRoutes {
      */
     public void register(JavalinDefaultRoutingApi router) {
 
-        router.get("/sessions", ctx -> ctx.json(sessionRepository.findAll()));
+        router.get(
+                "/sessions",
+                ctx -> {
+                    String workspaceId = ctx.queryParam("workspaceId");
+                    ctx.json(
+                            workspaceId == null || workspaceId.isBlank()
+                                    ? sessionRepository.findAll()
+                                    : sessionRepository.findByWorkspaceId(workspaceId));
+                });
 
         router.get(
                 "/sessions/{id}",
@@ -93,10 +102,7 @@ public class SessionRoutes {
                     if (found.isEmpty()) {
                         ctx.status(404).json(RouteHelper.notFound());
                     } else {
-                        List<AgentExecution> executions =
-                                executionRepository.findAll().stream()
-                                        .filter(e -> id.equals(e.getSessionId()))
-                                        .collect(java.util.stream.Collectors.toList());
+                        List<AgentExecution> executions = executionRepository.findBySessionId(id);
                         ctx.json(Map.of("session", found.get(), "executions", executions));
                     }
                 });
@@ -189,12 +195,40 @@ public class SessionRoutes {
                 });
 
         router.post(
+                "/sessions/{id}/cancel",
+                ctx -> {
+                    String sessionId = ctx.pathParam("id");
+                    if (sessionRepository.findById(sessionId).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    if (!workflowEngine.cancel(sessionId)) {
+                        ctx.status(409).json(Map.of("status", "not running", "sessionId", sessionId));
+                        return;
+                    }
+                    ctx.status(202).json(Map.of("status", "cancelling", "sessionId", sessionId));
+                });
+
+        router.post(
                 "/sessions/{id}/run",
                 ctx -> {
                     String sessionId = ctx.pathParam("id");
                     Optional<Session> sessionOpt = sessionRepository.findById(sessionId);
                     if (sessionOpt.isEmpty()) {
                         ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    // A session runs once; results of an earlier run must not mix with a new one.
+                    if (sessionOpt.get().getStatus() != SessionStatus.CREATED) {
+                        ctx.status(409)
+                                .json(
+                                        Map.of(
+                                                "status",
+                                                "conflict",
+                                                "sessionId",
+                                                sessionId,
+                                                "sessionStatus",
+                                                String.valueOf(sessionOpt.get().getStatus())));
                         return;
                     }
 

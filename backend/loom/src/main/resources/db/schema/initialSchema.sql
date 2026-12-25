@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     workflow_definition_id TEXT    REFERENCES workflow_definitions(id),
     status                 TEXT,
     started_at             INTEGER,
-    completed_at           INTEGER
+    completed_at           INTEGER,
+    branch                 TEXT
 );
 
 -- Agent Executions table

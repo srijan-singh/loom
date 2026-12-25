@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.when;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -158,6 +160,9 @@ class WorkflowEngineTest {
 
     /** Build a synchronous WorkflowEngine with knowledge repo and shared worker executor. */
     private WorkflowEngine supervisorEngine() {
+        lenient()
+                .when(agentNodeExecutor.mergeWorkerWork(anyString(), any()))
+                .thenReturn(new SessionWorkspaces.MergeReport(List.of(), Map.of()));
         StateManager sm = new StateManager(execRepo);
         return new WorkflowEngine(
                 agentNodeExecutor,
@@ -738,5 +743,176 @@ class WorkflowEngineTest {
         supEngine.run("sup-fw-s1", "goal");
 
         assertThat(s.getStatus()).isEqualTo(SessionStatus.PARTIAL);
+    }
+
+    // ── permission waits and cancellation ────────────────────────────────────
+
+    private WorkflowDefinition singleWorkerWorkflow(String id) {
+        return chainWorkflow(
+                id,
+                Arrays.asList(
+                        node("start", NodeType.START),
+                        node("w", NodeType.WORKER),
+                        node("end", NodeType.END)),
+                Arrays.asList(
+                        edge("start", "w", EdgeCondition.ALWAYS),
+                        edge("w", "end", EdgeCondition.ALWAYS)));
+    }
+
+    @Test
+    void timeOutBudgetDoesNotRunWhileNodeAwaitsPermission() throws Exception {
+        Session s = session("s-perm", "wf-perm");
+        when(sessionRepository.findById("s-perm")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-perm"))
+                .thenReturn(Optional.of(singleWorkerWorkflow("wf-perm")));
+        when(agentNodeExecutor.isAwaitingPermission(anyString(), anyString())).thenReturn(true);
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenAnswer(
+                        inv -> {
+                            Thread.sleep(1500); // longer than the 1s node timeout
+                            return "done";
+                        });
+        engine.nodeTimeoutOverride = 1;
+
+        engine.run("s-perm", "input");
+
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+    }
+
+    @Test
+    void timeOutBudgetIsNotChargedWhileTheNodeWaitsForAThread() throws Exception {
+        Session s = session("s-queue", "wf-queue");
+        when(sessionRepository.findById("s-queue")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-queue"))
+                .thenReturn(Optional.of(singleWorkerWorkflow("wf-queue")));
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenReturn("done");
+        ExecutorService busyPool = Executors.newSingleThreadExecutor();
+        // Occupy the only thread for longer than the 1s node timeout, so the node starts late.
+        busyPool.submit(
+                () -> {
+                    try {
+                        Thread.sleep(1800);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+        WorkflowEngine queuedEngine =
+                new WorkflowEngine(
+                        agentNodeExecutor,
+                        new StateManager(execRepo),
+                        graphResolver,
+                        sessionRepository,
+                        workflowRepository,
+                        execRepo,
+                        sseManager,
+                        syncExecutor,
+                        busyPool);
+        queuedEngine.nodeTimeoutOverride = 1L;
+
+        try {
+            queuedEngine.run("s-queue", "input");
+        } finally {
+            busyPool.shutdownNow();
+        }
+
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+    }
+
+    @Test
+    void timeOutBudgetIsNotChargedForIntervalsTouchingAPermissionWait() throws Exception {
+        Session s = session("s-flip", "wf-flip");
+        when(sessionRepository.findById("s-flip")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-flip"))
+                .thenReturn(Optional.of(singleWorkerWorkflow("wf-flip")));
+        // The node is asking for permission on every other check, so no interval is
+        // working at both of its ends.
+        java.util.concurrent.atomic.AtomicInteger checks =
+                new java.util.concurrent.atomic.AtomicInteger();
+        when(agentNodeExecutor.isAwaitingPermission(anyString(), anyString()))
+                .thenAnswer(inv -> checks.getAndIncrement() % 2 == 0);
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenAnswer(
+                        inv -> {
+                            Thread.sleep(2500); // far longer than the 1s node timeout
+                            return "done";
+                        });
+        engine.nodeTimeoutOverride = 1;
+
+        engine.run("s-flip", "input");
+
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+    }
+
+    @Test
+    void cancelStopsRunningSessionAsFailedCancelled() throws Exception {
+        Session s = session("s-cancel", "wf-cancel");
+        when(sessionRepository.findById("s-cancel")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-cancel"))
+                .thenReturn(Optional.of(singleWorkerWorkflow("wf-cancel")));
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenAnswer(
+                        inv -> {
+                            started.countDown();
+                            Thread.sleep(30_000);
+                            return "never";
+                        });
+
+        assertThat(engine.runAsync("s-cancel", "input")).isTrue();
+        assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(engine.cancel("s-cancel")).isTrue();
+        for (int i = 0; i < 100 && engine.isActive("s-cancel"); i++) {
+            Thread.sleep(50);
+        }
+
+        assertThat(engine.isActive("s-cancel")).isFalse();
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.FAILED);
+        ArgumentCaptor<WorkflowEvent> captor = ArgumentCaptor.forClass(WorkflowEvent.class);
+        verify(sseManager, atLeastOnce()).broadcast(captor.capture());
+        WorkflowEvent last = captor.getAllValues().get(captor.getAllValues().size() - 1);
+        assertThat(last.getEventType()).isEqualTo(EventType.SESSION_FAILED);
+        assertThat(last.getData().get("error").asText()).isEqualTo("cancelled");
+        assertThat(engine.cancel("s-cancel")).isFalse();
+    }
+
+    @Test
+    void joinNodeReceivesEveryPredecessorsOutput() {
+        WorkflowNode a = node("a", NodeType.WORKER);
+        WorkflowNode b = node("b", NodeType.WORKER);
+        WorkflowNode j = node("j", NodeType.WORKER);
+        WorkflowDefinition wf =
+                chainWorkflow(
+                        "wf-join",
+                        Arrays.asList(
+                                node("start", NodeType.START),
+                                a,
+                                b,
+                                j,
+                                node("end", NodeType.END)),
+                        Arrays.asList(
+                                edge("start", "a", EdgeCondition.ALWAYS),
+                                edge("start", "b", EdgeCondition.ALWAYS),
+                                edge("a", "j", EdgeCondition.ALWAYS),
+                                edge("b", "j", EdgeCondition.ALWAYS),
+                                edge("j", "end", EdgeCondition.ALWAYS)));
+        Session s = session("s-join", "wf-join");
+        when(sessionRepository.findById("s-join")).thenReturn(Optional.of(s));
+        when(workflowRepository.findById("wf-join")).thenReturn(Optional.of(wf));
+        when(agentNodeExecutor.executeNode(
+                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                .thenAnswer(inv -> "output of " + ((WorkflowNode) inv.getArgument(1)).getId());
+
+        engine.run("s-join", "input");
+
+        ArgumentCaptor<String> ctx = ArgumentCaptor.forClass(String.class);
+        verify(agentNodeExecutor)
+                .executeNode(anyString(), org.mockito.ArgumentMatchers.eq(j), ctx.capture(), anyBoolean());
+        assertThat(ctx.getValue()).contains("output of a").contains("output of b");
+        assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
     }
 }

@@ -20,16 +20,19 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
@@ -40,6 +43,7 @@ import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
 import com.loom.domain.WorkflowNode;
 import com.loom.domain.WorkspaceKnowledge;
+import com.loom.engine.SessionRuns;
 import com.loom.engine.StateManager;
 import com.loom.engine.graph.SupervisorExecutionPlan;
 import com.loom.engine.graph.SupervisorResponse;
@@ -54,12 +58,19 @@ import com.loom.transport.SSEManager;
 @Slf4j
 public class SupervisorExecutor {
 
+    /** How long a cancelled batch may take to wind down; a worker saves and removes its worktree. */
+    private static final long SETTLE_SECONDS = 35;
+
+    /** A dispatched worker: its future, and whether it started and has ended. */
+    private record Worker(Future<?> future, AtomicBoolean started, CountDownLatch ended) {}
+
     private final StateManager stateManager;
     private final NodeRunner nodeRunner;
     private final ExecutorService workerExecutor;
     private final WorkspaceKnowledgeRepository knowledgeRepository;
     private final SessionRepository sessionRepository;
     private final SSEManager sseManager;
+    private final SessionRuns runs;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public SupervisorExecutor(
@@ -68,13 +79,15 @@ public class SupervisorExecutor {
             ExecutorService workerExecutor,
             WorkspaceKnowledgeRepository knowledgeRepository,
             SessionRepository sessionRepository,
-            SSEManager sseManager) {
+            SSEManager sseManager,
+            SessionRuns runs) {
         this.stateManager = stateManager;
         this.nodeRunner = nodeRunner;
         this.workerExecutor = workerExecutor;
         this.knowledgeRepository = knowledgeRepository;
         this.sessionRepository = sessionRepository;
         this.sseManager = sseManager;
+        this.runs = runs;
     }
 
     public void run(
@@ -103,15 +116,35 @@ public class SupervisorExecutor {
 
         broadcast(sessionId, EventType.SESSION_STARTED, Map.of());
 
+        // The session works on a branch of its own, never in the user's checkout.
+        try {
+            nodeRunner.beginSession(sessionId);
+        } catch (IllegalStateException e) {
+            session.setStatus(SessionStatus.FAILED);
+            session.setCompletedAt(System.currentTimeMillis());
+            sessionRepository.save(session);
+            broadcast(sessionId, EventType.SESSION_FAILED, Map.of("error", e.getMessage()));
+            return;
+        }
+
         List<WorkspaceKnowledge> workerReports = Collections.EMPTY_LIST;
         int iteration = 0;
         boolean done = false;
         boolean parseFailed = false;
         boolean anyWorkersFailed = false;
+        String mergeNotes = "";
 
-        while (iteration < plan.getMaxIterations() && !done) {
+        while (iteration < plan.getMaxIterations()
+                && !done
+                && !Thread.currentThread().isInterrupted()) {
             // --- SUPERVISOR TURN ---
-            String supervisorCtx = buildSupervisorContext(inputContext, workerReports, iteration);
+            String supervisorCtx =
+                    buildSupervisorContext(
+                            inputContext,
+                            workerReports,
+                            iteration,
+                            plan.getWorkerNodes(),
+                            mergeNotes);
             NodeResult supResult =
                     nodeRunner.run(sessionId, supervisorNode, supervisorCtx, timeoutSeconds);
 
@@ -165,19 +198,34 @@ public class SupervisorExecutor {
 
             // Submit each worker and wait for the batch to complete.
             boolean[] workerFailed = {false};
-            List<Future<?>> outerFutures =
+            List<Worker> workers =
                     dispatchWorkerBatch(
                             sessionId,
                             toDispatch,
                             plan,
-                            inputContext,
+                            buildWorkerContext(inputContext, supervisorResponse.getMessage()),
                             timeoutSeconds,
                             workerFailed);
-            anyWorkersFailed |=
-                    joinWorkerBatch(sessionId, outerFutures, toDispatch.size(), timeoutSeconds);
+            anyWorkersFailed |= joinWorkerBatch(sessionId, workers);
 
             if (workerFailed[0]) {
                 anyWorkersFailed = true;
+            }
+
+            // Bring the workers' file changes together in the session's branch, so the next
+            // batch builds on them.
+            if (!Thread.currentThread().isInterrupted()) {
+                Set<String> completed = new HashSet<>();
+                for (String id : toDispatch) {
+                    if (AgentExecutionStatus.COMPLETED.equals(
+                            stateManager.getStatus(sessionId, id))) {
+                        completed.add(id);
+                    }
+                }
+                mergeNotes = nodeRunner.mergeWorkerWork(sessionId, completed).describe();
+                if (mergeNotes.contains("NOT merged")) {
+                    anyWorkersFailed = true;
+                }
             }
 
             workerReports =
@@ -194,8 +242,14 @@ public class SupervisorExecutor {
         }
 
         // --- COMPUTE TERMINAL STATUS ---
+        // The outcome is decided here: a cancel accepted before this point is reflected in it, one
+        // after it is refused. Also clears the interrupt flag for the final writes below.
+        boolean cancelled = runs.settle(sessionId);
+        Optional<String> branch = nodeRunner.endSession(sessionId);
         SessionStatus terminalStatus;
-        if (done && !anyWorkersFailed && !parseFailed) {
+        if (cancelled) {
+            terminalStatus = SessionStatus.FAILED;
+        } else if (done && !anyWorkersFailed && !parseFailed) {
             terminalStatus = SessionStatus.COMPLETED;
         } else if (parseFailed || iteration >= plan.getMaxIterations()) {
             terminalStatus = SessionStatus.PARTIAL;
@@ -207,6 +261,7 @@ public class SupervisorExecutor {
 
         session.setStatus(terminalStatus);
         session.setCompletedAt(System.currentTimeMillis());
+        session.setBranch(branch.orElse(null));
         sessionRepository.save(session);
 
         EventType terminalEvent =
@@ -214,30 +269,46 @@ public class SupervisorExecutor {
                         ? EventType.SESSION_COMPLETED
                         : EventType.SESSION_FAILED;
 
-        broadcast(sessionId, terminalEvent, Map.of());
+        Map<String, Object> terminalData = new HashMap<>();
+        if (cancelled) {
+            terminalData.put("error", "cancelled");
+        }
+        branch.ifPresent(b -> terminalData.put("branch", b));
+        broadcast(sessionId, terminalEvent, terminalData);
     }
 
-    private List<Future<?>> dispatchWorkerBatch(
+    private List<Worker> dispatchWorkerBatch(
             String sessionId,
             List<String> toDispatch,
             SupervisorExecutionPlan plan,
             String inputContext,
             long timeoutSeconds,
             boolean[] workerFailedRef) {
-        List<Future<?>> outerFutures = new ArrayList<>();
+        List<Worker> workers = new ArrayList<>();
         for (String nodeId : toDispatch) {
             WorkflowNode workerNode = plan.getNode(nodeId);
+            AtomicBoolean started = new AtomicBoolean();
+            CountDownLatch ended = new CountDownLatch(1);
             Runnable task =
                     () -> {
-                        NodeResult r =
-                                nodeRunner.run(
-                                        sessionId, workerNode, inputContext, timeoutSeconds, true);
-                        if (r.status() != AgentExecutionStatus.COMPLETED) {
-                            workerFailedRef[0] = true;
+                        started.set(true);
+                        try {
+                            NodeResult r =
+                                    nodeRunner.run(
+                                            sessionId,
+                                            workerNode,
+                                            inputContext,
+                                            timeoutSeconds,
+                                            true);
+                            if (r.status() != AgentExecutionStatus.COMPLETED) {
+                                workerFailedRef[0] = true;
+                            }
+                        } finally {
+                            ended.countDown();
                         }
                     };
             try {
-                outerFutures.add(workerExecutor.submit(task));
+                workers.add(new Worker(workerExecutor.submit(task), started, ended));
             } catch (RejectedExecutionException ree) {
                 log.warn(
                         "runSupervisor: workerExecutor rejected node '{}' in session {}",
@@ -251,36 +322,49 @@ public class SupervisorExecutor {
                 workerFailedRef[0] = true;
             }
         }
-        return outerFutures;
+        return workers;
     }
 
-    private boolean joinWorkerBatch(
-            String sessionId, List<Future<?>> outerFutures, int workerCount, long timeoutSeconds) {
-        long batchDeadline =
-                System.currentTimeMillis() + (workerCount + 1) * timeoutSeconds * 1000L;
+    /**
+     * Waits for every worker of the batch. Each worker is already bounded by its own node timeout
+     * (which excludes queueing and permission waits), so the batch itself has no deadline.
+     *
+     * @return {@code true} when any worker failed or the wait was interrupted
+     */
+    private boolean joinWorkerBatch(String sessionId, List<Worker> workers) {
+        boolean failed = false;
+        for (Worker worker : workers) {
+            try {
+                worker.future().get();
+            } catch (InterruptedException e) {
+                workers.forEach(w -> w.future().cancel(true));
+                awaitEnded(workers);
+                Thread.currentThread().interrupt();
+                return true;
+            } catch (ExecutionException e) {
+                log.warn("runSupervisor: worker failed for session {}", sessionId, e.getCause());
+                failed = true;
+            }
+        }
+        return failed;
+    }
+
+    /**
+     * Waits for the workers that had started to finish winding down. Cancelling a future does not
+     * wait for its task, and the session's workspace must not be removed while a worker is still
+     * writing to it.
+     */
+    private static void awaitEnded(List<Worker> workers) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETTLE_SECONDS);
         try {
-            for (int i = 0; i < outerFutures.size(); i++) {
-                long remaining = batchDeadline - System.currentTimeMillis();
-                if (remaining > 0) {
-                    outerFutures.get(i).get(remaining, TimeUnit.MILLISECONDS);
-                } else {
-                    log.warn("runSupervisor: worker batch timed out for session {}", sessionId);
-                    for (int j = i; j < outerFutures.size(); j++) {
-                        outerFutures.get(j).cancel(true);
-                    }
-                    return true;
+            for (Worker worker : workers) {
+                if (worker.started().get()) {
+                    worker.ended().await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
                 }
             }
-        } catch (TimeoutException bte) {
-            log.warn("runSupervisor: worker batch timed out for session {}", sessionId);
-            for (Future<?> f : outerFutures) {
-                f.cancel(true);
-            }
-            return true;
-        } catch (Exception ignored) {
-            // individual worker failures are already recorded inside NodeRunner
+        } catch (InterruptedException e) {
+            // gave up waiting; the caller restores the interrupt
         }
-        return false;
     }
 
     private Optional<SupervisorResponse> parseSupervisorResponse(String rawOutput) {
@@ -311,11 +395,40 @@ public class SupervisorExecutor {
         return last != null ? Optional.of(last) : Optional.empty();
     }
 
+    /** What a worker is given: the goal, plus the supervisor's instructions when it sent any. */
+    private static String buildWorkerContext(String goal, String instructions) {
+        if (instructions == null || instructions.isBlank()) {
+            return goal;
+        }
+        return "GOAL: " + goal + "\n\nSUPERVISOR INSTRUCTIONS:\n" + instructions;
+    }
+
     private String buildSupervisorContext(
-            String goal, List<WorkspaceKnowledge> reports, int iteration) {
+            String goal,
+            List<WorkspaceKnowledge> reports,
+            int iteration,
+            List<WorkflowNode> workers,
+            String mergeNotes) {
         StringBuilder sb = new StringBuilder();
         sb.append("GOAL: ").append(goal).append("\n\n");
         sb.append("ITERATION: ").append(iteration).append("\n\n");
+        sb.append("WORKERS YOU CAN DISPATCH TO:\n");
+        for (WorkflowNode worker : workers) {
+            sb.append("- ").append(worker.getId());
+            if (worker.getLabel() != null && !worker.getLabel().isBlank()) {
+                sb.append(" (").append(worker.getLabel()).append(")");
+            }
+            sb.append("\n");
+        }
+        sb.append(
+                """
+
+                RESPONSE FORMAT: finish your answer with one JSON object and nothing after it:
+                {"done": false, "dispatchTo": ["<worker id>", ...], "message": "<instructions for those workers>"}
+                Use "done": true with an empty "dispatchTo" once the goal is met. Only the worker ids \
+                listed above are valid.
+
+                """);
         if (reports.isEmpty()) {
             sb.append("No worker reports yet.\n");
         } else {
@@ -327,6 +440,9 @@ public class SupervisorExecutor {
                         .append(r.getContent())
                         .append("\n");
             }
+        }
+        if (mergeNotes != null && !mergeNotes.isBlank()) {
+            sb.append("\nWORKSPACE (file changes of the last batch):\n").append(mergeNotes).append("\n");
         }
         return sb.toString();
     }

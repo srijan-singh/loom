@@ -161,7 +161,7 @@ public class LocalServer {
                                     sessionRoutes.register(config.routes);
                                     workspaceRoutes.register(config.routes);
                                 })
-                        .start(port);
+                        .start("127.0.0.1", port);
         log.info("Started Loom engine on port {}", port);
     }
 

@@ -69,8 +69,11 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
 @Slf4j
 public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
-    /** Default time the agent may take to answer one prompt (a local model may load first). */
-    public static final Duration DEFAULT_PROMPT_TIMEOUT = Duration.ofMinutes(3);
+    /**
+     * Backstop for one prompt of a hung agent. The time a node may actively work is bounded by its
+     * node timeout, which excludes the wait for permission answers; this must outlast those waits.
+     */
+    public static final Duration DEFAULT_PROMPT_TIMEOUT = Duration.ofMinutes(30);
 
     /** Default time to wait for a user to answer a permission request. */
     public static final Duration DEFAULT_PERMISSION_TIMEOUT = Duration.ofMinutes(10);

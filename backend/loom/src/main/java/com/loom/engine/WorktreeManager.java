@@ -26,13 +26,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Manages per-node git worktrees that provide filesystem isolation for parallel SUPERVISOR worker
- * nodes. Each node attempt gets its own worktree so it can write files without interfering with
- * sibling nodes running concurrently, and a worktree kept after a failed attempt never blocks the
- * next one.
+ * Manages git worktrees. Each session gets one on its own branch, so the user's checkout is never
+ * edited. Parallel SUPERVISOR worker nodes get a further worktree each, branched from the session's,
+ * so they can write files without interfering with siblings; a worktree kept after a failed
+ * attempt never blocks the next one.
  *
- * <p>Worktrees are only created for SUPERVISOR worker nodes running in parallel; sequential chain
- * nodes share the main working directory and do not need worktrees.
+ * <p>Sequential nodes work directly in the session's worktree.
  *
  * <p>Worktree root: {@code
  * <applicationSupportDir>/loom/worktrees/<executionId>-<nodeId>-<attempt>/}. After creation a
@@ -114,6 +113,316 @@ public class WorktreeManager {
         return worktreePath.toString();
     }
 
+    /** A session's own worktree, on its own branch, that the session's nodes work in. */
+    public record SessionWorktree(String path, String branch) {}
+
+    /**
+     * Creates the session's worktree on a new branch {@code loom/session-<sessionId>} cut from the
+     * repository's current HEAD. The user's checkout is never touched; the session's result is the
+     * branch.
+     */
+    public SessionWorktree createSession(String sessionId, String repoPath)
+            throws WorktreeException {
+        Path path = worktreeRoot.resolve("session-" + sessionId);
+        String branch = "loom/session-" + sessionId;
+        try {
+            Files.createDirectories(worktreeRoot);
+        } catch (IOException e) {
+            throw new WorktreeException(
+                    "Failed to create worktree root directory: " + worktreeRoot, e);
+        }
+        git(Paths.get(repoPath), "worktree", "add", "-b", branch, path.toString(), "HEAD");
+        try {
+            // Remembered so that, whatever the agent did to the branch, "no work" means "the tip
+            // is still where it was cut"; git drops this setting together with the branch.
+            git(
+                    Paths.get(repoPath),
+                    "config",
+                    "branch." + branch + ".loomBase",
+                    git(path, "rev-parse", "HEAD").strip());
+        } catch (WorktreeException e) {
+            // A half-made session must not be left behind for open() to run in.
+            try {
+                git(Paths.get(repoPath), "worktree", "remove", "--force", path.toString());
+                git(Paths.get(repoPath), "branch", "-D", branch);
+            } catch (WorktreeException cleanupFailure) {
+                log.error(
+                        "WorktreeManager: could not remove the half-created session worktree {}: {}",
+                        path,
+                        cleanupFailure.getMessage());
+                e.addSuppressed(cleanupFailure);
+            }
+            throw e;
+        }
+        log.info("WorktreeManager: created session worktree {} on branch {}", path, branch);
+        return new SessionWorktree(path.toString(), branch);
+    }
+
+    /**
+     * Commits everything in the worktree (including untracked files) to its current branch.
+     *
+     * @return {@code true} if a commit was made, {@code false} if there was nothing to commit
+     */
+    public boolean commitAll(String worktreePath, String message) throws WorktreeException {
+        Path dir = owned(worktreePath);
+        if (git(dir, "status", "--porcelain", "--untracked-files=all").isBlank()) {
+            return false;
+        }
+        commit(dir, message);
+        return true;
+    }
+
+    /**
+     * Merges {@code branch} into the branch checked out in the worktree. A merge that cannot be
+     * completed (conflicts) is aborted and leaves the worktree as it was.
+     *
+     * @return {@code true} if merged, {@code false} if it was aborted
+     */
+    public boolean merge(String worktreePath, String branch) throws WorktreeException {
+        Path dir = owned(worktreePath);
+        try {
+            git(
+                    dir,
+                    "-c",
+                    "user.name=Loom",
+                    "-c",
+                    "user.email=loom@localhost",
+                    "merge",
+                    "--no-ff",
+                    "--no-verify",
+                    "-m",
+                    "Loom: merge " + branch,
+                    branch);
+            return true;
+        } catch (WorktreeException e) {
+            log.warn("WorktreeManager: merging {} failed, aborting: {}", branch, e.getMessage());
+            try {
+                git(dir, "merge", "--abort");
+            } catch (WorktreeException ignored) {
+                // nothing to abort: the merge never started
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Ends a session's worktree: commits what is left, removes the directory and, when the session
+     * changed nothing, its branch too.
+     *
+     * @return the branch holding the session's work, or empty when there is none
+     */
+    public Optional<String> finishSession(SessionWorktree session) throws WorktreeException {
+        return settle(
+                owned(session.path()),
+                session.branch(),
+                "Loom: final state of " + session.branch());
+    }
+
+    /**
+     * Settles a session worktree an earlier engine process left behind (it crashed or was stopped
+     * mid-session): whatever its agents had written is committed to the session's branch and the
+     * directory is removed.
+     *
+     * @return the branch holding the session's work, or empty when there was no worktree or the
+     *     session had changed nothing
+     */
+    public Optional<String> recoverSession(String sessionId) throws WorktreeException {
+        Path dir = worktreeRoot.resolve("session-" + sessionId);
+        if (!Files.isDirectory(dir)) {
+            // Removed by an earlier run whose branch may not have reached the session record.
+            try {
+                Path marker = branchMarker(dir);
+                if (!Files.isRegularFile(marker)) {
+                    return Optional.empty();
+                }
+                String content = Files.readString(marker);
+                // The repository path follows the first newline and may itself contain newlines.
+                int split = content.indexOf('\n');
+                String recorded = (split < 0 ? content : content.substring(0, split)).strip();
+                String repo = split < 0 ? "" : content.substring(split + 1);
+                // An interrupted cleanup can leave a marker for a branch that is already gone.
+                if (recorded.isEmpty() || !branchExists(repo, recorded)) {
+                    Files.deleteIfExists(marker);
+                    return Optional.empty();
+                }
+                return Optional.of(recorded);
+            } catch (IOException e) {
+                throw new WorktreeException(
+                        "Cannot read the branch marker of session " + sessionId, e);
+            }
+        }
+        String branch = "loom/session-" + sessionId;
+        return settle(dir, branch, "Loom: state of " + branch + " when the engine stopped");
+    }
+
+    /**
+     * Forgets the branch marker of a session once its branch is saved in the session record, so
+     * that {@link #recoverSession} stops reporting it.
+     */
+    public void clearSessionMarker(String sessionId) {
+        try {
+            Files.deleteIfExists(branchMarker(worktreeRoot.resolve("session-" + sessionId)));
+        } catch (IOException e) {
+            log.warn("WorktreeManager: could not remove the marker of session {}", sessionId, e);
+        }
+    }
+
+    /** The file that remembers a session's branch once its worktree directory is gone. */
+    private Path branchMarker(Path sessionDir) {
+        return worktreeRoot.resolve(sessionDir.getFileName() + ".branch");
+    }
+
+    /**
+     * Commits what is left in a session worktree and removes it. If the agent moved the worktree
+     * off the session's branch (a detached HEAD, or another branch), the commits made there are
+     * kept too and that branch is the one reported.
+     */
+    private Optional<String> settle(Path dir, String branch, String message)
+            throws WorktreeException {
+        commit(dir, message, true);
+        Path repo = mainWorktree(dir);
+        Path marker = branchMarker(dir);
+        String stray = null;
+        if (!git(dir, "rev-parse", "HEAD")
+                .strip()
+                .equals(git(repo, "rev-parse", "refs/heads/" + branch).strip())) {
+            stray = currentBranch(dir);
+            if (stray == null) {
+                // A branch made for this HEAD by an earlier settle that was interrupted.
+                stray = recordedBranchAtHead(dir, repo, branch, marker);
+            }
+            if (stray == null && hasUnreferencedCommits(dir)) {
+                stray = branch + "-head-" + System.currentTimeMillis();
+                writeMarker(marker, stray, repo); // before the branch, so a restart finds it
+                git(dir, "branch", stray, "HEAD");
+                log.warn("WorktreeManager: {} left its branch; its commits are kept on {}", dir, stray);
+            }
+        }
+        boolean ownHoldsWork = branchHoldsWork(repo, branch);
+        String result = stray != null ? stray : (ownHoldsWork ? branch : null);
+        // The outcome is recorded before the directory goes: the branch is then always findable,
+        // by this file if the engine stops before the session record has it, and a session that
+        // changed nothing leaves no marker for a restart to report.
+        if (result != null) {
+            writeMarker(marker, result, repo);
+        } else {
+            try {
+                Files.deleteIfExists(marker);
+            } catch (IOException e) {
+                throw new WorktreeException("Cannot remove the branch marker " + marker, e);
+            }
+        }
+        if (!cleanup(dir.toString())) {
+            return Optional.of(result != null ? result : branch); // kept; details were logged
+        }
+        if (!ownHoldsWork) {
+            git(repo, "branch", "-D", branch);
+        }
+        return Optional.ofNullable(result);
+    }
+
+    /**
+     * Whether the marker's branch still exists in the repository the marker names. Only a
+     * successful query that finds no such branch answers false; a failed one is thrown.
+     */
+    private static boolean branchExists(String repo, String branch) throws WorktreeException {
+        if (repo.isEmpty()) {
+            return false;
+        }
+        String ref = "refs/heads/" + branch;
+        return git(Paths.get(repo), "for-each-ref", "--format=%(refname)", ref).strip().equals(ref);
+    }
+
+    /** The marker holds the branch, then the repository that has it. */
+    private static void writeMarker(Path marker, String branch, Path repo)
+            throws WorktreeException {
+        try {
+            Files.writeString(marker, branch + "\n" + repo);
+        } catch (IOException e) {
+            throw new WorktreeException("Cannot write the branch marker " + marker, e);
+        }
+    }
+
+    /** The branch the marker names, if it exists and points at the worktree's HEAD. */
+    private static String recordedBranchAtHead(Path dir, Path repo, String branch, Path marker)
+            throws WorktreeException {
+        if (!Files.isRegularFile(marker)) {
+            return null;
+        }
+        try {
+            String recorded = Files.readString(marker).lines().findFirst().orElse("").strip();
+            if (recorded.equals(branch)) {
+                return null;
+            }
+            return git(repo, "rev-parse", "--verify", "-q", "refs/heads/" + recorded)
+                            .strip()
+                            .equals(git(dir, "rev-parse", "HEAD").strip())
+                    ? recorded
+                    : null;
+        } catch (IOException e) {
+            throw new WorktreeException("Cannot read the branch marker " + marker, e);
+        } catch (WorktreeException e) {
+            return null; // the recorded branch was never created
+        }
+    }
+
+    /** The branch checked out in the worktree, or null when HEAD is detached. */
+    private static String currentBranch(Path dir) {
+        try {
+            return git(dir, "symbolic-ref", "--short", "-q", "HEAD").strip();
+        } catch (WorktreeException e) {
+            return null;
+        }
+    }
+
+    private static boolean hasUnreferencedCommits(Path dir) throws WorktreeException {
+        return !"0"
+                .equals(
+                        git(dir, "rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes")
+                                .strip());
+    }
+
+    /**
+     * Whether the branch's tip has moved from where it was cut. A branch with no recorded starting
+     * point is taken to hold work.
+     */
+    private boolean branchHoldsWork(Path repo, String branch) throws WorktreeException {
+        String base;
+        try {
+            base = git(repo, "config", "--get", "branch." + branch + ".loomBase").strip();
+        } catch (WorktreeException e) {
+            return true;
+        }
+        return !base.equals(git(repo, "rev-parse", "refs/heads/" + branch).strip());
+    }
+
+    /** The commit the worktree's HEAD is at. */
+    public String head(String worktreePath) throws WorktreeException {
+        return git(owned(worktreePath), "rev-parse", "HEAD").strip();
+    }
+
+    private static void commit(Path dir, String message) throws WorktreeException {
+        commit(dir, message, false);
+    }
+
+    private static void commit(Path dir, String message, boolean onlyIfDirty)
+            throws WorktreeException {
+        if (onlyIfDirty && git(dir, "status", "--porcelain", "--untracked-files=all").isBlank()) {
+            return;
+        }
+        git(dir, "add", "-A");
+        git(
+                dir,
+                "-c",
+                "user.name=Loom",
+                "-c",
+                "user.email=loom@localhost",
+                "commit",
+                "--no-verify",
+                "-m",
+                message);
+    }
+
     /**
      * Saves the worktree's work onto a branch ({@code loom/<worktree name>-<time>}) so that
      * removing the worktree does not discard it: uncommitted and untracked changes are committed
@@ -125,23 +434,24 @@ public class WorktreeManager {
      * @throws WorktreeException if the work could not be saved; the worktree must then be kept
      */
     public Optional<String> preserve(String worktreePath) throws WorktreeException {
+        return preserve(worktreePath, null);
+    }
+
+    /**
+     * Same as {@link #preserve(String)}; given the commit the worktree started at, a HEAD that
+     * moved away from it counts as work too, even when a branch the worktree made already
+     * references it.
+     */
+    public Optional<String> preserve(String worktreePath, String baseCommit)
+            throws WorktreeException {
         Path dir = owned(worktreePath);
         // Untracked files are requested explicitly: status.showUntrackedFiles=no must not hide
         // them.
         boolean dirty = !git(dir, "status", "--porcelain", "--untracked-files=all").isBlank();
         boolean unreferencedCommits =
-                !"0"
-                        .equals(
-                                git(
-                                                dir,
-                                                "rev-list",
-                                                "--count",
-                                                "HEAD",
-                                                "--not",
-                                                "--branches",
-                                                "--tags",
-                                                "--remotes")
-                                        .strip());
+                hasUnreferencedCommits(dir)
+                        || (baseCommit != null
+                                && !baseCommit.equals(git(dir, "rev-parse", "HEAD").strip()));
         if (!dirty && !unreferencedCommits) {
             return Optional.empty();
         }
@@ -149,17 +459,7 @@ public class WorktreeManager {
         String branch = "loom/" + name + "-" + System.currentTimeMillis();
         git(dir, "checkout", "-b", branch);
         if (dirty) {
-            git(dir, "add", "-A");
-            git(
-                    dir,
-                    "-c",
-                    "user.name=Loom",
-                    "-c",
-                    "user.email=loom@localhost",
-                    "commit",
-                    "--no-verify",
-                    "-m",
-                    "Loom: work from " + name);
+            commit(dir, "Loom: work from " + name);
         }
         log.info("WorktreeManager: preserved work from {} on branch {}", dir, branch);
         return Optional.of(branch);

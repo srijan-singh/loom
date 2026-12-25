@@ -37,6 +37,12 @@ public enum LoomEnv {
     /** Filesystem path for the SQLite database file. Default: {@code ./loom.db}. */
     LOOM_DB_PATH("LOOM_DB_PATH", "./loom.db"),
 
+    /**
+     * Database an earlier version left behind, copied to {@link #LOOM_DB_PATH} at startup when
+     * that file does not exist yet. Default: none.
+     */
+    LOOM_IMPORT_DB_PATH("LOOM_IMPORT_DB_PATH", null),
+
     // ── Workspace ─────────────────────────────────────────────────────────────
     /**
      * Git repository the coding agent works in and parallel workers' worktrees branch from.

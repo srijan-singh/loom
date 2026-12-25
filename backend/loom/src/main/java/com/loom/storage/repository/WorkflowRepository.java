@@ -60,6 +60,16 @@ public class WorkflowRepository extends BaseRepository<WorkflowDefinition> {
         setMapper(this::map);
     }
 
+    /** Deletes the workflow; its sessions keep their record but no longer name it. */
+    @Override
+    public void delete(String id) {
+        deleteAfter(
+                id,
+                "DELETE FROM workspace_workflows WHERE workflow_definition_id = ?",
+                "UPDATE sessions SET workflow_definition_id = NULL"
+                        + " WHERE workflow_definition_id = ?");
+    }
+
     public void save(WorkflowDefinition wf) {
         db().update(
                         SAVE,

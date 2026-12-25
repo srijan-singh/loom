@@ -56,6 +56,19 @@ public class DatabaseManager {
     // ── construction ──────────────────────────────────────────────────────────
 
     private static final String SCHEMA_PATH = "/db/schema/initialSchema.sql";
+
+    /** Schema version of {@code initialSchema.sql}, and of databases made before versioning. */
+    private static final int BASE_VERSION = 1;
+
+    /**
+     * Upgrades for databases created by an earlier schema, oldest first; entry {@code i} takes the
+     * schema from version {@code BASE_VERSION + i} to the next. {@code CREATE TABLE IF NOT EXISTS}
+     * never alters an existing table, so every change to {@code initialSchema.sql} must also be
+     * appended here (as one statement) — never edited or reordered once released.
+     */
+    private static final List<String> MIGRATIONS =
+            List.of("ALTER TABLE sessions ADD COLUMN branch TEXT");
+
     private final String jdbcUrl;
 
     public DatabaseManager() {
@@ -92,6 +105,30 @@ public class DatabaseManager {
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException("update failed: " + sql, e);
+        }
+    }
+
+    /**
+     * Runs each statement, in order and in one transaction, binding {@code id} as its only
+     * parameter. All take effect or none does.
+     */
+    public void updateAllWithId(String id, String... statements) {
+        try (Connection conn = getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                for (String sql : statements) {
+                    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                        ps.setString(1, id);
+                        ps.executeUpdate();
+                    }
+                }
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("transaction failed for id " + id, e);
         }
     }
 
@@ -142,19 +179,31 @@ public class DatabaseManager {
         try (Connection conn = getConnection();
                 Statement stmt = conn.createStatement()) {
 
+            boolean existing = tableExists(stmt, "sessions");
             String schemaSQL = loadSchemaFromResource();
 
-            // Split by semicolon and execute each statement.
-            // Strip leading comment lines from each chunk before checking emptiness —
-            // a chunk that starts with "-- comment\nCREATE TABLE..." is valid SQL.
-            String[] statements = schemaSQL.split(";");
-            for (String sql : statements) {
-                String trimmed = sql.trim();
-                // Remove leading comment lines so the DDL beneath them is not skipped
-                trimmed = trimmed.replaceAll("(?m)^--[^\n]*\\n?", "").trim();
-                if (!trimmed.isEmpty()) {
-                    stmt.executeUpdate(trimmed);
+            // One transaction for the tables and the version, so a crash between them cannot
+            // leave a fresh database that a later migration tries to alter again.
+            conn.setAutoCommit(false);
+            try {
+                // Split by semicolon and execute each statement.
+                // Strip leading comment lines from each chunk before checking emptiness —
+                // a chunk that starts with "-- comment\nCREATE TABLE..." is valid SQL.
+                String[] statements = schemaSQL.split(";");
+                for (String sql : statements) {
+                    String trimmed = sql.trim();
+                    // Remove leading comment lines so the DDL beneath them is not skipped
+                    trimmed = trimmed.replaceAll("(?m)^--[^\n]*\\n?", "").trim();
+                    if (!trimmed.isEmpty()) {
+                        stmt.executeUpdate(trimmed);
+                    }
                 }
+
+                migrate(stmt, existing);
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
             }
 
             log.info("Database schema initialized successfully");
@@ -166,6 +215,43 @@ public class DatabaseManager {
             log.error("Failed to load schema file from resources", e);
             throw new RuntimeException("Schema file not found", e);
         }
+    }
+
+    private static boolean tableExists(Statement stmt, String table) throws SQLException {
+        try (ResultSet rs =
+                stmt.executeQuery(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '"
+                                + table
+                                + "'")) {
+            return rs.next();
+        }
+    }
+
+    /**
+     * Brings a database made by an older schema up to date and records the version in {@code PRAGMA
+     * user_version}. A fresh database already has the latest shape and only gets the version.
+     */
+    private void migrate(Statement stmt, boolean existing) throws SQLException {
+        int target = BASE_VERSION + MIGRATIONS.size();
+        int version = target;
+        if (existing) {
+            try (ResultSet rs = stmt.executeQuery("PRAGMA user_version")) {
+                version = Math.max(rs.getInt(1), BASE_VERSION);
+            }
+        }
+        if (version > target) {
+            throw new SQLException(
+                    "database schema version "
+                            + version
+                            + " is newer than this engine supports ("
+                            + target
+                            + ")");
+        }
+        for (int i = version - BASE_VERSION; i < MIGRATIONS.size(); i++) {
+            log.info("Migrating database schema to version {}", BASE_VERSION + i + 1);
+            stmt.executeUpdate(MIGRATIONS.get(i));
+        }
+        stmt.executeUpdate("PRAGMA user_version = " + target);
     }
 
     private String loadSchemaFromResource() throws IOException {

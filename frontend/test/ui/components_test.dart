@@ -200,6 +200,43 @@ void main() {
       expect(find.text('PR Review Workflow'), findsOneWidget);
       expect(find.text('2 agents'), findsOneWidget);
     });
+
+    testWidgets('shows the branch holding the session\'s work', (tester) async {
+      final session = Session(
+        id: 's-2',
+        workspaceId: 'ws-1',
+        workflowDefinitionId: 'wf-1',
+        status: SessionStatus.running,
+        startedAt: DateTime.now().millisecondsSinceEpoch - 10000,
+        branch: 'loom/session-s-2',
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          SessionRow(session: session, workflowName: 'PR Review Workflow'),
+        ),
+      );
+
+      expect(find.text('loom/session-s-2'), findsOneWidget);
+    });
+
+    testWidgets('shows no branch line when there is none', (tester) async {
+      final session = Session(
+        id: 's-3',
+        workspaceId: 'ws-1',
+        workflowDefinitionId: 'wf-1',
+        status: SessionStatus.running,
+        startedAt: DateTime.now().millisecondsSinceEpoch - 10000,
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          SessionRow(session: session, workflowName: 'PR Review Workflow'),
+        ),
+      );
+
+      expect(find.textContaining('loom/'), findsNothing);
+    });
   });
 
   // ---------------------------------------------------------------------------

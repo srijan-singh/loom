@@ -63,6 +63,15 @@ class SessionRow extends StatelessWidget {
                     _agentCountLabel(session.agentCount),
                     style: TextStyle(fontSize: 12, color: colors.ink3),
                   ),
+                  if (session.branch != null)
+                    Text(
+                      session.branch!,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                          color: colors.ink3),
+                    ),
                 ],
               ),
             ),

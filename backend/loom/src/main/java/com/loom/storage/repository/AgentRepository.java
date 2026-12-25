@@ -41,6 +41,15 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
         setMapper(this::map);
     }
 
+    /** Deletes the agent; past executions keep their record but no longer name it. */
+    @Override
+    public void delete(String id) {
+        deleteAfter(
+                id,
+                "UPDATE agent_executions SET agent_definition_id = NULL"
+                        + " WHERE agent_definition_id = ?");
+    }
+
     public void save(AgentDefinition agent) {
         db().update(
                         SAVE,

@@ -108,8 +108,11 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
 # Copy loom-engine.jar next to the executable so _resolveJarPath() can find it.
-set(LOOM_ENGINE_JAR "${CMAKE_CURRENT_SOURCE_DIR}/../macos/Runner/Resources/loom-engine.jar")
+# The JAR is a build output (`./gradlew shadowJar` in backend/loom), not a committed file.
+set(LOOM_ENGINE_JAR "${CMAKE_CURRENT_SOURCE_DIR}/../../backend/loom/build/libs/loom-engine.jar")
 if(EXISTS "${LOOM_ENGINE_JAR}")
   install(FILES "${LOOM_ENGINE_JAR}" DESTINATION "${CMAKE_INSTALL_PREFIX}"
     COMPONENT Runtime)
+else()
+  message(WARNING "loom-engine.jar not found at ${LOOM_ENGINE_JAR}; the bundle will not contain the engine. Run `./gradlew shadowJar` in backend/loom first.")
 endif()

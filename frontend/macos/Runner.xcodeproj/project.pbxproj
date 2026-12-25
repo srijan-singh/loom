@@ -244,6 +244,7 @@
 			buildConfigurationList = 33CC10FB2044A3C60003C045 /* Build configuration list for PBXNativeTarget "Runner" */;
 			buildPhases = (
 				00F9DE89868B3A38A3C49F8F /* [CP] Check Pods Manifest.lock */,
+				AA000003AA000003AA000003 /* Copy loom-engine.jar */,
 				33CC10E92044A3C60003C045 /* Sources */,
 				33CC10EA2044A3C60003C045 /* Frameworks */,
 				33CC10EB2044A3C60003C045 /* Resources */,
@@ -335,6 +336,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		AA000003AA000003AA000003 /* Copy loom-engine.jar */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/../../backend/loom/build/libs/loom-engine.jar",
+			);
+			name = "Copy loom-engine.jar";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(PROJECT_DIR)/Runner/Resources/loom-engine.jar",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "SRC=\"$PROJECT_DIR/../../backend/loom/build/libs/loom-engine.jar\"\nif [ ! -f \"$SRC\" ]; then\n    echo \"error: $SRC not found. Run './gradlew shadowJar' in backend/loom first.\" >&2\n    exit 1\nfi\nmkdir -p \"$PROJECT_DIR/Runner/Resources\"\ncp \"$SRC\" \"$PROJECT_DIR/Runner/Resources/loom-engine.jar\"\n";
+		};
 		00F9DE89868B3A38A3C49F8F /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;

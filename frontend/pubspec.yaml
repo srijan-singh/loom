@@ -17,7 +17,7 @@ dependencies:
   dio: ^5.4.0
 
   # Secure storage for API keys
-  flutter_secure_storage: ^9.0.0
+  flutter_secure_storage: ^11.2.0
 
   # Preferences for flags (onboarding complete, etc.)
   shared_preferences: ^2.5.6

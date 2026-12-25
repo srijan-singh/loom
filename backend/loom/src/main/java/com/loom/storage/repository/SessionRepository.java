@@ -20,6 +20,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
+import java.util.Map;
 
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
@@ -46,6 +47,7 @@ public class SessionRepository extends BaseRepository<Session> {
     private static final String SAVE =
             upsert(
                     TABLE,
+                    Map.of(COL_WORKFLOW_DEFINITION_ID, "workflow_definitions"),
                     COL_ID,
                     COL_WORKSPACE_ID,
                     COL_WORKFLOW_DEFINITION_ID,
@@ -74,13 +76,12 @@ public class SessionRepository extends BaseRepository<Session> {
     }
 
     public void save(Session session) {
-        String workflowId = existing("workflow_definitions", session.getWorkflowDefinitionId());
         db().update(
                         SAVE,
                         ps -> {
                             ps.setString(1, session.getId());
                             ps.setString(2, session.getWorkspaceId());
-                            ps.setString(3, workflowId);
+                            ps.setString(3, session.getWorkflowDefinitionId());
                             ps.setString(
                                     4,
                                     session.getStatus() != null

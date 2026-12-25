@@ -132,13 +132,28 @@ public class WorktreeManager {
                     "Failed to create worktree root directory: " + worktreeRoot, e);
         }
         git(Paths.get(repoPath), "worktree", "add", "-b", branch, path.toString(), "HEAD");
-        // Remembered so that, whatever the agent did to the branch, "no work" means "the tip is
-        // still where it was cut"; git drops this setting together with the branch.
-        git(
-                Paths.get(repoPath),
-                "config",
-                "branch." + branch + ".loomBase",
-                git(path, "rev-parse", "HEAD").strip());
+        try {
+            // Remembered so that, whatever the agent did to the branch, "no work" means "the tip
+            // is still where it was cut"; git drops this setting together with the branch.
+            git(
+                    Paths.get(repoPath),
+                    "config",
+                    "branch." + branch + ".loomBase",
+                    git(path, "rev-parse", "HEAD").strip());
+        } catch (WorktreeException e) {
+            // A half-made session must not be left behind for open() to run in.
+            try {
+                git(Paths.get(repoPath), "worktree", "remove", "--force", path.toString());
+                git(Paths.get(repoPath), "branch", "-D", branch);
+            } catch (WorktreeException cleanupFailure) {
+                log.error(
+                        "WorktreeManager: could not remove the half-created session worktree {}: {}",
+                        path,
+                        cleanupFailure.getMessage());
+                e.addSuppressed(cleanupFailure);
+            }
+            throw e;
+        }
         log.info("WorktreeManager: created session worktree {} on branch {}", path, branch);
         return new SessionWorktree(path.toString(), branch);
     }
@@ -214,10 +229,36 @@ public class WorktreeManager {
     public Optional<String> recoverSession(String sessionId) throws WorktreeException {
         Path dir = worktreeRoot.resolve("session-" + sessionId);
         if (!Files.isDirectory(dir)) {
-            return Optional.empty();
+            // Removed by an earlier run whose branch may not have reached the session record.
+            try {
+                Path marker = branchMarker(dir);
+                return Files.isRegularFile(marker)
+                        ? Optional.of(Files.readString(marker).strip())
+                        : Optional.empty();
+            } catch (IOException e) {
+                throw new WorktreeException(
+                        "Cannot read the branch marker of session " + sessionId, e);
+            }
         }
         String branch = "loom/session-" + sessionId;
         return settle(dir, branch, "Loom: state of " + branch + " when the engine stopped");
+    }
+
+    /**
+     * Forgets the branch marker of a session once its branch is saved in the session record, so
+     * that {@link #recoverSession} stops reporting it.
+     */
+    public void clearSessionMarker(String sessionId) {
+        try {
+            Files.deleteIfExists(branchMarker(worktreeRoot.resolve("session-" + sessionId)));
+        } catch (IOException e) {
+            log.warn("WorktreeManager: could not remove the marker of session {}", sessionId, e);
+        }
+    }
+
+    /** The file that remembers a session's branch once its worktree directory is gone. */
+    private Path branchMarker(Path sessionDir) {
+        return worktreeRoot.resolve(sessionDir.getFileName() + ".branch");
     }
 
     /**
@@ -240,11 +281,27 @@ public class WorktreeManager {
                 log.warn("WorktreeManager: {} left its branch; its commits are kept on {}", dir, stray);
             }
         }
+        // Written before the directory goes: the branch is then always findable, by this file if
+        // the engine stops before the session record has it.
+        Path marker = branchMarker(dir);
+        try {
+            Files.writeString(marker, stray != null ? stray : branch);
+        } catch (IOException e) {
+            throw new WorktreeException("Cannot write the branch marker " + marker, e);
+        }
         if (!cleanup(dir.toString())) {
             return Optional.of(stray != null ? stray : branch); // kept; details were logged
         }
         Optional<String> own = keepBranchIfItHoldsWork(repo, branch);
-        return stray != null ? Optional.of(stray) : own;
+        Optional<String> result = stray != null ? Optional.of(stray) : own;
+        if (result.isEmpty()) {
+            try {
+                Files.deleteIfExists(marker);
+            } catch (IOException e) {
+                log.warn("WorktreeManager: could not remove {}", marker, e);
+            }
+        }
+        return result;
     }
 
     /** The branch checked out in the worktree, or null when HEAD is detached. */

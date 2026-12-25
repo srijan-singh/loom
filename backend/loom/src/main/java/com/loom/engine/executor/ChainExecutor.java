@@ -46,6 +46,8 @@ import com.loom.transport.SSEManager;
 @Slf4j
 public class ChainExecutor {
 
+    private static final int MAX_JOINED_CHARS = 200_000;
+
     private final StateManager stateManager;
     private final NodeRunner nodeRunner;
     private final SessionRepository sessionRepository;
@@ -236,7 +238,11 @@ public class ChainExecutor {
         nodeInputs.computeIfAbsent(toNodeId, id -> new LinkedHashMap<>()).put(name, text);
     }
 
-    /** One predecessor's output is passed on as is; several are labelled by their node. */
+    /**
+     * One predecessor's output is passed on as is; several are labelled by their node. A join of
+     * more than {@link #MAX_JOINED_CHARS} gives each predecessor an equal share, so context that
+     * several branches inherit from a common ancestor cannot multiply along the graph.
+     */
     private static String joinInputs(Map<String, String> inputs, String fallback) {
         if (inputs == null || inputs.isEmpty()) {
             return fallback;
@@ -244,10 +250,22 @@ public class ChainExecutor {
         if (inputs.size() == 1) {
             return inputs.values().iterator().next();
         }
+        long total = 0;
+        for (String text : inputs.values()) {
+            total += text.length();
+        }
+        int share = total > MAX_JOINED_CHARS ? MAX_JOINED_CHARS / inputs.size() : Integer.MAX_VALUE;
         StringBuilder sb = new StringBuilder();
         inputs.forEach(
-                (from, text) ->
-                        sb.append("## Output of ").append(from).append("\n").append(text).append("\n\n"));
+                (from, text) -> {
+                    sb.append("## Output of ").append(from).append("\n");
+                    if (text.length() > share) {
+                        sb.append(text, 0, share).append("\n[truncated]");
+                    } else {
+                        sb.append(text);
+                    }
+                    sb.append("\n\n");
+                });
         return sb.toString().strip();
     }
 

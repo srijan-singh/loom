@@ -124,14 +124,17 @@ class EngineProcessService {
       throw StateError('Cannot find the home directory (HOME / USERPROFILE).');
     }
     final loomDir = Directory('$home/.loom')..createSync(recursive: true);
-    final dbPath =
-        Platform.environment['LOOM_DB_PATH'] ?? '${loomDir.path}/loom.db';
+    // The engine runs in ~/.loom, so a relative override is resolved here,
+    // against the directory the user launched from.
+    final dbOverride = Platform.environment['LOOM_DB_PATH'];
+    final dbPath = dbOverride == null
+        ? '${loomDir.path}/loom.db'
+        : (File(dbOverride).isAbsolute
+            ? dbOverride
+            : '${Directory.current.path}/$dbOverride');
     // Earlier versions kept the database in the launch directory.
-    final oldDb = File('${Directory.current.path}/loom.db');
-    if (!Platform.environment.containsKey('LOOM_DB_PATH') &&
-        !File(dbPath).existsSync() &&
-        oldDb.existsSync()) {
-      oldDb.copySync(dbPath);
+    if (dbOverride == null) {
+      _importOldDatabase(File('${Directory.current.path}/loom.db'), dbPath);
     }
     // A fixed port would collide with a second instance; the engine announces
     // whichever port it was given. An explicit LOOM_PORT is left alone.
@@ -201,6 +204,44 @@ class EngineProcessService {
           'Engine did not announce LOOM_TOKEN within ${_startupTimeout.inSeconds}s. '
           'Check $logPath for details.'),
     );
+  }
+
+  /// Copies the database [oldDb] left in the launch directory to [dbPath] when
+  /// there is none there yet. SQLite makes the copy, so changes still in the
+  /// write-ahead log are included and a database in use stays consistent; the
+  /// copy goes to a temporary file that is renamed into place only once it is
+  /// complete. A lock file keeps two launchers from importing at once. [oldDb]
+  /// is never modified; if the import fails the launch fails, rather than
+  /// opening an empty history beside it.
+  void _importOldDatabase(File oldDb, String dbPath) {
+    if (!oldDb.existsSync() || File(dbPath).existsSync()) return;
+    final lock = File('$dbPath.import-lock').openSync(mode: FileMode.write);
+    try {
+      lock.lockSync(FileLock.blockingExclusive);
+      if (File(dbPath).existsSync()) return; // another launcher imported it
+      final tmp = File('$dbPath.importing');
+      if (tmp.existsSync()) tmp.deleteSync(); // left by an interrupted import
+      try {
+        final result = Process.runSync('sqlite3', [
+          oldDb.path,
+          '.timeout 10000',
+          ".backup '${tmp.path.replaceAll("'", "''")}'",
+        ]);
+        if (result.exitCode != 0 || !tmp.existsSync()) {
+          throw StateError(
+              'Could not copy the database ${oldDb.path} to $dbPath '
+              '(sqlite3 exit ${result.exitCode}): ${result.stderr}. '
+              'The original is untouched; copy it there yourself or set '
+              'LOOM_DB_PATH.');
+        }
+        tmp.renameSync(dbPath);
+      } finally {
+        if (tmp.existsSync()) tmp.deleteSync();
+      }
+    } finally {
+      lock.unlockSync();
+      lock.closeSync();
+    }
   }
 
   /// Stops the running engine and starts it again with [agent], so that the

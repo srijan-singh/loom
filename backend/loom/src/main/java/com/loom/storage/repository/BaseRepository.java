@@ -93,22 +93,6 @@ abstract class BaseRepository<T> {
         db.updateAllWithId(id, all);
     }
 
-    /**
-     * The id if a row with it exists in {@code table}, else {@code null}. Lets {@code save()} write
-     * a reference to a row that may have been deleted meanwhile as NULL instead of failing the
-     * foreign key.
-     */
-    protected final String existing(String table, String id) {
-        if (id == null) {
-            return null;
-        }
-        return db.queryOne(
-                        "SELECT id FROM " + table + " WHERE id = ?",
-                        ps -> ps.setString(1, id),
-                        rs -> rs.getString(1))
-                .orElse(null);
-    }
-
     /** Exposes {@link DatabaseManager} to subclasses for {@code save()} and custom queries. */
     protected DatabaseManager db() {
         return db;
@@ -186,6 +170,16 @@ abstract class BaseRepository<T> {
      * @param cols column names in bind order; first column must be {@code "id"}
      */
     protected static String upsert(String table, String... cols) {
+        return upsert(table, Map.of(), cols);
+    }
+
+    /**
+     * Same as {@link #upsert(String, String...)}, but a column in {@code references} (column →
+     * referenced table) is bound as {@code (SELECT id FROM <table> WHERE id = ?)}: the value is
+     * kept if that row exists and stored as NULL if it was deleted, decided within the statement
+     * itself so a concurrent delete cannot slip in between a lookup and the write.
+     */
+    protected static String upsert(String table, Map<String, String> references, String... cols) {
         if (cols == null || cols.length == 0) {
             throw new IllegalArgumentException("upsert: cols must not be empty");
         }
@@ -194,7 +188,13 @@ abstract class BaseRepository<T> {
                     "upsert: first column must be \"id\", got: " + cols[0]);
         }
         String colList = String.join(", ", cols);
-        String placeholders = "?, ".repeat(cols.length - 1) + "?";
+        StringBuilder values = new StringBuilder();
+        for (int i = 0; i < cols.length; i++) {
+            if (i > 0) values.append(", ");
+            String ref = references.get(cols[i]);
+            values.append(ref == null ? "?" : "(SELECT id FROM " + ref + " WHERE id = ?)");
+        }
+        String placeholders = values.toString();
 
         StringBuilder updateCols = new StringBuilder();
         for (int i = 1; i < cols.length; i++) { // skip cols[0] == "id"

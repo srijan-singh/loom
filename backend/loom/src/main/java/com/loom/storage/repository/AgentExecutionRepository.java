@@ -20,6 +20,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.loom.domain.AgentExecution;
@@ -56,6 +57,7 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
     private static final String SAVE =
             upsert(
                     TABLE,
+                    Map.of(COL_AGENT_DEFINITION_ID, "agent_definitions"),
                     COL_ID,
                     COL_SESSION_ID,
                     COL_NODE_ID,
@@ -92,14 +94,13 @@ public class AgentExecutionRepository extends BaseRepository<AgentExecution> {
     }
 
     public void save(AgentExecution exec) {
-        String agentId = existing("agent_definitions", exec.getAgentDefinitionId());
         db().update(
                         SAVE,
                         ps -> {
                             ps.setString(1, exec.getId());
                             ps.setString(2, exec.getSessionId());
                             ps.setString(3, exec.getNodeId());
-                            ps.setString(4, agentId);
+                            ps.setString(4, exec.getAgentDefinitionId());
                             ps.setString(
                                     5, exec.getStatus() != null ? exec.getStatus().name() : null);
                             ps.setString(6, exec.getInputContext());

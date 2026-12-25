@@ -88,13 +88,17 @@ public class StartupReconciler {
         for (Session session : sessionRepository.findAll()) {
             try {
                 Optional<String> branch = worktreeManager.recoverSession(session.getId());
-                if (branch.isPresent()) {
+                if (branch.isPresent() && !branch.get().equals(session.getBranch())) {
                     session.setBranch(branch.get());
                     sessionRepository.save(session);
                     log.warn(
                             "Session {}: its work from before the restart is on branch {}",
                             session.getId(),
                             branch.get());
+                }
+                if (branch.isPresent()) {
+                    // The record now has the branch, so the marker has done its job.
+                    worktreeManager.clearSessionMarker(session.getId());
                 }
             } catch (WorktreeManager.WorktreeException e) {
                 log.error(

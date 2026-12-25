@@ -309,7 +309,26 @@ public class WorkflowEngine {
             }
         } finally {
             // Normally the executor already closed it; if it died, the worktree is not left open.
-            nodeRunner.endSession(sessionId);
+            // Its branch holds the session's work, so it is recorded before anything else is lost.
+            nodeRunner.endSession(sessionId).ifPresent(branch -> recordBranch(sessionId, branch));
+        }
+    }
+
+    private void recordBranch(String sessionId, String branch) {
+        try {
+            sessionRepository
+                    .findById(sessionId)
+                    .ifPresent(
+                            s -> {
+                                s.setBranch(branch);
+                                sessionRepository.save(s);
+                            });
+        } catch (RuntimeException e) {
+            log.error(
+                    "Session {}: its work is on branch {} but that could not be saved: {}",
+                    sessionId,
+                    branch,
+                    e.getMessage());
         }
     }
 
@@ -328,16 +347,16 @@ public class WorkflowEngine {
         }
         // Only a session that has not run yet may start; checked after the claim above, so two
         // concurrent requests cannot both pass it.
-        Optional<Session> current = sessionRepository.findById(sessionId);
-        if (current.isPresent() && current.get().getStatus() != SessionStatus.CREATED) {
-            activeSessions.remove(sessionId);
-            log.info(
-                    "WorkflowEngine: session {} is {}, not starting it again",
-                    sessionId,
-                    current.get().getStatus());
-            return false;
-        }
+        boolean submitted = false;
         try {
+            Optional<Session> current = sessionRepository.findById(sessionId);
+            if (current.isPresent() && current.get().getStatus() != SessionStatus.CREATED) {
+                log.info(
+                        "WorkflowEngine: session {} is {}, not starting it again",
+                        sessionId,
+                        current.get().getStatus());
+                return false;
+            }
             executor.submit(
                     () -> {
                         runs.start(sessionId);
@@ -348,11 +367,15 @@ public class WorkflowEngine {
                             activeSessions.remove(sessionId);
                         }
                     });
+            submitted = true;
             return true;
         } catch (RejectedExecutionException ree) {
-            activeSessions.remove(sessionId);
             log.warn("WorkflowEngine: executor overloaded, rejecting session {}", sessionId);
             return false;
+        } finally {
+            if (!submitted) {
+                activeSessions.remove(sessionId);
+            }
         }
     }
 

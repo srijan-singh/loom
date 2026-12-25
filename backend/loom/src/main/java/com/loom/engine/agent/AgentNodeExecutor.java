@@ -378,18 +378,20 @@ public class AgentNodeExecutor {
             AgentExecution execution,
             String inputContext,
             boolean isolated) {
+        // The path is recorded as soon as the directory exists, so startup recovery can find it
+        // even if initialization fails or the engine stops before the agent session exists.
         String worktreePath =
                 isolated
                         ? workspaces.createNodeWorktree(
-                                session.getId(), node.getId(), execution.getId())
+                                session.getId(),
+                                node.getId(),
+                                execution.getId(),
+                                path -> {
+                                    execution.setWorktreePath(path);
+                                    executionRepository.save(execution);
+                                })
                         : null;
         try {
-            if (worktreePath != null) {
-                // Recorded before anything else happens, so startup recovery can find the
-                // directory even if the engine stops before the agent session exists.
-                execution.setWorktreePath(worktreePath);
-                executionRepository.save(execution);
-            }
             return promptIn(session, node, agent, execution, inputContext, worktreePath);
         } finally {
             if (worktreePath != null) {

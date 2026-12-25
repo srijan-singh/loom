@@ -172,8 +172,8 @@ public class Main {
         } catch (java.nio.channels.OverlappingFileLockException e) {
             return false;
         } catch (IOException e) {
-            log.warn("Could not take the engine lock in {}: {}", dir, e.getMessage());
-            return true; // cannot tell; do not stop the engine over it
+            // Without the lock a second engine could run recovery over this one's work.
+            throw new IllegalStateException("Could not take the engine lock in " + dir, e);
         }
     }
 

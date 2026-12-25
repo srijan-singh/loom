@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Where a session's agents work on disk. A session gets one git worktree on its own branch, so the
@@ -130,6 +131,16 @@ public class SessionWorkspaces {
      * @throws IllegalStateException when isolation cannot be provided
      */
     public String createNodeWorktree(String sessionId, String nodeId, String executionId) {
+        return createNodeWorktree(sessionId, nodeId, executionId, path -> {});
+    }
+
+    /**
+     * Same as {@link #createNodeWorktree(String, String, String)}; {@code onCreated} receives the
+     * directory as soon as it exists, so the caller can persist it before anything else can fail
+     * and startup recovery can find a checkout that initialization could not remove.
+     */
+    public String createNodeWorktree(
+            String sessionId, String nodeId, String executionId, Consumer<String> onCreated) {
         WorktreeManager m = manager;
         String repo = repoRoot;
         if (m == null || repo == null) {
@@ -148,7 +159,15 @@ public class SessionWorkspaces {
                     path = m.create(nodeId, executionId, ws.tree.path());
                 }
             }
-            nodeBases.put(path, m.head(path));
+            try {
+                onCreated.accept(path);
+                nodeBases.put(path, m.head(path));
+            } catch (WorktreeManager.WorktreeException | RuntimeException e) {
+                if (!m.cleanup(path)) {
+                    log.error("Worktree {} could not be removed and is kept for recovery", path);
+                }
+                throw e;
+            }
             return path;
         } catch (WorktreeManager.WorktreeException e) {
             throw new IllegalStateException(

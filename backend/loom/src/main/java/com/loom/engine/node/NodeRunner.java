@@ -173,6 +173,11 @@ public class NodeRunner {
         }
     }
 
+    /** Whether the node is still running, e.g. a timed-out node that has not stopped. */
+    public boolean isRunning(String sessionId, String nodeId) {
+        return nodeExecutor.isRunning(sessionId, nodeId);
+    }
+
     /** Opens the session's own worktree (see {@link AgentNodeExecutor#beginSession}). */
     public void beginSession(String sessionId) {
         nodeExecutor.beginSession(sessionId);

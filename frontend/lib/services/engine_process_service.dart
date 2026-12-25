@@ -126,7 +126,10 @@ class EngineProcessService {
     final loomDir = Directory('$home/.loom')..createSync(recursive: true);
     // The engine runs in ~/.loom, so a relative override is resolved here,
     // against the directory the user launched from.
-    final dbOverride = Platform.environment['LOOM_DB_PATH'];
+    // Blank counts as unset, as it does for the engine (LoomEnv.get).
+    final rawDbOverride = Platform.environment['LOOM_DB_PATH'];
+    final dbOverride =
+        rawDbOverride == null || rawDbOverride.trim().isEmpty ? null : rawDbOverride;
     final dbPath = dbOverride == null
         ? '${loomDir.path}/loom.db'
         : (File(dbOverride).isAbsolute

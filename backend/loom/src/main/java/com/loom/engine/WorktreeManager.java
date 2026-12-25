@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -236,10 +235,13 @@ public class WorktreeManager {
                 if (!Files.isRegularFile(marker)) {
                     return Optional.empty();
                 }
-                List<String> lines = Files.readAllLines(marker);
-                String recorded = lines.isEmpty() ? "" : lines.get(0).strip();
+                String content = Files.readString(marker);
+                // The repository path follows the first newline and may itself contain newlines.
+                int split = content.indexOf('\n');
+                String recorded = (split < 0 ? content : content.substring(0, split)).strip();
+                String repo = split < 0 ? "" : content.substring(split + 1);
                 // An interrupted cleanup can leave a marker for a branch that is already gone.
-                if (recorded.isEmpty() || !branchExists(lines, recorded)) {
+                if (recorded.isEmpty() || !branchExists(repo, recorded)) {
                     Files.deleteIfExists(marker);
                     return Optional.empty();
                 }
@@ -319,17 +321,16 @@ public class WorktreeManager {
         return Optional.ofNullable(result);
     }
 
-    /** Whether the marker's branch still exists in the repository the marker names. */
-    private static boolean branchExists(List<String> markerLines, String branch) {
-        if (markerLines.size() < 2) {
+    /**
+     * Whether the marker's branch still exists in the repository the marker names. Only a
+     * successful query that finds no such branch answers false; a failed one is thrown.
+     */
+    private static boolean branchExists(String repo, String branch) throws WorktreeException {
+        if (repo.isEmpty()) {
             return false;
         }
-        try {
-            git(Paths.get(markerLines.get(1)), "rev-parse", "--verify", "-q", "refs/heads/" + branch);
-            return true;
-        } catch (WorktreeException e) {
-            return false;
-        }
+        String ref = "refs/heads/" + branch;
+        return git(Paths.get(repo), "for-each-ref", "--format=%(refname)", ref).strip().equals(ref);
     }
 
     /** The marker holds the branch, then the repository that has it. */

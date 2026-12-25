@@ -336,6 +336,11 @@ public class AgentNodeExecutor {
         return aborted;
     }
 
+    /** Whether the node's attempt is still running, e.g. it did not stop when it was aborted. */
+    public boolean isRunning(String sessionId, String nodeId) {
+        return attempts.containsKey(key(sessionId, nodeId));
+    }
+
     /**
      * Waits until the node's running attempt has ended, including saving and removing its worktree,
      * so the caller can record a terminal status that is true. Gives up after {@code maxSeconds}.

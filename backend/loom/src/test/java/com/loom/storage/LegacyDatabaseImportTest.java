@@ -59,7 +59,21 @@ class LegacyDatabaseImportTest {
 
         assertThat(value(dest)).isEqualTo("history");
         assertThat(value(source)).isEqualTo("history");
-        assertThat(dest.resolveSibling("loom.db.importing")).doesNotExist();
+        try (var siblings = Files.list(dest.getParent())) {
+            assertThat(siblings).containsExactly(dest);
+        }
+    }
+
+    @Test
+    void keepsASourceNamedLikeAStagingFile() throws Exception {
+        Path source = dir.resolve("loom.db.importing");
+        seed(source, "history");
+        Path dest = dir.resolve("loom.db");
+
+        LegacyDatabaseImport.run(source, dest);
+
+        assertThat(value(dest)).isEqualTo("history");
+        assertThat(value(source)).isEqualTo("history");
     }
 
     @Test

@@ -24,9 +24,10 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.sqlite.SQLiteConfig;
 
@@ -36,13 +37,16 @@ import org.sqlite.SQLiteConfig;
  * destination meanwhile; it goes through the engine's own JDBC driver, so no {@code sqlite3}
  * executable is needed.
  *
- * <p>The source is never modified. Writes made to it after the copy are not carried over, and a
- * writer active during the copy fails the import, so that no half-current snapshot is published.
+ * <p>The source is never modified. The import works on a private copy of the source and its
+ * journal files, so SQLite can recover an interrupted write there. Writes made to the source after
+ * the copy are not carried over, and a writer active during the copy fails the import, so that no
+ * half-current snapshot is published.
  */
 @Slf4j
 public final class LegacyDatabaseImport {
 
     private static final int BUSY_TIMEOUT_MILLIS = 10_000;
+    private static final List<String> SIDE_FILES = List.of("-journal", "-wal");
 
     private LegacyDatabaseImport() {}
 
@@ -53,39 +57,69 @@ public final class LegacyDatabaseImport {
         }
         Path parent = destination.toAbsolutePath().getParent();
         Files.createDirectories(parent);
-        Path tmp = parent.resolve(destination.getFileName() + ".importing");
-        Files.deleteIfExists(tmp); // left by an interrupted import
-        SQLiteConfig config = new SQLiteConfig();
-        config.setReadOnly(true);
-        config.setBusyTimeout(BUSY_TIMEOUT_MILLIS);
-        try (Connection conn =
-                DriverManager.getConnection("jdbc:sqlite:" + source, config.toProperties())) {
-            long before = dataVersion(conn);
-            try (PreparedStatement ps = conn.prepareStatement("VACUUM INTO ?")) {
-                ps.setString(1, tmp.toString());
+        // A fresh directory of its own: nothing existing, the source included, can share its names.
+        Path work = Files.createTempDirectory(parent, ".importing-");
+        try {
+            Path copy = work.resolve("source.db");
+            Path out = work.resolve("out.db");
+            List<String> before = fingerprint(source);
+            for (String suffix : SIDE_FILES) {
+                Path side = Path.of(source + suffix);
+                if (Files.isRegularFile(side)) {
+                    Files.copy(side, Path.of(copy + suffix));
+                }
+            }
+            Files.copy(source, copy);
+            if (!before.equals(fingerprint(source))) {
+                throw writtenTo(source);
+            }
+            SQLiteConfig config = new SQLiteConfig();
+            config.setBusyTimeout(BUSY_TIMEOUT_MILLIS);
+            // Opening the copy for writing lets SQLite roll back or replay what the source left.
+            try (Connection conn =
+                            DriverManager.getConnection("jdbc:sqlite:" + copy, config.toProperties());
+                    PreparedStatement ps = conn.prepareStatement("VACUUM INTO ?")) {
+                ps.setString(1, out.toString());
                 ps.execute();
             }
-            if (dataVersion(conn) != before) {
-                throw new IOException(
-                        "The database "
-                                + source
-                                + " was written to while it was copied; stop every other Loom"
-                                + " process and start again");
-            }
             // Fails rather than replaces if the destination appeared in the meantime.
-            Files.move(tmp, destination);
+            Files.move(out, destination);
             log.info("Imported the database {} to {}", source, destination);
         } finally {
-            Files.deleteIfExists(tmp);
+            deleteTree(work);
         }
     }
 
-    /** Changes whenever another connection commits to the database. */
-    private static long dataVersion(Connection conn) throws SQLException {
-        try (Statement st = conn.createStatement();
-                ResultSet rs = st.executeQuery("PRAGMA data_version")) {
-            rs.next();
-            return rs.getLong(1);
+    private static IOException writtenTo(Path source) {
+        return new IOException(
+                "The database "
+                        + source
+                        + " was written to while it was copied; stop every other Loom"
+                        + " process and start again");
+    }
+
+    /** Size and modification time of the database and its journal files. */
+    private static List<String> fingerprint(Path source) throws IOException {
+        List<String> state = new ArrayList<>();
+        state.add(describe(source));
+        for (String suffix : SIDE_FILES) {
+            state.add(describe(Path.of(source + suffix)));
         }
+        return state;
+    }
+
+    private static String describe(Path file) throws IOException {
+        return Files.isRegularFile(file)
+                ? Files.size(file) + "@" + Files.getLastModifiedTime(file)
+                : "absent";
+    }
+
+    private static void deleteTree(Path dir) throws IOException {
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path file : (Iterable<Path>) files::iterator) {
+                Files.deleteIfExists(file);
+            }
+        }
+        Files.deleteIfExists(dir);
     }
 }

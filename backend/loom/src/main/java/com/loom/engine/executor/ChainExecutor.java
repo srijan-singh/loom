@@ -150,6 +150,17 @@ public class ChainExecutor {
             // Delegate single-node execution to NodeRunner
             NodeResult result = nodeRunner.run(sessionId, node, ctx, timeoutSeconds);
 
+            // A timed-out node that has not stopped may still be writing to the session's
+            // checkout: no successor may start on, or read, a state it is still changing.
+            if (AgentExecutionStatus.TIMED_OUT.equals(result.status())
+                    && nodeRunner.isRunning(sessionId, nodeId)) {
+                log.error(
+                        "Session {}: node {} timed out but is still running; no further node starts",
+                        sessionId,
+                        nodeId);
+                break;
+            }
+
             List<WorkflowNode> nextNodes =
                     stateManager.resolveNextNodes(sessionId, nodeId, plan, result.status());
 

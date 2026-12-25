@@ -123,6 +123,21 @@ class SessionWorkspacesTest {
     }
 
     @Test
+    void markerOfADeletedSessionBranchIsNotRecovered() throws Exception {
+        workspaces.open("s1");
+        Files.writeString(Path.of(workspaces.directoryFor("s1")).resolve("new.txt"), "x\n");
+        assertThat(workspaces.close("s1")).contains("loom/session-s1");
+        WorktreeManager manager = new WorktreeManager(tmp.resolve("wt").toString());
+        assertThat(manager.recoverSession("s1")).contains("loom/session-s1");
+
+        // the cleanup that was interrupted had already deleted the branch
+        git(repo, "branch", "-D", "loom/session-s1");
+
+        assertThat(manager.recoverSession("s1")).isEmpty();
+        assertThat(manager.recoverSession("s1")).isEmpty();
+    }
+
+    @Test
     void withoutARepositoryNothingIsOpened() {
         SessionWorkspaces none = new SessionWorkspaces();
 

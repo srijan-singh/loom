@@ -25,9 +25,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import com.loom.domain.AgentDefinition;
 import com.loom.domain.AgentExecution;
@@ -47,6 +51,7 @@ import com.loom.transport.SSEManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -347,5 +352,63 @@ class AgentNodeExecutorTest {
         executor(backend).abortNode("s1", "n1");
 
         assertThat(backend.wasAborted("mock-session-1")).isFalse();
+    }
+
+    @Test
+    void endingASessionKeepsItsWorktreeWhileANodeIsStillRunning(@TempDir Path tmp)
+            throws Exception {
+        Path repo = Files.createDirectory(tmp.resolve("repo"));
+        gitIn(repo, "init", "-b", "main");
+        Files.writeString(repo.resolve("a.txt"), "base\n");
+        gitIn(repo, "add", "-A");
+        gitIn(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init");
+
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        MockAgentBackend blocking =
+                new MockAgentBackend() {
+                    @Override
+                    public void sendPrompt(
+                            String sessionId, String prompt, AgentEventSubscriber subscriber) {
+                        running.countDown();
+                        try {
+                            release.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        super.sendPrompt(sessionId, prompt, subscriber);
+                    }
+                };
+        AgentNodeExecutor executor =
+                executor(blocking)
+                        .withWorktreeManager(new WorktreeManager(tmp.resolve("wt").toString()))
+                        .withRepoRoot(repo.toString());
+        executor.endSettleSeconds = 0;
+        executor.beginSession("s1");
+        Path dir = tmp.resolve("wt/loom/worktrees/session-s1");
+        Files.writeString(dir.resolve("new.txt"), "written\n");
+        Thread worker = new Thread(() -> executor.executeNode("s1", node, "topic"));
+        worker.start();
+        assertThat(running.await(10, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(executor.endSession("s1")).isEmpty();
+        assertThat(Files.exists(dir)).isTrue(); // not removed under the running node
+
+        release.countDown();
+        worker.join(10_000);
+        executor.endSettleSeconds = 30;
+        assertThat(executor.endSession("s1")).contains("loom/session-s1");
+        assertThat(Files.exists(dir)).isFalse();
+    }
+
+    private static void gitIn(Path dir, String... args) throws Exception {
+        String[] command = new String[args.length + 3];
+        command[0] = "git";
+        command[1] = "-C";
+        command[2] = dir.toString();
+        System.arraycopy(args, 0, command, 3, args.length);
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        String out = new String(process.getInputStream().readAllBytes());
+        assertThat(process.waitFor()).as(out).isZero();
     }
 }

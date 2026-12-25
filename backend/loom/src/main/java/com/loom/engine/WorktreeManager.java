@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -232,9 +233,17 @@ public class WorktreeManager {
             // Removed by an earlier run whose branch may not have reached the session record.
             try {
                 Path marker = branchMarker(dir);
-                return Files.isRegularFile(marker)
-                        ? Optional.of(Files.readString(marker).strip())
-                        : Optional.empty();
+                if (!Files.isRegularFile(marker)) {
+                    return Optional.empty();
+                }
+                List<String> lines = Files.readAllLines(marker);
+                String recorded = lines.isEmpty() ? "" : lines.get(0).strip();
+                // An interrupted cleanup can leave a marker for a branch that is already gone.
+                if (recorded.isEmpty() || !branchExists(lines, recorded)) {
+                    Files.deleteIfExists(marker);
+                    return Optional.empty();
+                }
+                return Optional.of(recorded);
             } catch (IOException e) {
                 throw new WorktreeException(
                         "Cannot read the branch marker of session " + sessionId, e);
@@ -282,7 +291,7 @@ public class WorktreeManager {
             }
             if (stray == null && hasUnreferencedCommits(dir)) {
                 stray = branch + "-head-" + System.currentTimeMillis();
-                writeMarker(marker, stray); // before the branch, so a restart finds it
+                writeMarker(marker, stray, repo); // before the branch, so a restart finds it
                 git(dir, "branch", stray, "HEAD");
                 log.warn("WorktreeManager: {} left its branch; its commits are kept on {}", dir, stray);
             }
@@ -293,7 +302,7 @@ public class WorktreeManager {
         // by this file if the engine stops before the session record has it, and a session that
         // changed nothing leaves no marker for a restart to report.
         if (result != null) {
-            writeMarker(marker, result);
+            writeMarker(marker, result, repo);
         } else {
             try {
                 Files.deleteIfExists(marker);
@@ -310,9 +319,24 @@ public class WorktreeManager {
         return Optional.ofNullable(result);
     }
 
-    private static void writeMarker(Path marker, String branch) throws WorktreeException {
+    /** Whether the marker's branch still exists in the repository the marker names. */
+    private static boolean branchExists(List<String> markerLines, String branch) {
+        if (markerLines.size() < 2) {
+            return false;
+        }
         try {
-            Files.writeString(marker, branch);
+            git(Paths.get(markerLines.get(1)), "rev-parse", "--verify", "-q", "refs/heads/" + branch);
+            return true;
+        } catch (WorktreeException e) {
+            return false;
+        }
+    }
+
+    /** The marker holds the branch, then the repository that has it. */
+    private static void writeMarker(Path marker, String branch, Path repo)
+            throws WorktreeException {
+        try {
+            Files.writeString(marker, branch + "\n" + repo);
         } catch (IOException e) {
             throw new WorktreeException("Cannot write the branch marker " + marker, e);
         }
@@ -325,7 +349,7 @@ public class WorktreeManager {
             return null;
         }
         try {
-            String recorded = Files.readString(marker).strip();
+            String recorded = Files.readString(marker).lines().findFirst().orElse("").strip();
             if (recorded.equals(branch)) {
                 return null;
             }

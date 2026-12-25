@@ -118,6 +118,9 @@ public class AgentNodeExecutor {
     /** "{sessionId}::{nodeId}" → the attempt currently running that node. */
     private final ConcurrentHashMap<String, Attempt> attempts = new ConcurrentHashMap<>();
 
+    /** How long ending a session waits for a node that is still stopping. */
+    long endSettleSeconds = 30;
+
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
@@ -183,12 +186,43 @@ public class AgentNodeExecutor {
     }
 
     /**
-     * Closes the session's worktree. The work stays on the session's branch.
+     * Closes the session's worktree. The work stays on the session's branch. If a node of the
+     * session has not stopped writing (an abort is not confirmed until the attempt ends), the
+     * worktree is left as it is for startup recovery instead of being removed under it.
      *
-     * @return that branch, or empty when the session changed nothing (or none was open)
+     * @return that branch, or empty when the session changed nothing (or none was open) or the
+     *     worktree was kept
      */
     public Optional<String> endSession(String sessionId) {
+        if (!allAttemptsEnded(sessionId)) {
+            log.error(
+                    "Session {}: a node is still running, so its worktree is kept for recovery",
+                    sessionId);
+            return Optional.empty();
+        }
         return workspaces.close(sessionId);
+    }
+
+    /** Waits (briefly) for every attempt of the session to end; {@code false} if one did not. */
+    private boolean allAttemptsEnded(String sessionId) {
+        String prefix = sessionId + "::";
+        boolean interrupted = Thread.interrupted();
+        try {
+            for (Map.Entry<String, Attempt> e : attempts.entrySet()) {
+                if (e.getKey().startsWith(prefix)
+                        && !e.getValue().settled.await(endSettleSeconds, TimeUnit.SECONDS)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (InterruptedException ie) {
+            interrupted = true;
+            return false;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /**

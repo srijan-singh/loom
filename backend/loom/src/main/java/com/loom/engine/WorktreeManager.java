@@ -270,38 +270,75 @@ public class WorktreeManager {
             throws WorktreeException {
         commit(dir, message, true);
         Path repo = mainWorktree(dir);
+        Path marker = branchMarker(dir);
         String stray = null;
         if (!git(dir, "rev-parse", "HEAD")
                 .strip()
                 .equals(git(repo, "rev-parse", "refs/heads/" + branch).strip())) {
             stray = currentBranch(dir);
+            if (stray == null) {
+                // A branch made for this HEAD by an earlier settle that was interrupted.
+                stray = recordedBranchAtHead(dir, repo, branch, marker);
+            }
             if (stray == null && hasUnreferencedCommits(dir)) {
                 stray = branch + "-head-" + System.currentTimeMillis();
+                writeMarker(marker, stray); // before the branch, so a restart finds it
                 git(dir, "branch", stray, "HEAD");
                 log.warn("WorktreeManager: {} left its branch; its commits are kept on {}", dir, stray);
             }
         }
-        // Written before the directory goes: the branch is then always findable, by this file if
-        // the engine stops before the session record has it.
-        Path marker = branchMarker(dir);
-        try {
-            Files.writeString(marker, stray != null ? stray : branch);
-        } catch (IOException e) {
-            throw new WorktreeException("Cannot write the branch marker " + marker, e);
-        }
-        if (!cleanup(dir.toString())) {
-            return Optional.of(stray != null ? stray : branch); // kept; details were logged
-        }
-        Optional<String> own = keepBranchIfItHoldsWork(repo, branch);
-        Optional<String> result = stray != null ? Optional.of(stray) : own;
-        if (result.isEmpty()) {
+        boolean ownHoldsWork = branchHoldsWork(repo, branch);
+        String result = stray != null ? stray : (ownHoldsWork ? branch : null);
+        // The outcome is recorded before the directory goes: the branch is then always findable,
+        // by this file if the engine stops before the session record has it, and a session that
+        // changed nothing leaves no marker for a restart to report.
+        if (result != null) {
+            writeMarker(marker, result);
+        } else {
             try {
                 Files.deleteIfExists(marker);
             } catch (IOException e) {
-                log.warn("WorktreeManager: could not remove {}", marker, e);
+                throw new WorktreeException("Cannot remove the branch marker " + marker, e);
             }
         }
-        return result;
+        if (!cleanup(dir.toString())) {
+            return Optional.of(result != null ? result : branch); // kept; details were logged
+        }
+        if (!ownHoldsWork) {
+            git(repo, "branch", "-D", branch);
+        }
+        return Optional.ofNullable(result);
+    }
+
+    private static void writeMarker(Path marker, String branch) throws WorktreeException {
+        try {
+            Files.writeString(marker, branch);
+        } catch (IOException e) {
+            throw new WorktreeException("Cannot write the branch marker " + marker, e);
+        }
+    }
+
+    /** The branch the marker names, if it exists and points at the worktree's HEAD. */
+    private static String recordedBranchAtHead(Path dir, Path repo, String branch, Path marker)
+            throws WorktreeException {
+        if (!Files.isRegularFile(marker)) {
+            return null;
+        }
+        try {
+            String recorded = Files.readString(marker).strip();
+            if (recorded.equals(branch)) {
+                return null;
+            }
+            return git(repo, "rev-parse", "--verify", "-q", "refs/heads/" + recorded)
+                            .strip()
+                            .equals(git(dir, "rev-parse", "HEAD").strip())
+                    ? recorded
+                    : null;
+        } catch (IOException e) {
+            throw new WorktreeException("Cannot read the branch marker " + marker, e);
+        } catch (WorktreeException e) {
+            return null; // the recorded branch was never created
+        }
     }
 
     /** The branch checked out in the worktree, or null when HEAD is detached. */
@@ -321,22 +358,17 @@ public class WorktreeManager {
     }
 
     /**
-     * Deletes the branch when its tip is still where it was cut from. A branch with no recorded
-     * starting point is kept.
+     * Whether the branch's tip has moved from where it was cut. A branch with no recorded starting
+     * point is taken to hold work.
      */
-    private Optional<String> keepBranchIfItHoldsWork(Path repo, String branch)
-            throws WorktreeException {
+    private boolean branchHoldsWork(Path repo, String branch) throws WorktreeException {
         String base;
         try {
             base = git(repo, "config", "--get", "branch." + branch + ".loomBase").strip();
         } catch (WorktreeException e) {
-            return Optional.of(branch);
+            return true;
         }
-        if (base.equals(git(repo, "rev-parse", "refs/heads/" + branch).strip())) {
-            git(repo, "branch", "-D", branch);
-            return Optional.empty();
-        }
-        return Optional.of(branch);
+        return !base.equals(git(repo, "rev-parse", "refs/heads/" + branch).strip());
     }
 
     /** The commit the worktree's HEAD is at. */

@@ -24,6 +24,7 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.sql.SQLException;
 
 import com.loom.auth.TokenGenerator;
 import com.loom.engine.StartupReconciler;
@@ -34,6 +35,7 @@ import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.DatabaseManager;
+import com.loom.storage.LegacyDatabaseImport;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
 import com.loom.storage.repository.SessionRepository;
@@ -63,6 +65,16 @@ public class Main {
         }
 
         // Storage
+        String importDb = LoomEnv.LOOM_IMPORT_DB_PATH.get();
+        if (importDb != null) {
+            try {
+                LegacyDatabaseImport.run(
+                        Path.of(importDb), Path.of(LoomEnv.LOOM_DB_PATH.getString()));
+            } catch (IOException | SQLException e) {
+                log.error("Could not import the database {}; exiting", importDb, e);
+                System.exit(1);
+            }
+        }
         DatabaseManager db = new DatabaseManager();
 
         AgentRepository agentRepo = new AgentRepository(db);

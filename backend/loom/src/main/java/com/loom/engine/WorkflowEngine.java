@@ -145,15 +145,15 @@ public class WorkflowEngine {
                         nodeFactory,
                         new ThreadPoolExecutor.AbortPolicy());
 
-        NodeRunner nodeRunner =
+        NodeRunner runner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
-        this.nodeRunner = nodeRunner;
+        this.nodeRunner = runner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager, runs);
+                new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
                         stateManager,
-                        nodeRunner,
+                        runner,
                         workerExecutor,
                         knowledgeRepository,
                         sessionRepository,
@@ -193,14 +193,14 @@ public class WorkflowEngine {
         this.sseManager = sseManager;
         this.executor = executor;
 
-        NodeRunner nodeRunner =
+        NodeRunner runner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
-        this.nodeRunner = nodeRunner;
+        this.nodeRunner = runner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager, runs);
+                new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
-                        stateManager, nodeRunner, executor, null, sessionRepository, sseManager, runs);
+                        stateManager, runner, executor, null, sessionRepository, sseManager, runs);
     }
 
     /**
@@ -225,15 +225,15 @@ public class WorkflowEngine {
         this.sseManager = sseManager;
         this.executor = executor;
 
-        NodeRunner nodeRunner =
+        NodeRunner runner =
                 new NodeRunner(agentNodeExecutor, stateManager, nodeExecutor, sseManager);
-        this.nodeRunner = nodeRunner;
+        this.nodeRunner = runner;
         this.chainExecutor =
-                new ChainExecutor(stateManager, nodeRunner, sessionRepository, sseManager, runs);
+                new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
                         stateManager,
-                        nodeRunner,
+                        runner,
                         workerExecutor,
                         knowledgeRepository,
                         sessionRepository,

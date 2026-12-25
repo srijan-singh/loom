@@ -60,13 +60,13 @@ public class SessionWorkspaces {
     }
 
     private static final class Workspace {
-        final WorktreeManager.SessionWorktree tree;
+        private final WorktreeManager.SessionWorktree tree;
 
         /** Worker node id → branch holding its work, in the order the workers ended. */
-        final Map<String, String> workerBranches = new LinkedHashMap<>();
+        private final Map<String, String> workerBranches = new LinkedHashMap<>();
 
         /** Worker node id → worktree kept because its work could not be saved. */
-        final Map<String, String> unsaved = new LinkedHashMap<>();
+        private final Map<String, String> unsaved = new LinkedHashMap<>();
 
         Workspace(WorktreeManager.SessionWorktree tree) {
             this.tree = tree;

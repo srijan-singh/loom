@@ -33,8 +33,8 @@ import java.util.Map;
 public class SessionRuns {
 
     private static final class Run {
-        final Thread thread;
-        boolean settled;
+        private final Thread thread;
+        private boolean settled;
 
         Run(Thread thread) {
             this.thread = thread;

@@ -28,6 +28,14 @@ final workspaceProvider = FutureProvider.autoDispose.family<Workspace, String>((
 /// Sessions of a workspace, newest first.
 final workspaceSessionsProvider = FutureProvider.autoDispose
     .family<List<Session>, String>((ref, workspaceId) async {
+      final sub = ref.watch(sseServiceProvider).events.listen((event) {
+        if (event.type == WorkflowEventType.sessionStarted ||
+            event.type == WorkflowEventType.sessionCompleted ||
+            event.type == WorkflowEventType.sessionFailed) {
+          ref.invalidateSelf();
+        }
+      });
+      ref.onDispose(sub.cancel);
       final raw =
           await ref
                   .watch(apiClientProvider)

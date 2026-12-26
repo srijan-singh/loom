@@ -45,7 +45,9 @@ class AgentExecutionRow extends StatelessWidget {
             ),
           ),
           Text(
-            end == null ? '—' : formatDuration(end - execution.startedAt),
+            end == null || execution.startedAt <= 0
+                ? '—'
+                : formatDuration(end - execution.startedAt),
             style: TextStyle(fontSize: 12.5, color: colors.ink3),
           ),
         ],

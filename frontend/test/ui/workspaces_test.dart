@@ -14,6 +14,7 @@ import 'package:loom_ui/providers/library_providers.dart';
 import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/services/engine_process_service.dart';
+import 'package:loom_ui/ui/components/agent_execution_row.dart';
 import 'package:loom_ui/ui/components/knowledge_card.dart';
 import 'package:loom_ui/ui/components/workspace_card.dart';
 import 'package:loom_ui/ui/screens/workspaces/knowledge_detail_screen.dart';
@@ -95,8 +96,8 @@ List<Override> _overrides({
         status: AgentExecutionStatus.completed,
         output: 'raw output text',
         report: '# Findings\nall good',
-        startedAt: 0,
-        completedAt: 42000,
+        startedAt: 1000,
+        completedAt: 43000,
       ),
     ],
   ),
@@ -606,5 +607,26 @@ void main() {
 
     expect(find.text('Could not load knowledge'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('AgentExecutionRow shows dash when startedAt is zero', (
+    tester,
+  ) async {
+    final execution = AgentExecution(
+      id: 'e-queued',
+      sessionId: 's-1',
+      agentDefinitionId: 'ag-1',
+      status: AgentExecutionStatus.completed,
+      startedAt: 0,
+      completedAt: 12345,
+    );
+
+    await tester.pumpWidget(
+      _app(AgentExecutionRow(execution: execution, agentName: 'Researcher')),
+    );
+    await tester.pump();
+
+    expect(find.text('Researcher'), findsOneWidget);
+    expect(find.text('—'), findsOneWidget);
   });
 }

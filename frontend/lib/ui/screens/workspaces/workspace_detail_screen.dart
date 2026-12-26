@@ -57,14 +57,16 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
       builder: (_) => _RenameDialog(initial: currentName),
     );
     if (name == null || name == currentName || !mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final workspaceId = widget.workspaceId;
     try {
-      await ref
+      await container
           .read(apiClientProvider)
-          .put('/workspaces/${widget.workspaceId}', data: {'name': name});
-      ref.invalidate(workspaceProvider(widget.workspaceId));
-      ref.invalidate(workspacesProvider);
+          .put('/workspaces/$workspaceId', data: {'name': name});
+      container.invalidate(workspaceProvider(workspaceId));
+      container.invalidate(workspacesProvider);
     } on DioException {
-      _toast('Could not rename the workspace.');
+      if (mounted) _toast('Could not rename the workspace.');
     }
   }
 
@@ -78,18 +80,22 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
       isDestructive: true,
     );
     if (!confirmed || !mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final workspaceId = widget.workspaceId;
     try {
-      await ref
+      await container
           .read(apiClientProvider)
-          .delete('/workspaces/${widget.workspaceId}');
-      ref.invalidate(workspacesProvider);
+          .delete('/workspaces/$workspaceId');
+      container.invalidate(workspacesProvider);
       if (mounted) context.go(Routes.workspaces);
     } on DioException catch (e) {
-      _toast(
-        e.response?.statusCode == 409
-            ? 'A session is still running in this workspace.'
-            : 'Could not delete the workspace.',
-      );
+      if (mounted) {
+        _toast(
+          e.response?.statusCode == 409
+              ? 'A session is still running in this workspace.'
+              : 'Could not delete the workspace.',
+        );
+      }
     }
   }
 

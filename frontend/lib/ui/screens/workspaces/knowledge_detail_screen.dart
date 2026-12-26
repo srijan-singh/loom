@@ -68,6 +68,20 @@ class KnowledgeDetailScreen extends ConsumerWidget {
           Expanded(
             child: knowledgeAsync.isLoading && entry == null
                 ? const Center(child: CircularProgressIndicator())
+                : knowledgeAsync.hasError && entry == null
+                ? Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: EmptyState(
+                      icon: Icons.error_outline_rounded,
+                      headline: 'Could not load knowledge',
+                      body: 'Make sure the Loom engine is running.',
+                      actionLabel: 'Retry',
+                      onAction: () => ref.invalidate(
+                        workspaceKnowledgeProvider(workspaceId),
+                      ),
+                      colors: colors,
+                    ),
+                  )
                 : entry == null
                 ? Padding(
                     padding: const EdgeInsets.all(28),

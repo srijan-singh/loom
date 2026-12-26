@@ -26,7 +26,6 @@ import java.util.Optional;
 
 import com.loom.domain.AgentExecution;
 import com.loom.domain.Session;
-import com.loom.domain.SessionStatus;
 import com.loom.domain.Workspace;
 import com.loom.domain.WorkspaceKnowledge;
 import com.loom.engine.WorkflowEngine;
@@ -178,7 +177,10 @@ public class WorkspaceRoutes {
                     if (body.getDescription() != null) {
                         existing.setDescription(body.getDescription());
                     }
-                    workspaceRepository.save(existing);
+                    if (!workspaceRepository.update(existing)) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
                     ctx.json(existing);
                 });
 
@@ -192,17 +194,13 @@ public class WorkspaceRoutes {
                         ctx.status(404).json(RouteHelper.notFound());
                         return;
                     }
-                    boolean running =
-                            sessionRepository.findByWorkspaceId(id).stream()
-                                    .anyMatch(
-                                            s ->
-                                                    s.getStatus() == SessionStatus.RUNNING
-                                                            || workflowEngine.isActive(s.getId()));
-                    if (running) {
+                    boolean deleted =
+                            workflowEngine.tryDeleteWorkspace(
+                                    id, () -> workspaceRepository.delete(id));
+                    if (!deleted) {
                         ctx.status(409).json(Map.of("status", "conflict", "workspaceId", id));
                         return;
                     }
-                    workspaceRepository.delete(id);
                     ctx.status(204);
                 });
 

@@ -98,11 +98,11 @@ public class DatabaseManager {
      * @param sql parameterised SQL string
      * @param binder lambda that binds {@code ?} parameters onto the statement
      */
-    public void update(String sql, ParamBinder binder) {
+    public int update(String sql, ParamBinder binder) {
         try (Connection conn = getConnection();
                 PreparedStatement ps = conn.prepareStatement(sql)) {
             binder.bind(ps);
-            ps.executeUpdate();
+            return ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException("update failed: " + sql, e);
         }

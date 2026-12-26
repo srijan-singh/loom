@@ -81,6 +81,7 @@ List<Override> _overrides({
   List<Override> overrides = const [],
   List<Session>? sessions,
   List<WorkspaceKnowledge>? knowledge,
+  bool throwKnowledge = false,
 }) => [
   agentsProvider.overrideWith(_FakeAgents.new),
   workspaceSessionsProvider(_ws)
@@ -99,8 +100,11 @@ List<Override> _overrides({
       ),
     ],
   ),
-  workspaceKnowledgeProvider(_ws)
-      .overrideWith((_) async => knowledge ?? _knowledge),
+  workspaceKnowledgeProvider(_ws).overrideWith(
+    (_) async => throwKnowledge
+        ? throw Exception('Failed to load')
+        : (knowledge ?? _knowledge),
+  ),
   ...overrides,
 ];
 
@@ -109,11 +113,13 @@ Widget _app(
   List<Override> overrides = const [],
   List<Session>? sessions,
   List<WorkspaceKnowledge>? knowledge,
+  bool throwKnowledge = false,
 }) => ProviderScope(
   overrides: _overrides(
     overrides: overrides,
     sessions: sessions,
     knowledge: knowledge,
+    throwKnowledge: throwKnowledge,
   ),
   child: MaterialApp(
     theme: LoomTheme.light,
@@ -572,5 +578,33 @@ void main() {
     expect(find.byType(MarkdownBody), findsOneWidget);
     expect(find.text('Heading'), findsOneWidget);
     expect(find.textContaining('Researcher · Session #1'), findsOneWidget);
+  });
+
+  testWidgets('KnowledgeDetailScreen shows Report not found for missing entry', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(const KnowledgeDetailScreen(workspaceId: _ws, knowledgeId: 'k-missing')),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Report not found'), findsOneWidget);
+    expect(find.text('It may have been removed.'), findsOneWidget);
+  });
+
+  testWidgets('KnowledgeDetailScreen shows load error with Retry on error', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const KnowledgeDetailScreen(workspaceId: _ws, knowledgeId: 'k-1'),
+        throwKnowledge: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not load knowledge'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
   });
 }

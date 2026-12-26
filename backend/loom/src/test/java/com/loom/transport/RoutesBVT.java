@@ -430,5 +430,7 @@ class RoutesBVT {
         assertEquals(404, get("/workspaces/" + id).statusCode());
         assertEquals(0, MAPPER.readTree(get("/sessions?workspaceId=" + id).body()).size());
         assertEquals(404, delete("/workspaces/" + id).statusCode());
+        assertEquals(404, put("/workspaces/" + id, "{\"name\":\"Resurrect\"}").statusCode());
+        assertEquals(404, get("/workspaces/" + id).statusCode());
     }
 }

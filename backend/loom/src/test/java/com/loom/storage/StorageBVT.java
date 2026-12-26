@@ -145,6 +145,11 @@ class StorageBVT {
         assertTrue(found.isPresent());
         assertEquals("Research Project", found.get().getName());
         assertEquals("General research workspace", found.get().getDescription());
+
+        Workspace nonExistent = new Workspace();
+        nonExistent.setId("non-existent-ws");
+        nonExistent.setName("Does not exist");
+        assertFalse(workspaceRepo.update(nonExistent));
     }
 
     // ── 6. SESSION ───────────────────────────────────────────────────────────

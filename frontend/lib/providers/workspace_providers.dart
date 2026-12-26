@@ -2,9 +2,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/models/agent_execution.dart';
 import 'package:loom_ui/models/session.dart';
+import 'package:loom_ui/models/workflow_event.dart';
 import 'package:loom_ui/models/workspace.dart';
 import 'package:loom_ui/models/workspace_knowledge.dart';
 import 'package:loom_ui/providers/library_providers.dart';
+import 'package:loom_ui/providers/permission_providers.dart';
 import 'package:loom_ui/services/api_client.dart';
 
 final workspacesProvider = FutureProvider.autoDispose<List<Workspace>>((
@@ -56,6 +58,12 @@ final sessionExecutionsProvider = FutureProvider.autoDispose
 
 final workspaceKnowledgeProvider = FutureProvider.autoDispose
     .family<List<WorkspaceKnowledge>, String>((ref, workspaceId) async {
+      final sub = ref.watch(sseServiceProvider).events.listen((event) {
+        if (event.type == WorkflowEventType.agentReportWritten) {
+          ref.invalidateSelf();
+        }
+      });
+      ref.onDispose(sub.cancel);
       final raw =
           await ref
                   .watch(apiClientProvider)

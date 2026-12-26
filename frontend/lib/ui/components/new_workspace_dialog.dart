@@ -14,6 +14,7 @@ class NewWorkspaceDialog extends ConsumerStatefulWidget {
 
   static Future<Workspace?> show(BuildContext context) => showDialog<Workspace>(
     context: context,
+    barrierDismissible: false,
     builder: (_) => const NewWorkspaceDialog(),
   );
 
@@ -73,8 +74,10 @@ class _NewWorkspaceDialogState extends ConsumerState<NewWorkspaceDialog> {
   Widget build(BuildContext context) {
     final colors = LoomColors.of(context);
 
-    return Dialog(
-      backgroundColor: colors.surface,
+    return PopScope(
+      canPop: !_saving,
+      child: Dialog(
+        backgroundColor: colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(LoomRadius.window),
         side: BorderSide(color: colors.line),
@@ -134,6 +137,6 @@ class _NewWorkspaceDialogState extends ConsumerState<NewWorkspaceDialog> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

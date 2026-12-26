@@ -8,6 +8,8 @@ import 'package:loom_ui/ui/screens/onboarding/agent_detection_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/agent_test_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/welcome_screen.dart';
 import 'package:loom_ui/ui/screens/settings_screen.dart';
+import 'package:loom_ui/ui/screens/workspaces/knowledge_detail_screen.dart';
+import 'package:loom_ui/ui/screens/workspaces/workspace_detail_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces_screen.dart';
 
 /// All route constants in one place.
@@ -93,7 +95,27 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: Routes.workspacesNew,
             name: 'workspaces-new',
-            builder: (_, _) => const WorkspacesScreen(),
+            builder: (_, _) => const WorkspacesScreen(openNewDialog: true),
+          ),
+          GoRoute(
+            path: '${Routes.workspaces}/:id',
+            name: 'workspace-detail',
+            builder: (_, state) => WorkspaceDetailScreen(
+              workspaceId: state.pathParameters['id']!,
+              initialTab: switch (state.uri.queryParameters['tab']) {
+                'sessions' => 1,
+                'knowledge' => 2,
+                _ => 0,
+              },
+            ),
+          ),
+          GoRoute(
+            path: '${Routes.workspaces}/:id/knowledge/:knowledgeId',
+            name: 'knowledge-detail',
+            builder: (_, state) => KnowledgeDetailScreen(
+              workspaceId: state.pathParameters['id']!,
+              knowledgeId: state.pathParameters['knowledgeId']!,
+            ),
           ),
           GoRoute(
             path: Routes.templates,

@@ -43,6 +43,9 @@ public class WorkspaceRepository extends BaseRepository<Workspace> {
     private static final String SAVE =
             upsert(TABLE, COL_ID, COL_NAME, COL_DESCRIPTION, COL_CREATED_AT);
 
+    private static final String UPDATE =
+            "UPDATE workspaces SET name = ?, description = ? WHERE id = ?";
+
     public WorkspaceRepository(DatabaseManager db) {
         super(db, TABLE);
         setMapper(this::map);
@@ -57,6 +60,40 @@ public class WorkspaceRepository extends BaseRepository<Workspace> {
                             ps.setString(3, workspace.getDescription());
                             ps.setLong(4, workspace.getCreatedAt());
                         });
+    }
+
+    /** Updates name and description of an existing workspace. Returns true if updated. */
+    public boolean update(Workspace workspace) {
+        int rows =
+                db().update(
+                                UPDATE,
+                                ps -> {
+                                    ps.setString(1, workspace.getName());
+                                    ps.setString(2, workspace.getDescription());
+                                    ps.setString(3, workspace.getId());
+                                });
+        return rows > 0;
+    }
+
+    /** Deletes the workspace with its knowledge, sessions, executions and workflow links. */
+    @Override
+    public void delete(String id) {
+        deleteAfter(
+                id,
+                "DELETE FROM workspace_knowledge WHERE workspace_id = ?",
+                "DELETE FROM agent_executions WHERE session_id IN"
+                        + " (SELECT id FROM sessions WHERE workspace_id = ?)",
+                "DELETE FROM sessions WHERE workspace_id = ?",
+                "DELETE FROM workspace_workflows WHERE workspace_id = ?");
+    }
+
+    /** Number of workflows linked to the workspace via the join table. */
+    public int countWorkflows(String workspaceId) {
+        return db().queryOne(
+                        "SELECT COUNT(*) FROM workspace_workflows WHERE workspace_id = ?",
+                        ps -> ps.setString(1, workspaceId),
+                        rs -> rs.getInt(1))
+                .orElse(0);
     }
 
     /** Returns all workspaces linked to the given workflow via the join table. */

@@ -106,6 +106,7 @@ class LocalServerBVT {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
+                        knowledgeRepo,
                         graphResolver);
         server.start(port);
     }

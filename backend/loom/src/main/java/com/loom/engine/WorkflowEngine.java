@@ -339,43 +339,65 @@ public class WorkflowEngine {
      *     or the executor rejected the task (overload).
      */
     public boolean runAsync(String sessionId, String inputContext) {
-        if (!activeSessions.add(sessionId)) {
-            log.info(
-                    "WorkflowEngine: session {} is already active, ignoring duplicate runAsync",
-                    sessionId);
-            return false;
-        }
-        // Only a session that has not run yet may start; checked after the claim above, so two
-        // concurrent requests cannot both pass it.
-        boolean submitted = false;
-        try {
-            Optional<Session> current = sessionRepository.findById(sessionId);
-            if (current.isPresent() && current.get().getStatus() != SessionStatus.CREATED) {
+        synchronized (activeSessions) {
+            if (!activeSessions.add(sessionId)) {
                 log.info(
-                        "WorkflowEngine: session {} is {}, not starting it again",
-                        sessionId,
-                        current.get().getStatus());
+                        "WorkflowEngine: session {} is already active, ignoring duplicate runAsync",
+                        sessionId);
                 return false;
             }
-            executor.submit(
-                    () -> {
-                        runs.start(sessionId);
-                        try {
-                            run(sessionId, inputContext);
-                        } finally {
-                            runs.end(sessionId);
-                            activeSessions.remove(sessionId);
-                        }
-                    });
-            submitted = true;
-            return true;
-        } catch (RejectedExecutionException ree) {
-            log.warn("WorkflowEngine: executor overloaded, rejecting session {}", sessionId);
-            return false;
-        } finally {
-            if (!submitted) {
-                activeSessions.remove(sessionId);
+            // Only a session that has not run yet may start; checked after the claim above, so two
+            // concurrent requests cannot both pass it.
+            boolean submitted = false;
+            try {
+                Optional<Session> current = sessionRepository.findById(sessionId);
+                if (current.isEmpty() || current.get().getStatus() != SessionStatus.CREATED) {
+                    log.info(
+                            "WorkflowEngine: session {} is {}, not starting it again",
+                            sessionId,
+                            current.map(s -> s.getStatus().toString()).orElse("deleted"));
+                    return false;
+                }
+                executor.submit(
+                        () -> {
+                            runs.start(sessionId);
+                            try {
+                                run(sessionId, inputContext);
+                            } finally {
+                                runs.end(sessionId);
+                                activeSessions.remove(sessionId);
+                            }
+                        });
+                submitted = true;
+                return true;
+            } catch (RejectedExecutionException ree) {
+                log.warn("WorkflowEngine: executor overloaded, rejecting session {}", sessionId);
+                return false;
+            } finally {
+                if (!submitted) {
+                    activeSessions.remove(sessionId);
+                }
             }
+        }
+    }
+
+    /**
+     * Executes the deletion of a workspace while preventing new runs from being admitted for it.
+     * Returns {@code false} if any session in the workspace is currently active or running.
+     */
+    public boolean tryDeleteWorkspace(String workspaceId, Runnable deleteAction) {
+        synchronized (activeSessions) {
+            boolean running =
+                    sessionRepository.findByWorkspaceId(workspaceId).stream()
+                            .anyMatch(
+                                    s ->
+                                            s.getStatus() == SessionStatus.RUNNING
+                                                    || isActive(s.getId()));
+            if (running) {
+                return false;
+            }
+            deleteAction.run();
+            return true;
         }
     }
 

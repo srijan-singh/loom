@@ -28,6 +28,7 @@ import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkflowRepository;
+import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.routes.AgentRoutes;
 import com.loom.transport.routes.SessionRoutes;
@@ -61,6 +62,7 @@ public class LocalServer {
     private final AgentExecutionRepository executionRepository;
     private final WorkflowRepository workflowRepository;
     private final WorkspaceRepository workspaceRepository;
+    private final WorkspaceKnowledgeRepository knowledgeRepository;
     private final GraphResolver graphResolver;
     private AgentConnection agentConnection;
     private Javalin app;
@@ -74,6 +76,7 @@ public class LocalServer {
             AgentExecutionRepository executionRepository,
             WorkflowRepository workflowRepository,
             WorkspaceRepository workspaceRepository,
+            WorkspaceKnowledgeRepository knowledgeRepository,
             GraphResolver graphResolver) {
         this.expectedToken = expectedToken != null ? expectedToken.strip() : null;
         this.sseManager = sseManager;
@@ -83,6 +86,7 @@ public class LocalServer {
         this.executionRepository = executionRepository;
         this.workflowRepository = workflowRepository;
         this.workspaceRepository = workspaceRepository;
+        this.knowledgeRepository = knowledgeRepository;
         this.graphResolver = graphResolver;
     }
 
@@ -111,7 +115,13 @@ public class LocalServer {
                         executionRepository,
                         permissionStore,
                         sseManager);
-        WorkspaceRoutes workspaceRoutes = new WorkspaceRoutes(workspaceRepository);
+        WorkspaceRoutes workspaceRoutes =
+                new WorkspaceRoutes(
+                        workspaceRepository,
+                        sessionRepository,
+                        executionRepository,
+                        knowledgeRepository,
+                        workflowEngine);
 
         app =
                 Javalin.create(

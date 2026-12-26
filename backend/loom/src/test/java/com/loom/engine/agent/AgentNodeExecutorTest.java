@@ -148,6 +148,29 @@ class AgentNodeExecutorTest {
     }
 
     @Test
+    void outputKeepsToolActivityWhileTheReportIsOnlyTheAgentsText() {
+        backend.setEventSequence(
+                List.of(
+                        AgentBackendEvent.token("Looking. "),
+                        AgentBackendEvent.toolCall("read", java.util.Map.of("path", "a.txt")),
+                        AgentBackendEvent.toolResult("read", "file body"),
+                        AgentBackendEvent.token("Done."),
+                        AgentBackendEvent.sessionEndSuccess()));
+
+        String output = executor(backend).executeNode("s1", node, "topic");
+
+        assertThat(output).isEqualTo("Looking. Done.");
+        ArgumentCaptor<AgentExecution> saved = ArgumentCaptor.forClass(AgentExecution.class);
+        verify(executionRepository, atLeastOnce()).save(saved.capture());
+        AgentExecution last = saved.getAllValues().get(saved.getAllValues().size() - 1);
+        assertThat(last.getReport()).isEqualTo("Looking. Done.");
+        assertThat(last.getOutput())
+                .isEqualTo(
+                        "Looking. \n[tool call] read {path=a.txt}\n"
+                                + "[tool result] read: file body\nDone.");
+    }
+
+    @Test
     void backendErrorFailsTheExecutionAndThrowsItsMessage() {
         backend.setEventSequence(List.of(AgentBackendEvent.sessionEndError("model unavailable")));
 

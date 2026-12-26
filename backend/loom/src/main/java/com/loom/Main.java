@@ -150,6 +150,7 @@ public class Main {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
+                        knowledgeRepo,
                         graphResolver);
 
         if (agentConnection != null) {

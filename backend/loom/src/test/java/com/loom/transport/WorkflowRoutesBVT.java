@@ -146,6 +146,7 @@ class WorkflowRoutesBVT {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
+                        knowledgeRepo,
                         graphResolver);
         server.start(port);
 

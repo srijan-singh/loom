@@ -18,23 +18,119 @@ package com.loom.transport.routes;
 
 import io.javalin.router.JavalinDefaultRoutingApi;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
+import com.loom.domain.AgentExecution;
+import com.loom.domain.Session;
+import com.loom.domain.SessionStatus;
 import com.loom.domain.Workspace;
+import com.loom.domain.WorkspaceKnowledge;
+import com.loom.engine.WorkflowEngine;
+import com.loom.storage.repository.AgentExecutionRepository;
+import com.loom.storage.repository.SessionRepository;
+import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 
 public class WorkspaceRoutes {
 
-    private final WorkspaceRepository workspaceRepository;
+    /** A workspace as listed: its fields plus how many workflows and sessions it has. */
+    record WorkspaceSummary(
+            String id,
+            String name,
+            String description,
+            long createdAt,
+            int workflowCount,
+            int sessionCount,
+            long lastActiveAt) {
 
-    public WorkspaceRoutes(WorkspaceRepository workspaceRepository) {
+        /** {@code lastActiveAt} is the latest session start or end, or the creation time. */
+        static WorkspaceSummary of(Workspace w, int workflowCount, List<Session> sessions) {
+            long lastActive = w.getCreatedAt();
+            for (Session s : sessions) {
+                lastActive = Math.max(lastActive, s.getStartedAt());
+                if (s.getCompletedAt() != null) {
+                    lastActive = Math.max(lastActive, s.getCompletedAt());
+                }
+            }
+            return new WorkspaceSummary(
+                    w.getId(),
+                    w.getName(),
+                    w.getDescription(),
+                    w.getCreatedAt(),
+                    workflowCount,
+                    sessions.size(),
+                    lastActive);
+        }
+    }
+
+    /**
+     * A knowledge entry plus the agent and session that wrote it; both null when that execution
+     * is gone.
+     */
+    record KnowledgeView(
+            String id,
+            String workspaceId,
+            String sourceExecutionId,
+            String title,
+            String content,
+            List<String> tags,
+            long createdAt,
+            String agentDefinitionId,
+            String sessionId) {
+
+        static KnowledgeView of(WorkspaceKnowledge k, AgentExecution source) {
+            return new KnowledgeView(
+                    k.getId(),
+                    k.getWorkspaceId(),
+                    k.getSourceExecutionId(),
+                    k.getTitle(),
+                    k.getContent(),
+                    k.getTags(),
+                    k.getCreatedAt(),
+                    source == null ? null : source.getAgentDefinitionId(),
+                    source == null ? null : source.getSessionId());
+        }
+    }
+
+    private final WorkspaceRepository workspaceRepository;
+    private final SessionRepository sessionRepository;
+    private final AgentExecutionRepository executionRepository;
+    private final WorkspaceKnowledgeRepository knowledgeRepository;
+    private final WorkflowEngine workflowEngine;
+
+    public WorkspaceRoutes(
+            WorkspaceRepository workspaceRepository,
+            SessionRepository sessionRepository,
+            AgentExecutionRepository executionRepository,
+            WorkspaceKnowledgeRepository knowledgeRepository,
+            WorkflowEngine workflowEngine) {
         this.workspaceRepository = workspaceRepository;
+        this.sessionRepository = sessionRepository;
+        this.executionRepository = executionRepository;
+        this.knowledgeRepository = knowledgeRepository;
+        this.workflowEngine = workflowEngine;
     }
 
     public void register(JavalinDefaultRoutingApi router) {
 
-        // GET /workspaces — list all
-        router.get("/workspaces", ctx -> ctx.json(workspaceRepository.findAll()));
+        // GET /workspaces — list all, each with workflowCount, sessionCount and lastActiveAt
+        router.get(
+                "/workspaces",
+                ctx -> {
+                    List<WorkspaceSummary> out = new ArrayList<>();
+                    for (Workspace w : workspaceRepository.findAll()) {
+                        out.add(
+                                WorkspaceSummary.of(
+                                        w,
+                                        workspaceRepository.countWorkflows(w.getId()),
+                                        sessionRepository.findByWorkspaceId(w.getId())));
+                    }
+                    ctx.json(out);
+                });
 
         // POST /workspaces — create and return 201
         router.post(
@@ -61,6 +157,81 @@ public class WorkspaceRoutes {
                     } else {
                         ctx.json(found.get());
                     }
+                });
+
+        // PUT /workspaces/{id} — rename (and optionally re-describe)
+        router.put(
+                "/workspaces/{id}",
+                ctx -> {
+                    Optional<Workspace> found = workspaceRepository.findById(ctx.pathParam("id"));
+                    if (found.isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    Workspace body = ctx.bodyAsClass(Workspace.class);
+                    if (body.getName() == null || body.getName().isBlank()) {
+                        ctx.status(400).json(RouteHelper.error("name is required"));
+                        return;
+                    }
+                    Workspace existing = found.get();
+                    existing.setName(body.getName());
+                    if (body.getDescription() != null) {
+                        existing.setDescription(body.getDescription());
+                    }
+                    workspaceRepository.save(existing);
+                    ctx.json(existing);
+                });
+
+        // DELETE /workspaces/{id} — removes the workspace with its sessions and knowledge;
+        // 409 while one of its sessions is running
+        router.delete(
+                "/workspaces/{id}",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (workspaceRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    boolean running =
+                            sessionRepository.findByWorkspaceId(id).stream()
+                                    .anyMatch(
+                                            s ->
+                                                    s.getStatus() == SessionStatus.RUNNING
+                                                            || workflowEngine.isActive(s.getId()));
+                    if (running) {
+                        ctx.status(409).json(Map.of("status", "conflict", "workspaceId", id));
+                        return;
+                    }
+                    workspaceRepository.delete(id);
+                    ctx.status(204);
+                });
+
+        // GET /workspaces/{id}/knowledge — reports written in this workspace, newest first. Each
+        // entry also carries the agentDefinitionId and sessionId of the execution that wrote it
+        // (null when that execution is gone).
+        router.get(
+                "/workspaces/{id}/knowledge",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (workspaceRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    List<WorkspaceKnowledge> entries =
+                            new ArrayList<>(knowledgeRepository.findByWorkspaceId(id));
+                    entries.sort(
+                            Comparator.comparingLong(WorkspaceKnowledge::getCreatedAt).reversed());
+                    List<KnowledgeView> out = new ArrayList<>();
+                    for (WorkspaceKnowledge k : entries) {
+                        AgentExecution source =
+                                k.getSourceExecutionId() == null
+                                        ? null
+                                        : executionRepository
+                                                .findById(k.getSourceExecutionId())
+                                                .orElse(null);
+                        out.add(KnowledgeView.of(k, source));
+                    }
+                    ctx.json(out);
                 });
     }
 }

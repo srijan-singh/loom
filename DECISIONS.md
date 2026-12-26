@@ -288,3 +288,19 @@ Position Loom as "a human centric application for building and running your own 
 - Earlier decisions are left as written; they record how the project evolved.
 
 ---
+
+## D-013 — Deleting a workspace deletes its sessions, executions and knowledge
+
+**Status:** Accepted
+**Related:** D-007
+
+**Context**
+The workspace detail screen has a Delete action. Deleting a single session keeps the workspace knowledge it wrote (it only loses its link to the execution), because knowledge belongs to the workspace. Deleting the workspace itself leaves nothing for that knowledge to belong to.
+
+**Decision**
+`DELETE /workspaces/{id}` removes the workspace together with its knowledge, sessions, agent executions and workflow links, in one transaction. It answers 409 while any of its sessions is running. The UI asks for confirmation and states that sessions and knowledge are deleted too.
+
+**Consequences**
+- Deletion is the one place audit history is destroyed, and only on an explicit, confirmed user action.
+- Workflow definitions are shared and are not deleted, only unlinked.
+- Git worktrees and branches created for the deleted sessions are not cleaned up, same as deleting a single session.

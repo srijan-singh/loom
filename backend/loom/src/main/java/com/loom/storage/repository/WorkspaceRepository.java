@@ -59,6 +59,27 @@ public class WorkspaceRepository extends BaseRepository<Workspace> {
                         });
     }
 
+    /** Deletes the workspace with its knowledge, sessions, executions and workflow links. */
+    @Override
+    public void delete(String id) {
+        deleteAfter(
+                id,
+                "DELETE FROM workspace_knowledge WHERE workspace_id = ?",
+                "DELETE FROM agent_executions WHERE session_id IN"
+                        + " (SELECT id FROM sessions WHERE workspace_id = ?)",
+                "DELETE FROM sessions WHERE workspace_id = ?",
+                "DELETE FROM workspace_workflows WHERE workspace_id = ?");
+    }
+
+    /** Number of workflows linked to the workspace via the join table. */
+    public int countWorkflows(String workspaceId) {
+        return db().queryOne(
+                        "SELECT COUNT(*) FROM workspace_workflows WHERE workspace_id = ?",
+                        ps -> ps.setString(1, workspaceId),
+                        rs -> rs.getInt(1))
+                .orElse(0);
+    }
+
     /** Returns all workspaces linked to the given workflow via the join table. */
     public List<Workspace> findByWorkflowId(String workflowDefinitionId) {
         return db().queryList(

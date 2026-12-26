@@ -125,6 +125,7 @@ class RoutesBVT {
                         execRepo,
                         workflowRepo,
                         workspaceRepo,
+                        knowledgeRepo,
                         graphResolver);
         server.start(port);
 
@@ -346,5 +347,88 @@ class RoutesBVT {
                 post("/sessions", "{\"workflowDefinitionId\":\"wf-research-pipeline\"}");
         assertEquals(400, res.statusCode());
         assertEquals("workspaceId is required", MAPPER.readTree(res.body()).path("error").asText());
+    }
+
+    // ── workspace screens: list stats, knowledge, executions, rename, delete ───
+
+    @Test
+    @Order(11)
+    @DisplayName("GET /workspaces carries workflowCount, sessionCount and lastActiveAt")
+    void workspaceListStats() throws Exception {
+        JsonNode ws = null;
+        for (JsonNode w : MAPPER.readTree(get("/workspaces").body())) {
+            if ("ws-research".equals(w.path("id").asText())) ws = w;
+        }
+        assertNotNull(ws);
+        assertEquals(1, ws.path("workflowCount").asInt());
+        assertTrue(ws.path("sessionCount").asInt() >= 1);
+        assertTrue(ws.path("lastActiveAt").asLong() >= 1700000002000L);
+    }
+
+    @Test
+    @Order(12)
+    @DisplayName("GET /workspaces/{id}/knowledge returns entries with agent and session ids")
+    void workspaceKnowledge() throws Exception {
+        HttpResponse<String> res = get("/workspaces/ws-research/knowledge");
+        assertEquals(200, res.statusCode());
+        JsonNode entries = MAPPER.readTree(res.body());
+        JsonNode first = null;
+        for (int i = 0; i < entries.size(); i++) {
+            if (i > 0) {
+                assertTrue(
+                        entries.get(i - 1).path("createdAt").asLong()
+                                >= entries.get(i).path("createdAt").asLong(),
+                        "knowledge is newest first");
+            }
+            if ("AI Trends 2025".equals(entries.get(i).path("title").asText())) {
+                first = entries.get(i);
+            }
+        }
+        assertNotNull(first);
+        assertEquals("agent-researcher", first.path("agentDefinitionId").asText());
+        assertEquals("session-completed", first.path("sessionId").asText());
+        assertEquals(404, get("/workspaces/nope/knowledge").statusCode());
+    }
+
+    @Test
+    @Order(13)
+    @DisplayName("GET /sessions/{id}/executions lists executions; sort=recent orders newest first")
+    void sessionExecutionsAndSort() throws Exception {
+        JsonNode execs = MAPPER.readTree(get("/sessions/session-completed/executions").body());
+        assertEquals(1, execs.size());
+        assertEquals("exec-research", execs.get(0).path("id").asText());
+        assertEquals(404, get("/sessions/nope/executions").statusCode());
+
+        JsonNode sessions =
+                MAPPER.readTree(get("/sessions?workspaceId=ws-research&sort=recent").body());
+        for (int i = 1; i < sessions.size(); i++) {
+            assertTrue(
+                    sessions.get(i - 1).path("startedAt").asLong()
+                            >= sessions.get(i).path("startedAt").asLong());
+        }
+    }
+
+    @Test
+    @Order(14)
+    @DisplayName("PUT /workspaces/{id} renames; DELETE removes the workspace with its sessions")
+    void workspaceRenameAndDelete() throws Exception {
+        String id =
+                MAPPER.readTree(post("/workspaces", "{\"name\":\"Temp\"}").body())
+                        .path("id")
+                        .asText();
+        post(
+                "/sessions",
+                "{\"workspaceId\":\"" + id + "\",\"workflowDefinitionId\":\"wf-research-pipeline\"}");
+
+        HttpResponse<String> renamed = put("/workspaces/" + id, "{\"name\":\"Renamed\"}");
+        assertEquals(200, renamed.statusCode());
+        assertEquals("Renamed", MAPPER.readTree(renamed.body()).path("name").asText());
+        assertEquals(400, put("/workspaces/" + id, "{\"name\":\" \"}").statusCode());
+        assertEquals(404, put("/workspaces/nope", "{\"name\":\"X\"}").statusCode());
+
+        assertEquals(204, delete("/workspaces/" + id).statusCode());
+        assertEquals(404, get("/workspaces/" + id).statusCode());
+        assertEquals(0, MAPPER.readTree(get("/sessions?workspaceId=" + id).body()).size());
+        assertEquals(404, delete("/workspaces/" + id).statusCode());
     }
 }

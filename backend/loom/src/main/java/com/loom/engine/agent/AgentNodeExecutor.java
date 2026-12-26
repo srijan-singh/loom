@@ -282,12 +282,13 @@ public class AgentNodeExecutor {
         try {
             AgentExecution execution = startExecution(session, node, agent, inputContext);
             try {
-                String output = prompt(session, node, agent, execution, inputContext, isolated);
+                Result result = prompt(session, node, agent, execution, inputContext, isolated);
+                String output = result.text();
                 // The timeout decision (abortNode) and this result must not both take effect.
                 if (!attempt.claim() || Thread.currentThread().isInterrupted()) {
                     throw new IllegalStateException("cancelled");
                 }
-                completeExecution(session, node, agent, execution, output);
+                completeExecution(session, node, agent, execution, result);
                 return output;
             } catch (RuntimeException e) {
                 if (attempt.claim()) {
@@ -409,8 +410,14 @@ public class AgentNodeExecutor {
         return execution;
     }
 
+    /**
+     * What a prompt produced: the agent's own {@code text}, and the {@code transcript}, which also
+     * records the tool calls and results made along the way.
+     */
+    private record Result(String text, String transcript) {}
+
     /** Runs the prompt, inside a per-node worktree when {@code isolated}. */
-    private String prompt(
+    private Result prompt(
             Session session,
             WorkflowNode node,
             AgentDefinition agent,
@@ -440,7 +447,7 @@ public class AgentNodeExecutor {
     }
 
     /** Opens a backend session, sends the prompt and returns the collected output. */
-    private String promptIn(
+    private Result promptIn(
             Session session,
             WorkflowNode node,
             AgentDefinition agent,
@@ -461,11 +468,12 @@ public class AgentNodeExecutor {
             backend.persistExecution(backendSessionId, worktreePath);
 
             StringBuilder output = new StringBuilder();
+            StringBuilder transcript = new StringBuilder();
             AtomicReference<String> error = new AtomicReference<>();
             backend.sendPrompt(
                     backendSessionId,
                     buildPrompt(agent, session, inputContext),
-                    event -> onEvent(event, session, node, output, error));
+                    event -> onEvent(event, session, node, output, transcript, error));
 
             if (Thread.currentThread().isInterrupted()) {
                 throw new IllegalStateException("cancelled");
@@ -473,7 +481,7 @@ public class AgentNodeExecutor {
             if (error.get() != null) {
                 throw new IllegalStateException(error.get());
             }
-            return output.toString();
+            return new Result(output.toString(), transcript.toString());
         } finally {
             activeBackendSessions.remove(activeKey);
             pendingPermissions.remove(activeKey);
@@ -564,9 +572,18 @@ public class AgentNodeExecutor {
             Session session,
             WorkflowNode node,
             StringBuilder output,
+            StringBuilder transcript,
             AtomicReference<String> error) {
         if (event.getType() == AgentBackendEvent.Type.TOKEN && event.getToken() != null) {
             output.append(event.getToken());
+            transcript.append(event.getToken());
+        } else if (event.getType() == AgentBackendEvent.Type.TOOL_CALL) {
+            appendLine(
+                    transcript, "[tool call] " + event.getToolName() + " " + event.getToolInput());
+        } else if (event.getType() == AgentBackendEvent.Type.TOOL_RESULT) {
+            appendLine(
+                    transcript,
+                    "[tool result] " + event.getToolName() + ": " + event.getToolResult());
         } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
             pendingPermissions.merge(key(session.getId(), node.getId()), 1, Integer::sum);
         } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED) {
@@ -584,14 +601,23 @@ public class AgentNodeExecutor {
         }
     }
 
+    /** Appends {@code line} on a line of its own, followed by a line break. */
+    private static void appendLine(StringBuilder text, String line) {
+        if (text.length() > 0 && text.charAt(text.length() - 1) != '\n') {
+            text.append('\n');
+        }
+        text.append(line).append('\n');
+    }
+
     private void completeExecution(
             Session session,
             WorkflowNode node,
             AgentDefinition agent,
             AgentExecution execution,
-            String output) {
+            Result result) {
+        String output = result.text();
         execution.setStatus(AgentExecutionStatus.COMPLETED);
-        execution.setOutput(output);
+        execution.setOutput(result.transcript());
         execution.setReport(output);
         execution.setCompletedAt(System.currentTimeMillis());
         executionRepository.save(execution);

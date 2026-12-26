@@ -19,6 +19,8 @@ package com.loom.transport.routes;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,7 +39,9 @@ import com.loom.transport.SSEManager;
  * Registers the HTTP routes that manage {@link com.loom.domain.Session} lifecycle:
  *
  * <ul>
- *   <li>{@code GET /sessions} — list all sessions
+ *   <li>{@code GET /sessions} — list all sessions; {@code workspaceId} filters, {@code
+ *       sort=recent} orders newest first
+ *   <li>{@code GET /sessions/{id}/executions} — the session's agent executions
  *   <li>{@code GET /sessions/{id}} — get a session with its execution records
  *   <li>{@code POST /sessions} — create a new session
  *   <li>{@code DELETE /sessions/{id}} — delete a session (409 if active or RUNNING)
@@ -88,10 +92,26 @@ public class SessionRoutes {
                 "/sessions",
                 ctx -> {
                     String workspaceId = ctx.queryParam("workspaceId");
-                    ctx.json(
-                            workspaceId == null || workspaceId.isBlank()
-                                    ? sessionRepository.findAll()
-                                    : sessionRepository.findByWorkspaceId(workspaceId));
+                    List<Session> sessions =
+                            new ArrayList<>(
+                                    workspaceId == null || workspaceId.isBlank()
+                                            ? sessionRepository.findAll()
+                                            : sessionRepository.findByWorkspaceId(workspaceId));
+                    if ("recent".equals(ctx.queryParam("sort"))) {
+                        sessions.sort(Comparator.comparingLong(Session::getStartedAt).reversed());
+                    }
+                    ctx.json(sessions);
+                });
+
+        router.get(
+                "/sessions/{id}/executions",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (sessionRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                    } else {
+                        ctx.json(executionRepository.findBySessionId(id));
+                    }
                 });
 
         router.get(

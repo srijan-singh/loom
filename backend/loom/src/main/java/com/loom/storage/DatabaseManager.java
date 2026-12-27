@@ -67,7 +67,13 @@ public class DatabaseManager {
      * appended here (as one statement) — never edited or reordered once released.
      */
     private static final List<String> MIGRATIONS =
-            List.of("ALTER TABLE sessions ADD COLUMN branch TEXT");
+            List.of(
+                    "ALTER TABLE sessions ADD COLUMN branch TEXT",
+                    "DELETE FROM workspace_workflows WHERE rowid NOT IN"
+                            + " (SELECT MIN(rowid) FROM workspace_workflows"
+                            + " GROUP BY workspace_id, workflow_definition_id)",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_workflows_pair"
+                            + " ON workspace_workflows (workspace_id, workflow_definition_id)");
 
     private final String jdbcUrl;
 

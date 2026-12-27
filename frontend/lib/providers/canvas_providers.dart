@@ -11,18 +11,14 @@ import 'package:loom_ui/services/api_client.dart';
 
 final workspaceWorkflowsProvider = FutureProvider.autoDispose
     .family<List<WorkflowDefinition>, String>((ref, workspaceId) async {
-      try {
-        final raw =
-            await ref
-                    .watch(apiClientProvider)
-                    .get('/workspaces/$workspaceId/workflows')
-                as List<dynamic>;
-        return raw
-            .map((j) => WorkflowDefinition.fromJson(j as Map<String, dynamic>))
-            .toList();
-      } catch (_) {
-        return const [];
-      }
+      final raw =
+          await ref
+                  .watch(apiClientProvider)
+                  .get('/workspaces/$workspaceId/workflows')
+              as List<dynamic>;
+      return raw
+          .map((j) => WorkflowDefinition.fromJson(j as Map<String, dynamic>))
+          .toList();
     });
 
 class CanvasState {
@@ -34,9 +30,11 @@ class CanvasState {
   final SessionStatus? sessionStatus;
   final int sessionNumber;
   final String? activeSessionId;
-  final PermissionRequest? pendingPermission;
   final String? bannerMessage;
   final bool isErrorBanner;
+
+  /// A run is being created; set before the first await so Run cannot overlap.
+  final bool isStarting;
 
   const CanvasState({
     required this.workspaceId,
@@ -47,9 +45,9 @@ class CanvasState {
     this.sessionStatus,
     this.sessionNumber = 1,
     this.activeSessionId,
-    this.pendingPermission,
     this.bannerMessage,
     this.isErrorBanner = false,
+    this.isStarting = false,
   });
 
   bool get isRunning => sessionStatus == SessionStatus.running;
@@ -63,9 +61,9 @@ class CanvasState {
     SessionStatus? Function()? sessionStatus,
     int? sessionNumber,
     String? Function()? activeSessionId,
-    PermissionRequest? Function()? pendingPermission,
     String? Function()? bannerMessage,
     bool? isErrorBanner,
+    bool? isStarting,
   }) => CanvasState(
     workspaceId: workspaceId ?? this.workspaceId,
     activeWorkflow:
@@ -78,13 +76,10 @@ class CanvasState {
     sessionNumber: sessionNumber ?? this.sessionNumber,
     activeSessionId:
         activeSessionId != null ? activeSessionId() : this.activeSessionId,
-    pendingPermission:
-        pendingPermission != null
-            ? pendingPermission()
-            : this.pendingPermission,
     bannerMessage:
         bannerMessage != null ? bannerMessage() : this.bannerMessage,
     isErrorBanner: isErrorBanner ?? this.isErrorBanner,
+    isStarting: isStarting ?? this.isStarting,
   );
 }
 
@@ -107,10 +102,11 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
   void _init() {
     _sub = ref.read(sseServiceProvider).events.listen(_onEvent);
 
-    final sessions = ref.read(workspaceSessionsProvider(workspaceId)).value;
-    final count = sessions?.length ?? 0;
-
-    value = value.copyWith(sessionNumber: count + 1);
+    ref.listen<AsyncValue<List<Session>>>(
+      workspaceSessionsProvider(workspaceId),
+      (prev, next) => _restoreRunning(),
+      fireImmediately: true,
+    );
 
     ref.listen<AsyncValue<List<WorkflowDefinition>>>(
       workspaceWorkflowsProvider(workspaceId),
@@ -127,18 +123,51 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
             },
           );
         }
+        _restoreRunning();
       },
       fireImmediately: true,
     );
   }
 
+  /// Adopts the workspace's running session, with its workflow, when the
+  /// canvas has none. Node progress then follows the live events.
+  void _restoreRunning() {
+    if (value.activeSessionId != null || value.isStarting) return;
+    final sessions = ref.read(workspaceSessionsProvider(workspaceId)).value;
+    if (sessions == null) return;
+    value = value.copyWith(sessionNumber: sessions.length + 1);
+
+    final running = sessions
+        .where((s) => s.status == SessionStatus.running)
+        .firstOrNull;
+    final workflows = ref.read(workspaceWorkflowsProvider(workspaceId)).value;
+    if (running == null || workflows == null) return;
+    final wf = workflows
+        .where((w) => w.id == running.workflowDefinitionId)
+        .firstOrNull;
+    if (wf == null) return;
+
+    value = value.copyWith(
+      activeWorkflow: () => wf,
+      activeSessionId: () => running.id,
+      sessionStatus: () => SessionStatus.running,
+      sessionNumber: sessionNumbers(sessions)[running.id],
+      nodeStatuses: {
+        for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
+      },
+    );
+  }
+
   void _onEvent(WorkflowEvent event) {
-    final activeId = value.activeSessionId;
-    if (activeId != null &&
-        event.sessionId != null &&
-        event.sessionId != activeId) {
+    // Sent on every (re)connection: events may have been missed meanwhile.
+    if (event.type == WorkflowEventType.agentPermissionsSync) {
+      _syncStatus();
       return;
     }
+
+    // Only the session this canvas started or restored is shown and controlled.
+    final activeId = value.activeSessionId;
+    if (activeId == null || event.sessionId != activeId) return;
 
     switch (event.type) {
       case WorkflowEventType.sessionStarted:
@@ -289,47 +318,14 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
         }
         break;
 
-      case WorkflowEventType.agentPermissionRequest:
-        final requestId = event.data?['requestId'] as String?;
-        final desc =
-            event.data?['description'] as String? ??
-            'The agent requests permission';
-        final nodeId = event.nodeId ?? event.data?['nodeId'] as String?;
-        final sessionId = event.sessionId ?? value.activeSessionId;
-        if (requestId != null && sessionId != null) {
-          value = value.copyWith(
-            pendingPermission: () => PermissionRequest(
-              sessionId: sessionId,
-              requestId: requestId,
-              nodeId: nodeId,
-              description: desc,
-            ),
-          );
-        }
-        break;
-
-      case WorkflowEventType.agentPermissionResolved:
-        final requestId = event.data?['requestId'] as String?;
-        if (requestId != null &&
-            value.pendingPermission?.requestId == requestId) {
-          value = value.copyWith(pendingPermission: () => null);
-        }
-        break;
-
       case WorkflowEventType.sessionCompleted:
-        value = value.copyWith(
-          sessionStatus: () => SessionStatus.completed,
-          bannerMessage: () => 'Session #${value.sessionNumber} completed',
-          isErrorBanner: false,
-        );
+        _finish(SessionStatus.completed);
         break;
 
       case WorkflowEventType.sessionFailed:
-        final err = event.data?['error'] as String? ?? 'Session failed';
-        value = value.copyWith(
-          sessionStatus: () => SessionStatus.failed,
-          bannerMessage: () => 'Session #${value.sessionNumber} failed: $err',
-          isErrorBanner: true,
+        _finish(
+          SessionStatus.failed,
+          error: event.data?['error'] as String?,
         );
         break;
 
@@ -338,11 +334,59 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     }
   }
 
+  void _finish(SessionStatus status, {String? error}) {
+    final ok = status == SessionStatus.completed;
+    value = value.copyWith(
+      sessionStatus: () => status,
+      bannerMessage: () => ok
+          ? 'Session #${value.sessionNumber} completed'
+          : 'Session #${value.sessionNumber} failed: '
+              '${error ?? 'Session failed'}',
+      isErrorBanner: !ok,
+    );
+  }
+
+  Future<SessionStatus?> _fetchStatus(String sessionId) async {
+    try {
+      final res =
+          await ref.read(apiClientProvider).get('/sessions/$sessionId')
+              as Map<String, dynamic>;
+      return Session.fromJson(res['session'] as Map<String, dynamic>).status;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reconciles a running canvas with the recorded session status, for runs
+  /// that ended while the event stream was down.
+  Future<void> _syncStatus() async {
+    final id = value.activeSessionId;
+    if (id == null || !value.isRunning) return;
+    final status = await _fetchStatus(id);
+    if (status == null || value.activeSessionId != id || !value.isRunning) {
+      return;
+    }
+    if (status == SessionStatus.completed ||
+        status == SessionStatus.failed ||
+        status == SessionStatus.partial) {
+      _finish(status);
+    }
+  }
+
+  void _showError(String message) {
+    value = value.copyWith(
+      bannerMessage: () => message,
+      isErrorBanner: true,
+    );
+  }
+
   void selectNode(String? nodeId) {
     value = value.copyWith(activeNodeId: () => nodeId);
   }
 
+  /// Ignored while a run is starting or executing: its workflow stays shown.
   void setWorkflow(WorkflowDefinition workflow) {
+    if (value.isRunning || value.isStarting) return;
     value = value.copyWith(
       activeWorkflow: () => workflow,
       nodeStatuses: {
@@ -358,65 +402,102 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
 
   Future<void> startRun({String? prompt}) async {
     final wf = value.activeWorkflow;
-    if (wf == null) return;
+    if (wf == null || value.isRunning || value.isStarting) return;
+    // Claimed before the first await so overlapping calls cannot start twice.
+    value = value.copyWith(isStarting: true, bannerMessage: () => null);
 
     final client = ref.read(apiClientProvider);
-    final sessions =
-        await ref.read(workspaceSessionsProvider(workspaceId).future);
-    final nextSessionNumber = sessions.length + 1;
-
-    final sessionRes = await client.post(
-      '/sessions',
-      data: {
-        'workspaceId': workspaceId,
-        'workflowDefinitionId': wf.id,
-      },
-    );
-
-    final sessionId = sessionRes['id'] as String;
-
-    final initialStatuses = <String, AgentExecutionStatus>{
-      for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
-    };
-
-    value = value.copyWith(
-      activeSessionId: () => sessionId,
-      sessionStatus: () => SessionStatus.running,
-      sessionNumber: nextSessionNumber,
-      nodeStatuses: initialStatuses,
-      nodeTokens: {},
-      activeNodeId: () => null,
-      bannerMessage: () => null,
-      isErrorBanner: false,
-    );
-
-    await client.post(
-      '/sessions/$sessionId/run',
-      data: {'prompt': prompt ?? ''},
-    );
-  }
-
-  Future<void> stopSession() async {
-    final sessionId = value.activeSessionId;
-    if (sessionId == null) return;
+    String? sessionId;
     try {
-      await ref.read(apiClientProvider).post('/sessions/$sessionId/stop');
-    } on DioException {
-      // Handled by SSE or fallback
+      final sessions =
+          await ref.read(workspaceSessionsProvider(workspaceId).future);
+      final nextSessionNumber = sessions.length + 1;
+
+      final sessionRes = await client.post(
+        '/sessions',
+        data: {
+          'workspaceId': workspaceId,
+          'workflowDefinitionId': wf.id,
+        },
+      );
+
+      sessionId = sessionRes['id'] as String;
+
+      value = value.copyWith(
+        activeSessionId: () => sessionId,
+        sessionStatus: () => SessionStatus.running,
+        sessionNumber: nextSessionNumber,
+        nodeStatuses: {
+          for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
+        },
+        nodeTokens: {},
+        activeNodeId: () => null,
+        bannerMessage: () => null,
+        isErrorBanner: false,
+        isStarting: false,
+      );
+
+      await client.post(
+        '/sessions/$sessionId/run',
+        data: {'prompt': prompt ?? ''},
+      );
+    } catch (e) {
+      await _startFailed(sessionId, e);
     }
   }
 
-  Future<void> resolvePermission({required bool allow}) async {
-    final perm = value.pendingPermission;
-    if (perm == null) return;
+  /// A lost response may hide a run that did start: trust the recorded status.
+  Future<void> _startFailed(String? sessionId, Object error) async {
+    if (sessionId != null) {
+      final status = await _fetchStatus(sessionId);
+      if (status == SessionStatus.running) {
+        value = value.copyWith(isStarting: false);
+        return;
+      }
+      if (status == SessionStatus.completed ||
+          status == SessionStatus.failed ||
+          status == SessionStatus.partial) {
+        value = value.copyWith(isStarting: false);
+        _finish(status!);
+        return;
+      }
+    }
+    value = value.copyWith(
+      isStarting: false,
+      activeSessionId: () => null,
+      sessionStatus: () => null,
+    );
+    _showError('Could not start the run: $error');
+  }
+
+  Future<void> stopSession(String sessionId) async {
     try {
-      await ref.read(apiClientProvider).resolvePermission(
-            perm.sessionId,
-            perm.requestId,
-            allow: allow,
+      await ref.read(apiClientProvider).post('/sessions/$sessionId/stop');
+      if (value.activeSessionId == sessionId && value.isRunning) {
+        value = value.copyWith(
+          bannerMessage: () => 'Stop requested. Waiting for the session to end.',
+          isErrorBanner: false,
+        );
+      }
+    } on DioException catch (e) {
+      if (value.activeSessionId != sessionId) return;
+      if (e.response?.statusCode == 409) {
+        final status = await _fetchStatus(sessionId);
+        if (value.activeSessionId != sessionId || !value.isRunning) return;
+        if (status == SessionStatus.completed ||
+            status == SessionStatus.failed ||
+            status == SessionStatus.partial) {
+          _finish(status!);
+        } else {
+          _showError(
+            'The engine refused to stop this session. It may not have '
+            'started yet. Try again shortly.',
           );
-    } catch (_) {}
-    value = value.copyWith(pendingPermission: () => null);
+        }
+      } else {
+        _showError('Could not stop the session: ${e.message ?? e}');
+      }
+    }
   }
 }
 

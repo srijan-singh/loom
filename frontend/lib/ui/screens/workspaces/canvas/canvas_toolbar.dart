@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
-import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
@@ -15,6 +13,9 @@ class CanvasToolbar extends StatelessWidget {
   final bool isRunning;
   final bool canRun;
 
+  /// False while a run starts or executes: workflow-changing actions are off.
+  final bool canChangeWorkflow;
+
   const CanvasToolbar({
     this.activeWorkflow,
     this.availableWorkflows = const [],
@@ -24,6 +25,7 @@ class CanvasToolbar extends StatelessWidget {
     required this.onNewWorkflow,
     this.isRunning = false,
     this.canRun = true,
+    this.canChangeWorkflow = true,
     super.key,
   });
 
@@ -43,37 +45,51 @@ class CanvasToolbar extends StatelessWidget {
           // Workflow selector / title
           if (activeWorkflow != null) ...[
             Flexible(
-              child: Text(
-                activeWorkflow!.name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
-              ),
+              child: availableWorkflows.length > 1
+                  ? DropdownButton<String>(
+                      value: availableWorkflows
+                              .any((w) => w.id == activeWorkflow!.id)
+                          ? activeWorkflow!.id
+                          : null,
+                      hint: Text(activeWorkflow!.name),
+                      isExpanded: true,
+                      underline: const SizedBox.shrink(),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                        color: colors.ink,
+                      ),
+                      items: [
+                        for (final w in availableWorkflows)
+                          DropdownMenuItem(
+                            value: w.id,
+                            child: Text(w.name, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: canChangeWorkflow && onSelectWorkflow != null
+                          ? (id) => onSelectWorkflow!(
+                              availableWorkflows.firstWhere((w) => w.id == id))
+                          : null,
+                    )
+                  : Text(
+                      activeWorkflow!.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
             ),
             const SizedBox(width: 8),
           ],
           const Spacer(),
-          // Actions: Load Template, New Workflow, Run / Stop
-          LoomButton(
-            label: 'Load Template',
-            compact: true,
-            variant: LoomButtonVariant.secondary,
-            icon: const Icon(Icons.file_download_outlined, size: 14),
-            onPressed: () {
-              try {
-                context.go(Routes.templates);
-              } catch (_) {}
-            },
-          ),
-          const SizedBox(width: 6),
+          // Actions: New Workflow, Run / Stop
           LoomButton(
             label: 'New Workflow',
             compact: true,
             variant: LoomButtonVariant.secondary,
             icon: const Icon(Icons.add_rounded, size: 14),
-            onPressed: onNewWorkflow,
+            onPressed: canChangeWorkflow ? onNewWorkflow : null,
           ),
           const SizedBox(width: 6),
           if (isRunning)

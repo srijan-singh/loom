@@ -101,29 +101,16 @@ public class WorkflowRepository extends BaseRepository<WorkflowDefinition> {
         return db().queryList(FIND_BY_WORKSPACE, ps -> ps.setString(1, workspaceId), this::map);
     }
 
+    /** Links the workflow to the workspace; the unique pair makes repeats and races no-ops. */
     public boolean linkWorkspace(String workspaceId, String workflowDefinitionId) {
-        int count =
-                db().queryOne(
-                                "SELECT COUNT(*) FROM workspace_workflows WHERE workspace_id = ?"
-                                        + " AND workflow_definition_id = ?",
-                                ps -> {
-                                    ps.setString(1, workspaceId);
-                                    ps.setString(2, workflowDefinitionId);
-                                },
-                                rs -> rs.getInt(1))
-                        .orElse(0);
-        if (count > 0) {
-            return true;
-        }
-        int rows =
-                db().update(
-                                "INSERT INTO workspace_workflows (workspace_id, workflow_definition_id)"
-                                        + " VALUES (?, ?)",
-                                ps -> {
-                                    ps.setString(1, workspaceId);
-                                    ps.setString(2, workflowDefinitionId);
-                                });
-        return rows > 0;
+        db().update(
+                        "INSERT OR IGNORE INTO workspace_workflows"
+                                + " (workspace_id, workflow_definition_id) VALUES (?, ?)",
+                        ps -> {
+                            ps.setString(1, workspaceId);
+                            ps.setString(2, workflowDefinitionId);
+                        });
+        return true;
     }
 
     private WorkflowDefinition map(java.sql.ResultSet rs) throws java.sql.SQLException {

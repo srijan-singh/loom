@@ -146,6 +146,12 @@ Widget _buildCanvas({
   );
 }
 
+Future<void> _run(WidgetTester tester) async {
+  await tester.tap(find.widgetWithText(LoomButton, 'Run'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+}
+
 void main() {
   late _FakeSse sse;
   late _FakeApi api;
@@ -166,7 +172,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('No workflow. Load a template or create one.'),
+    expect(find.text('No workflow. Create one with New Workflow.'),
         findsOneWidget);
     expect(find.byType(CanvasToolbar), findsOneWidget);
   });
@@ -206,6 +212,7 @@ void main() {
   testWidgets('NODE_RUNNING event pulses node and selects it', (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
     await tester.pumpAndSettle();
+    await _run(tester);
 
     // Start session
     sse.controller.add(WorkflowEvent.fromJson({
@@ -231,6 +238,7 @@ void main() {
   testWidgets('AGENT_TOKEN streams text into LiveOutputPanel', (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
     await tester.pumpAndSettle();
+    await _run(tester);
 
     sse.controller.add(WorkflowEvent.fromJson({
       'eventType': 'SESSION_STARTED',
@@ -267,6 +275,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
     await tester.pumpAndSettle();
+    await _run(tester);
 
     sse.controller.add(WorkflowEvent.fromJson({
       'eventType': 'SESSION_STARTED',
@@ -301,6 +310,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
     await tester.pumpAndSettle();
+    await _run(tester);
 
     sse.controller.add(WorkflowEvent.fromJson({
       'eventType': 'SESSION_STARTED',
@@ -337,6 +347,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
     await tester.pumpAndSettle();
+    await _run(tester);
 
     sse.controller.add(WorkflowEvent.fromJson({
       'eventType': 'SESSION_STARTED',
@@ -364,6 +375,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
     await tester.pumpAndSettle();
+    await _run(tester);
 
     sse.controller.add(WorkflowEvent.fromJson({
       'eventType': 'SESSION_STARTED',
@@ -429,5 +441,85 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(api.postCalls.containsKey('/sessions/sess-123/stop'), isTrue);
+  });
+
+  testWidgets('Idle canvas ignores session events it did not start',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'SESSION_STARTED',
+      'sessionId': 'other-session',
+      'timestamp': 1000,
+    }));
+    await tester.pump();
+
+    expect(find.byType(ExecutionStatusBar), findsNothing);
+  });
+
+  testWidgets('Running canvas ignores events of another session',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+    await _run(tester);
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'SESSION_FAILED',
+      'sessionId': 'other-session',
+      'timestamp': 1000,
+    }));
+    await tester.pump();
+
+    expect(find.byType(ExecutionStatusBar), findsOneWidget);
+  });
+
+  testWidgets('Run is disabled while a worker node has no agent',
+      (tester) async {
+    final unassigned = WorkflowDefinition(
+      id: 'wf-2',
+      name: 'No Agent',
+      type: 'CHAIN',
+      nodes: const [
+        WorkflowNode(
+          id: 'worker',
+          label: 'Worker',
+          nodeType: NodeType.worker,
+        ),
+      ],
+      edges: const [],
+    );
+    await tester.pumpWidget(
+      _buildCanvas(sse: sse, api: api, workflows: [unassigned]),
+    );
+    await tester.pumpAndSettle();
+
+    final run = tester.widget<LoomButton>(find.widgetWithText(LoomButton, 'Run'));
+    expect(run.onPressed, isNull);
+  });
+
+  testWidgets('Toolbar selector switches between linked workflows',
+      (tester) async {
+    final other = WorkflowDefinition(
+      id: 'wf-2',
+      name: 'Second Pipeline',
+      type: 'CHAIN',
+      nodes: const [
+        WorkflowNode(id: 'solo', label: 'Solo Node', nodeType: NodeType.start),
+      ],
+      edges: const [],
+    );
+    await tester.pumpWidget(
+      _buildCanvas(sse: sse, api: api, workflows: [_testWorkflow, other]),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Second Pipeline').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Solo Node'), findsOneWidget);
+    expect(find.text('Research Node'), findsNothing);
   });
 }

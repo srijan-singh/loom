@@ -440,25 +440,37 @@ class WorkflowRoutesBVT {
     @DisplayName("GET /workspaces/{id}/workflows and POST /workspaces/{id}/workflows/{workflowId}")
     void workspaceWorkflowAssociation() throws Exception {
         String wsId = "ws-research";
-        String wfId = TestFixtures.WORKFLOW_ID;
+        // A fresh workflow, not linked by the fixture
+        String wfId =
+                MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
+        assertEquals(0, countLinks(wsId, wfId), "workflow must start unlinked");
 
         // Associate workflow with workspace
         HttpResponse<String> linkRes = post("/workspaces/" + wsId + "/workflows/" + wfId, "{}");
         assertEquals(200, linkRes.statusCode());
+        assertEquals(1, countLinks(wsId, wfId), "Linked workflow should be returned in list");
 
-        // GET /workspaces/{id}/workflows returns array containing the linked workflow
+        // Repeating the link is idempotent, also for the pair the fixture already linked
+        assertEquals(200, post("/workspaces/" + wsId + "/workflows/" + wfId, "{}").statusCode());
+        assertEquals(1, countLinks(wsId, wfId));
+        String fixtureWfId = TestFixtures.WORKFLOW_ID;
+        assertEquals(
+                200, post("/workspaces/" + wsId + "/workflows/" + fixtureWfId, "{}").statusCode());
+        assertEquals(1, countLinks(wsId, fixtureWfId));
+    }
+
+    private int countLinks(String wsId, String wfId) throws Exception {
         HttpResponse<String> getRes = get("/workspaces/" + wsId + "/workflows");
         assertEquals(200, getRes.statusCode());
         JsonNode workflows = MAPPER.readTree(getRes.body());
         assertTrue(workflows.isArray());
-        boolean found = false;
+        int found = 0;
         for (JsonNode wf : workflows) {
             if (wfId.equals(wf.path("id").asText())) {
-                found = true;
-                break;
+                found++;
             }
         }
-        assertTrue(found, "Linked workflow should be returned in list");
+        return found;
     }
 
     @Test

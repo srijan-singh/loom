@@ -21,8 +21,10 @@ class WorkflowGraphPainter extends CustomPainter {
     required this.animationProgress,
   });
 
-  static double getPixelX(double px) => px <= 10 ? 60 + px * 240 : px;
-  static double getPixelY(double py) => py <= 10 ? 80 + py * 140 : py;
+  /// Node positions are grid units for every workflow: column and row, in
+  /// steps of 240 and 140 pixels from the canvas margin.
+  static double getPixelX(double px) => 60 + px * 240;
+  static double getPixelY(double py) => 80 + py * 140;
 
   @override
   void paint(Canvas canvas, Size size) {

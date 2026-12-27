@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS workspaces (
 -- Workspace Workflows join table
 CREATE TABLE IF NOT EXISTS workspace_workflows (
     workspace_id            TEXT    REFERENCES workspaces(id),
-    workflow_definition_id  TEXT    REFERENCES workflow_definitions(id)
+    workflow_definition_id  TEXT    REFERENCES workflow_definitions(id),
+    UNIQUE (workspace_id, workflow_definition_id)
 );
 
 -- Sessions table

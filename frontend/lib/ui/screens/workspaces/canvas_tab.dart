@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:loom_ui/models/session.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
 import 'package:loom_ui/providers/canvas_providers.dart';
 import 'package:loom_ui/providers/workspace_providers.dart';

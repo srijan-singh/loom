@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/models/session.dart';
+import 'package:loom_ui/models/workflow_definition.dart';
 import 'package:loom_ui/models/workflow_event.dart';
 import 'package:loom_ui/models/workspace.dart';
 
@@ -134,6 +135,57 @@ void main() {
       final copy = agent.copyWith(name: 'B');
       expect(copy.name, 'B');
       expect(copy.updatedAt, 2);
+    });
+
+    test('WorkflowDefinition, WorkflowNode, WorkflowEdge toJson and fromJson', () {
+      final json = {
+        'id': 'wf-test',
+        'name': 'Test Workflow',
+        'type': 'CHAIN',
+        'nodes': [
+          {
+            'id': 'n1',
+            'label': 'Start',
+            'nodeType': 'START',
+            'positionX': 0.0,
+            'positionY': 0.0,
+          },
+          {
+            'id': 'n2',
+            'label': 'Worker',
+            'nodeType': 'WORKER',
+            'agentDefinitionId': 'ag-1',
+            'positionX': 1.0,
+            'positionY': 0.0,
+          },
+        ],
+        'edges': [
+          {
+            'id': 'e1',
+            'fromNodeId': 'n1',
+            'toNodeId': 'n2',
+            'condition': 'ALWAYS',
+          },
+        ],
+        'createdAt': 100,
+        'updatedAt': 200,
+      };
+
+      final wf = WorkflowDefinition.fromJson(json);
+      expect(wf.id, 'wf-test');
+      expect(wf.nodes.length, 2);
+      expect(wf.nodes[0].nodeType, NodeType.start);
+      expect(wf.nodes[1].agentDefinitionId, 'ag-1');
+      expect(wf.edges.length, 1);
+      expect(wf.edges[0].condition, EdgeCondition.always);
+
+      final outJson = wf.toJson();
+      expect(outJson['name'], 'Test Workflow');
+      expect(outJson['nodes'], isA<List>());
+
+      final copied = wf.copyWith(name: 'Updated Name');
+      expect(copied.name, 'Updated Name');
+      expect(copied.nodes.length, 2);
     });
   });
 }

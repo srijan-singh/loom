@@ -121,6 +121,7 @@ public class LocalServer {
                         sessionRepository,
                         executionRepository,
                         knowledgeRepository,
+                        workflowRepository,
                         workflowEngine);
 
         app =

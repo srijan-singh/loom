@@ -434,4 +434,50 @@ class WorkflowRoutesBVT {
             assertEquals("COMPLETED", exec.path("status").asText());
         }
     }
+
+    @Test
+    @Order(13)
+    @DisplayName("GET /workspaces/{id}/workflows and POST /workspaces/{id}/workflows/{workflowId}")
+    void workspaceWorkflowAssociation() throws Exception {
+        String wsId = "ws-research";
+        // A fresh workflow, not linked by the fixture
+        String wfId =
+                MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
+        assertEquals(0, countLinks(wsId, wfId), "workflow must start unlinked");
+
+        // Associate workflow with workspace
+        HttpResponse<String> linkRes = post("/workspaces/" + wsId + "/workflows/" + wfId, "{}");
+        assertEquals(200, linkRes.statusCode());
+        assertEquals(1, countLinks(wsId, wfId), "Linked workflow should be returned in list");
+
+        // Repeating the link is idempotent, also for the pair the fixture already linked
+        assertEquals(200, post("/workspaces/" + wsId + "/workflows/" + wfId, "{}").statusCode());
+        assertEquals(1, countLinks(wsId, wfId));
+        String fixtureWfId = TestFixtures.WORKFLOW_ID;
+        assertEquals(
+                200, post("/workspaces/" + wsId + "/workflows/" + fixtureWfId, "{}").statusCode());
+        assertEquals(1, countLinks(wsId, fixtureWfId));
+    }
+
+    private int countLinks(String wsId, String wfId) throws Exception {
+        HttpResponse<String> getRes = get("/workspaces/" + wsId + "/workflows");
+        assertEquals(200, getRes.statusCode());
+        JsonNode workflows = MAPPER.readTree(getRes.body());
+        assertTrue(workflows.isArray());
+        int found = 0;
+        for (JsonNode wf : workflows) {
+            if (wfId.equals(wf.path("id").asText())) {
+                found++;
+            }
+        }
+        return found;
+    }
+
+    @Test
+    @Order(14)
+    @DisplayName("POST /sessions/{id}/stop returns 409 if session is not running")
+    void sessionStopNotRunningReturns409() throws Exception {
+        HttpResponse<String> res = post("/sessions/" + TestFixtures.SESSION_ID + "/stop", "{}");
+        assertEquals(409, res.statusCode());
+    }
 }

@@ -43,6 +43,13 @@ public class WorkflowRepository extends BaseRepository<WorkflowDefinition> {
 
     private static final String FIND_BY_TYPE = "SELECT * FROM workflow_definitions WHERE type = ?";
 
+    private static final String FIND_BY_WORKSPACE =
+            String.join(
+                    " ",
+                    "SELECT wd.* FROM workflow_definitions wd",
+                    " JOIN workspace_workflows ww ON wd.id = ww.workflow_definition_id",
+                    " WHERE ww.workspace_id = ?");
+
     private static final String SAVE =
             upsert(
                     TABLE,
@@ -88,6 +95,22 @@ public class WorkflowRepository extends BaseRepository<WorkflowDefinition> {
 
     public List<WorkflowDefinition> findByType(WorkflowType type) {
         return db().queryList(FIND_BY_TYPE, ps -> ps.setString(1, type.name()), this::map);
+    }
+
+    public List<WorkflowDefinition> findByWorkspaceId(String workspaceId) {
+        return db().queryList(FIND_BY_WORKSPACE, ps -> ps.setString(1, workspaceId), this::map);
+    }
+
+    /** Links the workflow to the workspace; the unique pair makes repeats and races no-ops. */
+    public boolean linkWorkspace(String workspaceId, String workflowDefinitionId) {
+        db().update(
+                        "INSERT OR IGNORE INTO workspace_workflows"
+                                + " (workspace_id, workflow_definition_id) VALUES (?, ?)",
+                        ps -> {
+                            ps.setString(1, workspaceId);
+                            ps.setString(2, workflowDefinitionId);
+                        });
+        return true;
     }
 
     private WorkflowDefinition map(java.sql.ResultSet rs) throws java.sql.SQLException {

@@ -22,6 +22,7 @@ class SseService {
 
   StreamController<WorkflowEvent>? _controller;
   CancelToken? _cancel;
+  Timer? _reconnectTimer;
 
   SseService(this._engine);
 
@@ -73,14 +74,14 @@ class SseService {
         onDone: () {
           // Normal stream completion — reconnect if anyone is still listening.
           if (_controller != null && _controller!.hasListener) {
-            Future.delayed(const Duration(seconds: 5), _connect);
+            _scheduleReconnect();
           }
         },
         onError: (e) {
           // Do not reconnect on a cancellation or when there are no listeners.
           if (e is DioException && e.type == DioExceptionType.cancel) return;
           if (_controller == null || !_controller!.hasListener) return;
-          Future.delayed(const Duration(seconds: 5), _connect);
+          _scheduleReconnect();
         },
         cancelOnError: true,
       );
@@ -88,13 +89,24 @@ class SseService {
       // Request itself failed (e.g. connection refused before streaming began).
       if (e is DioException && e.type == DioExceptionType.cancel) return;
       if (_controller == null || !_controller!.hasListener) return;
-      Future.delayed(const Duration(seconds: 5), _connect);
+      _scheduleReconnect();
+    });
+  }
+
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 5), () {
+      if (_controller != null && _controller!.hasListener) {
+        _connect();
+      }
     });
   }
 
   void _disconnect() {
     _cancel?.cancel();
     _cancel = null;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
   }
 
   void dispose() {

@@ -230,6 +230,21 @@ public class SessionRoutes {
                 });
 
         router.post(
+                "/sessions/{id}/stop",
+                ctx -> {
+                    String sessionId = ctx.pathParam("id");
+                    if (sessionRepository.findById(sessionId).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    if (!workflowEngine.cancel(sessionId)) {
+                        ctx.status(409).json(Map.of("status", "not running", "sessionId", sessionId));
+                        return;
+                    }
+                    ctx.status(202).json(Map.of("status", "stopping", "sessionId", sessionId));
+                });
+
+        router.post(
                 "/sessions/{id}/run",
                 ctx -> {
                     String sessionId = ctx.pathParam("id");

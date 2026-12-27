@@ -434,4 +434,38 @@ class WorkflowRoutesBVT {
             assertEquals("COMPLETED", exec.path("status").asText());
         }
     }
+
+    @Test
+    @Order(13)
+    @DisplayName("GET /workspaces/{id}/workflows and POST /workspaces/{id}/workflows/{workflowId}")
+    void workspaceWorkflowAssociation() throws Exception {
+        String wsId = "ws-research";
+        String wfId = TestFixtures.WORKFLOW_ID;
+
+        // Associate workflow with workspace
+        HttpResponse<String> linkRes = post("/workspaces/" + wsId + "/workflows/" + wfId, "{}");
+        assertEquals(200, linkRes.statusCode());
+
+        // GET /workspaces/{id}/workflows returns array containing the linked workflow
+        HttpResponse<String> getRes = get("/workspaces/" + wsId + "/workflows");
+        assertEquals(200, getRes.statusCode());
+        JsonNode workflows = MAPPER.readTree(getRes.body());
+        assertTrue(workflows.isArray());
+        boolean found = false;
+        for (JsonNode wf : workflows) {
+            if (wfId.equals(wf.path("id").asText())) {
+                found = true;
+                break;
+            }
+        }
+        assertTrue(found, "Linked workflow should be returned in list");
+    }
+
+    @Test
+    @Order(14)
+    @DisplayName("POST /sessions/{id}/stop returns 409 if session is not running")
+    void sessionStopNotRunningReturns409() throws Exception {
+        HttpResponse<String> res = post("/sessions/" + TestFixtures.SESSION_ID + "/stop", "{}");
+        assertEquals(409, res.statusCode());
+    }
 }

@@ -31,6 +31,7 @@ import com.loom.domain.WorkspaceKnowledge;
 import com.loom.engine.WorkflowEngine;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.SessionRepository;
+import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 
@@ -99,6 +100,7 @@ public class WorkspaceRoutes {
     private final SessionRepository sessionRepository;
     private final AgentExecutionRepository executionRepository;
     private final WorkspaceKnowledgeRepository knowledgeRepository;
+    private final WorkflowRepository workflowRepository;
     private final WorkflowEngine workflowEngine;
 
     public WorkspaceRoutes(
@@ -106,11 +108,13 @@ public class WorkspaceRoutes {
             SessionRepository sessionRepository,
             AgentExecutionRepository executionRepository,
             WorkspaceKnowledgeRepository knowledgeRepository,
+            WorkflowRepository workflowRepository,
             WorkflowEngine workflowEngine) {
         this.workspaceRepository = workspaceRepository;
         this.sessionRepository = sessionRepository;
         this.executionRepository = executionRepository;
         this.knowledgeRepository = knowledgeRepository;
+        this.workflowRepository = workflowRepository;
         this.workflowEngine = workflowEngine;
     }
 
@@ -230,6 +234,44 @@ public class WorkspaceRoutes {
                         out.add(KnowledgeView.of(k, source));
                     }
                     ctx.json(out);
+                });
+
+        // GET /workspaces/{id}/workflows — workflows linked to this workspace
+        router.get(
+                "/workspaces/{id}/workflows",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (workspaceRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    ctx.json(workflowRepository.findByWorkspaceId(id));
+                });
+
+        // POST /workspaces/{id}/workflows/{workflowId} — associate workflow with workspace
+        router.post(
+                "/workspaces/{id}/workflows/{workflowId}",
+                ctx -> {
+                    String workspaceId = ctx.pathParam("id");
+                    String workflowId = ctx.pathParam("workflowId");
+                    if (workspaceRepository.findById(workspaceId).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    if (workflowRepository.findById(workflowId).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.error("workflow not found: " + workflowId));
+                        return;
+                    }
+                    workflowRepository.linkWorkspace(workspaceId, workflowId);
+                    ctx.status(200)
+                            .json(
+                                    Map.of(
+                                            "status",
+                                            "linked",
+                                            "workspaceId",
+                                            workspaceId,
+                                            "workflowId",
+                                            workflowId));
                 });
     }
 }

@@ -191,7 +191,7 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
               data: (_) => TabBarView(
                 controller: _tabs,
                 children: [
-                  const CanvasTab(),
+                  CanvasTab(workspaceId: widget.workspaceId),
                   SessionsTab(
                     workspaceId: widget.workspaceId,
                     onOpenCanvas: () => _tabs.animateTo(_canvasTab),

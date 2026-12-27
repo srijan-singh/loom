@@ -88,6 +88,13 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
   final String workspaceId;
   StreamSubscription<WorkflowEvent>? _sub;
 
+  /// A session whose run request failed without a confirmed outcome. The engine
+  /// may have accepted it, so Run resumes it instead of creating another one.
+  String? _unconfirmedSessionId;
+
+  /// Identifies the latest start; recovery of an older one must not touch state.
+  int _startGeneration = 0;
+
   CanvasNotifier(this.ref, this.workspaceId)
       : super(CanvasState(workspaceId: workspaceId)) {
     _init();
@@ -137,23 +144,33 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     if (sessions == null) return;
     value = value.copyWith(sessionNumber: sessions.length + 1);
 
-    final running = sessions
-        .where((s) => s.status == SessionStatus.running)
-        .firstOrNull;
     final workflows = ref.read(workspaceWorkflowsProvider(workspaceId)).value;
-    if (running == null || workflows == null) return;
-    final wf = workflows
-        .where((w) => w.id == running.workflowDefinitionId)
-        .firstOrNull;
-    if (wf == null) return;
+    if (workflows == null) return;
+    // The canvas can only control a run of a workflow linked to the workspace.
+    WorkflowDefinition? wf;
+    Session? running;
+    for (final s in sessions) {
+      if (s.status != SessionStatus.running) continue;
+      wf = workflows
+          .where((w) => w.id == s.workflowDefinitionId)
+          .firstOrNull;
+      if (wf != null) {
+        running = s;
+        break;
+      }
+    }
+    final restored = running;
+    final restoredWf = wf;
+    if (restored == null || restoredWf == null) return;
 
     value = value.copyWith(
-      activeWorkflow: () => wf,
-      activeSessionId: () => running.id,
+      activeWorkflow: () => restoredWf,
+      activeSessionId: () => restored.id,
       sessionStatus: () => SessionStatus.running,
-      sessionNumber: sessionNumbers(sessions)[running.id],
+      sessionNumber: sessionNumbers(sessions)[restored.id],
       nodeStatuses: {
-        for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
+        for (final node in restoredWf.nodes)
+          node.id: AgentExecutionStatus.waiting,
       },
     );
   }
@@ -171,6 +188,7 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
 
     switch (event.type) {
       case WorkflowEventType.sessionStarted:
+        _unconfirmedSessionId = null;
         final initialStatuses = <String, AgentExecutionStatus>{};
         if (value.activeWorkflow != null) {
           for (final node in value.activeWorkflow!.nodes) {
@@ -335,6 +353,7 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
   }
 
   void _finish(SessionStatus status, {String? error}) {
+    _unconfirmedSessionId = null;
     final ok = status == SessionStatus.completed;
     value = value.copyWith(
       sessionStatus: () => status,
@@ -384,11 +403,18 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     value = value.copyWith(activeNodeId: () => nodeId);
   }
 
-  /// Ignored while a run is starting or executing: its workflow stays shown.
+  /// Ignored while a run is starting, executing or unconfirmed: its workflow
+  /// stays shown. Output of an earlier run is not carried over to the new one.
   void setWorkflow(WorkflowDefinition workflow) {
-    if (value.isRunning || value.isStarting) return;
+    if (value.isRunning ||
+        value.isStarting ||
+        _unconfirmedSessionId != null) {
+      return;
+    }
     value = value.copyWith(
       activeWorkflow: () => workflow,
+      nodeTokens: {},
+      activeNodeId: () => null,
       nodeStatuses: {
         for (final node in workflow.nodes)
           node.id: AgentExecutionStatus.waiting,
@@ -404,53 +430,74 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     final wf = value.activeWorkflow;
     if (wf == null || value.isRunning || value.isStarting) return;
     // Claimed before the first await so overlapping calls cannot start twice.
+    final generation = ++_startGeneration;
     value = value.copyWith(isStarting: true, bannerMessage: () => null);
 
     final client = ref.read(apiClientProvider);
-    String? sessionId;
+    String? sessionId = _unconfirmedSessionId;
     try {
-      final sessions =
-          await ref.read(workspaceSessionsProvider(workspaceId).future);
-      final nextSessionNumber = sessions.length + 1;
+      if (sessionId == null) {
+        final sessions =
+            await ref.read(workspaceSessionsProvider(workspaceId).future);
+        final nextSessionNumber = sessions.length + 1;
 
-      final sessionRes = await client.post(
-        '/sessions',
-        data: {
-          'workspaceId': workspaceId,
-          'workflowDefinitionId': wf.id,
-        },
-      );
+        final sessionRes = await client.post(
+          '/sessions',
+          data: {
+            'workspaceId': workspaceId,
+            'workflowDefinitionId': wf.id,
+          },
+        );
 
-      sessionId = sessionRes['id'] as String;
+        final createdId = sessionRes['id'] as String;
+        sessionId = createdId;
+        _unconfirmedSessionId = createdId;
 
-      value = value.copyWith(
-        activeSessionId: () => sessionId,
-        sessionStatus: () => SessionStatus.running,
-        sessionNumber: nextSessionNumber,
-        nodeStatuses: {
-          for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
-        },
-        nodeTokens: {},
-        activeNodeId: () => null,
-        bannerMessage: () => null,
-        isErrorBanner: false,
-        isStarting: false,
-      );
+        value = value.copyWith(
+          activeSessionId: () => createdId,
+          sessionStatus: () => SessionStatus.running,
+          sessionNumber: nextSessionNumber,
+          nodeStatuses: {
+            for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
+          },
+          nodeTokens: {},
+          activeNodeId: () => null,
+          bannerMessage: () => null,
+          isErrorBanner: false,
+          isStarting: false,
+        );
+      } else {
+        value = value.copyWith(
+          sessionStatus: () => SessionStatus.running,
+          bannerMessage: () => null,
+          isErrorBanner: false,
+          isStarting: false,
+        );
+      }
 
       await client.post(
         '/sessions/$sessionId/run',
         data: {'prompt': prompt ?? ''},
       );
+      _unconfirmedSessionId = null;
     } catch (e) {
-      await _startFailed(sessionId, e);
+      await _startFailed(generation, sessionId, e);
     }
   }
 
   /// A lost response may hide a run that did start: trust the recorded status.
-  Future<void> _startFailed(String? sessionId, Object error) async {
+  /// While it is not conclusive the session stays bound, so no second run is
+  /// created; Run resumes it.
+  Future<void> _startFailed(
+    int generation,
+    String? sessionId,
+    Object error,
+  ) async {
     if (sessionId != null) {
       final status = await _fetchStatus(sessionId);
+      if (generation != _startGeneration) return;
       if (status == SessionStatus.running) {
+        _unconfirmedSessionId = null;
         value = value.copyWith(isStarting: false);
         return;
       }
@@ -461,6 +508,15 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
         _finish(status!);
         return;
       }
+      value = value.copyWith(
+        isStarting: false,
+        sessionStatus: () => null,
+      );
+      _showError(
+        'Could not confirm that the run started: $error. '
+        'Press Run to retry this session.',
+      );
+      return;
     }
     value = value.copyWith(
       isStarting: false,

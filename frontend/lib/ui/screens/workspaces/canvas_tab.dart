@@ -225,12 +225,8 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                 (n.agentDefinitionId == null ||
                     n.agentDefinitionId!.isEmpty)) ??
             false;
-        // The approval is shown with the node and agent of its own request.
         final permission = pendingPermissions
             .where((r) => r.sessionId == canvasState.activeSessionId)
-            .firstOrNull;
-        final permissionNode = activeWorkflow?.nodes
-            .where((n) => n.id == permission?.nodeId)
             .firstOrNull;
 
         if (canvasState.isRunning) {
@@ -269,7 +265,6 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
             if (permission != null)
               PermissionRequestBanner(
                 request: permission,
-                agentName: agentNames[permissionNode?.agentDefinitionId],
                 onAllow: () => _answerPermission(permission, true),
                 onDeny: () => _answerPermission(permission, false),
               ),

@@ -3,15 +3,16 @@ import 'package:loom_ui/providers/permission_providers.dart';
 import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
+/// Shows the request exactly as the engine described it. It names no agent:
+/// the request carries none, and the definition shown on the canvas may differ
+/// from the one the engine ran.
 class PermissionRequestBanner extends StatelessWidget {
   final PermissionRequest request;
-  final String? agentName;
   final VoidCallback onAllow;
   final VoidCallback onDeny;
 
   const PermissionRequestBanner({
     required this.request,
-    this.agentName,
     required this.onAllow,
     required this.onDeny,
     super.key,
@@ -20,9 +21,6 @@ class PermissionRequestBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = LoomColors.of(context);
-    final subject = agentName != null && agentName!.isNotEmpty
-        ? '$agentName wants to run: '
-        : '';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -41,11 +39,6 @@ class PermissionRequestBanner extends StatelessWidget {
               TextSpan(
                 style: TextStyle(fontSize: 13, color: colors.ink),
                 children: [
-                  if (subject.isNotEmpty)
-                    TextSpan(
-                      text: subject,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
                   TextSpan(
                     text: request.description,
                     style: const TextStyle(fontFamily: 'monospace'),

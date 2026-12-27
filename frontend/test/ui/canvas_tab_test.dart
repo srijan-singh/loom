@@ -35,16 +35,37 @@ class _FakeSse extends SseService {
 class _FakeApi extends ApiClient {
   final postCalls = <String, dynamic>{};
   final permissionCalls = <String>[];
+  var sessionCreations = 0;
+  var runCalls = 0;
+
+  /// Run requests that fail, as when the response is lost.
+  var failRuns = 0;
 
   _FakeApi() : super(EngineProcessService());
+
+  @override
+  Future<dynamic> get(String path,
+      {Map<String, dynamic>? queryParameters}) async {
+    // The recorded status of a run whose request was lost.
+    return {
+      'session': {'id': 'sess-123', 'status': 'CREATED'},
+      'executions': [],
+    };
+  }
 
   @override
   Future<dynamic> post(String path, {dynamic data}) async {
     postCalls[path] = data;
     if (path == '/sessions') {
+      sessionCreations++;
       return {'id': 'sess-123'};
     }
     if (path.endsWith('/run')) {
+      runCalls++;
+      if (failRuns > 0) {
+        failRuns--;
+        throw Exception('response lost');
+      }
       return {'status': 'started'};
     }
     if (path.endsWith('/stop')) {
@@ -496,6 +517,69 @@ void main() {
 
     final run = tester.widget<LoomButton>(find.widgetWithText(LoomButton, 'Run'));
     expect(run.onPressed, isNull);
+  });
+
+  testWidgets('A lost run response keeps its session; Run resumes it',
+      (tester) async {
+    api.failRuns = 1;
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+    await _run(tester);
+
+    expect(find.byType(ExecutionStatusBar), findsNothing);
+    expect(find.textContaining('Could not confirm'), findsOneWidget);
+
+    await _run(tester);
+
+    expect(api.sessionCreations, 1);
+    expect(api.runCalls, 2);
+    expect(find.byType(ExecutionStatusBar), findsOneWidget);
+  });
+
+  testWidgets('Switching workflows drops the previous run output',
+      (tester) async {
+    final other = WorkflowDefinition(
+      id: 'wf-2',
+      name: 'Second Pipeline',
+      type: 'CHAIN',
+      nodes: const [
+        WorkflowNode(
+          id: 'worker',
+          label: 'Other Worker',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'agent-researcher',
+        ),
+      ],
+      edges: const [],
+    );
+    await tester.pumpWidget(
+      _buildCanvas(sse: sse, api: api, workflows: [_testWorkflow, other]),
+    );
+    await tester.pumpAndSettle();
+    await _run(tester);
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'AGENT_TOKEN',
+      'sessionId': 'sess-123',
+      'nodeId': 'worker',
+      'timestamp': 1002,
+      'data': {'token': 'output of the first run'},
+    }));
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'SESSION_COMPLETED',
+      'sessionId': 'sess-123',
+      'timestamp': 1010,
+    }));
+    await tester.pump();
+    expect(find.text('output of the first run'), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Second Pipeline').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('output of the first run'), findsNothing);
+    expect(find.byType(LiveOutputPanel), findsNothing);
   });
 
   testWidgets('Toolbar selector switches between linked workflows',

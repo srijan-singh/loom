@@ -54,7 +54,12 @@ public class SessionWorkspaces {
                         .append("\n");
             }
             notMerged.forEach(
-                    (node, why) -> sb.append("NOT merged: ").append(node).append(" - ").append(why).append("\n"));
+                    (node, why) ->
+                            sb.append("NOT merged: ")
+                                    .append(node)
+                                    .append(" - ")
+                                    .append(why)
+                                    .append("\n"));
             return sb.toString().strip();
         }
     }
@@ -77,6 +82,7 @@ public class SessionWorkspaces {
 
     /** Node worktree path → the commit it was created at. */
     private final ConcurrentHashMap<String, String> nodeBases = new ConcurrentHashMap<>();
+
     private volatile WorktreeManager manager;
     private volatile String repoRoot;
 
@@ -145,7 +151,9 @@ public class SessionWorkspaces {
         String repo = repoRoot;
         if (m == null || repo == null) {
             throw new IllegalStateException(
-                    "node " + nodeId + " needs an isolated worktree, but no git repository is selected");
+                    "node "
+                            + nodeId
+                            + " needs an isolated worktree, but no git repository is selected");
         }
         Workspace ws = open.get(sessionId);
         try {
@@ -184,9 +192,9 @@ public class SessionWorkspaces {
     }
 
     /**
-     * Saves and removes a node worktree left by an earlier attempt of a node that is running
-     * again. Its branch is kept for the user but is not offered for merging: the new attempt's
-     * work supersedes it.
+     * Saves and removes a node worktree left by an earlier attempt of a node that is running again.
+     * Its branch is kept for the user but is not offered for merging: the new attempt's work
+     * supersedes it.
      */
     public void removeEarlierAttempt(String worktreePath) {
         retire(null, null, worktreePath);
@@ -263,7 +271,9 @@ public class SessionWorkspaces {
                         String node = e.getKey();
                         String branch = e.getValue();
                         if (!completed.contains(node)) {
-                            notMerged.put(node, "the worker did not complete; its work is on branch " + branch);
+                            notMerged.put(
+                                    node,
+                                    "the worker did not complete; its work is on branch " + branch);
                         } else if (m.merge(ws.tree.path(), branch)) {
                             merged.add(node);
                         } else {
@@ -274,12 +284,16 @@ public class SessionWorkspaces {
                         }
                     }
                 } catch (WorktreeManager.WorktreeException ex) {
-                    log.error("Could not merge worker work for session {}: {}", sessionId, ex.getMessage());
+                    log.error(
+                            "Could not merge worker work for session {}: {}",
+                            sessionId,
+                            ex.getMessage());
                     branches.forEach(
                             (node, branch) -> {
                                 if (!merged.contains(node)) {
                                     notMerged.putIfAbsent(
-                                            node, "merging failed; its work is on branch " + branch);
+                                            node,
+                                            "merging failed; its work is on branch " + branch);
                                 }
                             });
                 }

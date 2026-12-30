@@ -1,0 +1,31 @@
+{
+  "id": "ux-designer",
+  "name": "UX Designer",
+  "description": "Research issues, understand design context, validate before presenting",
+  "icon": "palette",
+  "requiredCapabilities": ["GITHUB|JIRA", "FIGMA|CANVA"],
+  "workflowType": "SUPERVISOR",
+  "mandatoryNodes": [
+    { "id": "supervisor", "label": "Supervisor", "nodeType": "SUPERVISOR",
+      "agentRole": "Orchestrate the UX research workflow" },
+    { "id": "validation", "label": "ValidationAgent", "nodeType": "WORKER",
+      "agentRole": "Validate findings before final presentation" }
+  ],
+  "mandatoryEdges": [
+    { "fromNodeId": "supervisor", "toNodeId": "validation", "condition": "ALWAYS" }
+  ],
+  "conditionalNodes": [
+    {
+      "condition": { "type": "CAPABILITY", "values": ["GITHUB", "JIRA"] },
+      "node": { "id": "issue-reader", "label": "IssueReaderAgent", "nodeType": "WORKER",
+                "agentRole": "Read and understand issues from the tracker" },
+      "edges": [ { "fromNodeId": "supervisor", "toNodeId": "issue-reader", "condition": "ALWAYS" } ]
+    },
+    {
+      "condition": { "type": "CAPABILITY", "values": ["FIGMA", "CANVA"] },
+      "node": { "id": "design-context", "label": "DesignContextAgent", "nodeType": "WORKER",
+                "agentRole": "Understand the current design state" },
+      "edges": [ { "fromNodeId": "supervisor", "toNodeId": "design-context", "condition": "ALWAYS" } ]
+    }
+  ]
+}

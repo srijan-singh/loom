@@ -405,8 +405,8 @@ public class WorkflowEngine {
      * Cancels a running session: the node in flight is aborted and nothing further is started. The
      * session then ends FAILED with {@code error: "cancelled"}.
      *
-     * @return {@code true} if the session was running and cancellation was requested; {@code
-     *     false} if it is not running (including still waiting for a free thread)
+     * @return {@code true} if the session was running and cancellation was requested; {@code false}
+     *     if it is not running (including still waiting for a free thread)
      */
     public boolean cancel(String sessionId) {
         return runs.cancel(sessionId);

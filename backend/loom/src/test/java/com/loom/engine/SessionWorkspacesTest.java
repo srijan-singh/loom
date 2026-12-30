@@ -165,8 +165,7 @@ class SessionWorkspacesTest {
         runWorker("w1", "one.txt", "1\n");
         runWorker("w2", "two.txt", "2\n");
 
-        SessionWorkspaces.MergeReport report =
-                workspaces.mergeWorkerWork("s1", Set.of("w1", "w2"));
+        SessionWorkspaces.MergeReport report = workspaces.mergeWorkerWork("s1", Set.of("w1", "w2"));
 
         assertThat(report.merged()).containsExactly("w1", "w2");
         assertThat(report.notMerged()).isEmpty();
@@ -183,8 +182,7 @@ class SessionWorkspacesTest {
         runWorker("w1", "a.txt", "worker one\n");
         runWorker("w2", "a.txt", "worker two\n");
 
-        SessionWorkspaces.MergeReport report =
-                workspaces.mergeWorkerWork("s1", Set.of("w1", "w2"));
+        SessionWorkspaces.MergeReport report = workspaces.mergeWorkerWork("s1", Set.of("w1", "w2"));
 
         assertThat(report.merged()).containsExactly("w1");
         assertThat(report.notMerged()).containsOnlyKeys("w2");
@@ -247,7 +245,8 @@ class SessionWorkspacesTest {
 
         Optional<String> branch = workspaces.close("s1");
 
-        assertThat(branch).hasValueSatisfying(b -> assertThat(b).startsWith("loom/session-s1-head-"));
+        assertThat(branch)
+                .hasValueSatisfying(b -> assertThat(b).startsWith("loom/session-s1-head-"));
         assertThat(git(repo, "show", branch.get() + ":stray.txt")).isEqualTo("stray\n");
     }
 

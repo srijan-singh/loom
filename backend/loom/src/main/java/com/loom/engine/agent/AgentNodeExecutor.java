@@ -118,7 +118,8 @@ public class AgentNodeExecutor {
     /** "{sessionId}::{nodeId}" → the attempt currently running that node. */
     private final ConcurrentHashMap<String, Attempt> attempts = new ConcurrentHashMap<>();
 
-    /** How long ending a session waits for a node that is still stopping. */
+    /** How long ending a session waits for a node that is still stopping. Tests shorten it. */
+    @SuppressWarnings("checkstyle:VisibilityModifier")
     long endSettleSeconds = 30;
 
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */

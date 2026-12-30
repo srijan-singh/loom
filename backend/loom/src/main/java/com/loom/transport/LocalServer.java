@@ -24,6 +24,8 @@ import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.PermissionStore;
 import com.loom.engine.graph.GraphResolver;
+import com.loom.engine.template.TemplateEngine;
+import com.loom.engine.template.TemplateLoader;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
 import com.loom.storage.repository.SessionRepository;
@@ -32,6 +34,7 @@ import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.storage.repository.WorkspaceRepository;
 import com.loom.transport.routes.AgentRoutes;
 import com.loom.transport.routes.SessionRoutes;
+import com.loom.transport.routes.TemplateRoutes;
 import com.loom.transport.routes.WorkflowRoutes;
 import com.loom.transport.routes.WorkspaceRoutes;
 
@@ -123,6 +126,12 @@ public class LocalServer {
                         knowledgeRepository,
                         workflowRepository,
                         workflowEngine);
+        TemplateLoader templateLoader = new TemplateLoader();
+        TemplateRoutes templateRoutes =
+                new TemplateRoutes(
+                        templateLoader,
+                        new TemplateEngine(templateLoader, agentRepository, workflowRepository),
+                        workspaceRepository);
 
         app =
                 Javalin.create(
@@ -171,6 +180,7 @@ public class LocalServer {
                                     workflowRoutes.register(config.routes);
                                     sessionRoutes.register(config.routes);
                                     workspaceRoutes.register(config.routes);
+                                    templateRoutes.register(config.routes);
                                 })
                         .start("127.0.0.1", port);
         log.info("Started Loom engine on port {}", port);

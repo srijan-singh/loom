@@ -27,9 +27,9 @@ import java.util.UUID;
 
 /**
  * Manages git worktrees. Each session gets one on its own branch, so the user's checkout is never
- * edited. Parallel SUPERVISOR worker nodes get a further worktree each, branched from the session's,
- * so they can write files without interfering with siblings; a worktree kept after a failed
- * attempt never blocks the next one.
+ * edited. Parallel SUPERVISOR worker nodes get a further worktree each, branched from the
+ * session's, so they can write files without interfering with siblings; a worktree kept after a
+ * failed attempt never blocks the next one.
  *
  * <p>Sequential nodes work directly in the session's worktree.
  *
@@ -295,7 +295,10 @@ public class WorktreeManager {
                 stray = branch + "-head-" + System.currentTimeMillis();
                 writeMarker(marker, stray, repo); // before the branch, so a restart finds it
                 git(dir, "branch", stray, "HEAD");
-                log.warn("WorktreeManager: {} left its branch; its commits are kept on {}", dir, stray);
+                log.warn(
+                        "WorktreeManager: {} left its branch; its commits are kept on {}",
+                        dir,
+                        stray);
             }
         }
         boolean ownHoldsWork = branchHoldsWork(repo, branch);
@@ -378,7 +381,15 @@ public class WorktreeManager {
     private static boolean hasUnreferencedCommits(Path dir) throws WorktreeException {
         return !"0"
                 .equals(
-                        git(dir, "rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes")
+                        git(
+                                        dir,
+                                        "rev-list",
+                                        "--count",
+                                        "HEAD",
+                                        "--not",
+                                        "--branches",
+                                        "--tags",
+                                        "--remotes")
                                 .strip());
     }
 

@@ -1,0 +1,22 @@
+{
+  "id": "developer",
+  "name": "Developer",
+  "description": "Implement a change, then review it before it is done",
+  "icon": "code",
+  "requiredCapabilities": [],
+  "workflowType": "CHAIN",
+  "mandatoryNodes": [
+    { "id": "start", "label": "Start", "nodeType": "START" },
+    { "id": "implementer", "label": "ImplementerAgent", "nodeType": "WORKER",
+      "agentRole": "Implement the requested change in the repository" },
+    { "id": "reviewer", "label": "ReviewerAgent", "nodeType": "WORKER",
+      "agentRole": "Review the change for correctness and report any problems" },
+    { "id": "end", "label": "End", "nodeType": "END" }
+  ],
+  "mandatoryEdges": [
+    { "fromNodeId": "start", "toNodeId": "implementer", "condition": "ALWAYS" },
+    { "fromNodeId": "implementer", "toNodeId": "reviewer", "condition": "ON_SUCCESS" },
+    { "fromNodeId": "reviewer", "toNodeId": "end", "condition": "ON_SUCCESS" }
+  ],
+  "conditionalNodes": []
+}

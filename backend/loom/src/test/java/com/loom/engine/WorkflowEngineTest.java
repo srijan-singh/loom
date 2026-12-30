@@ -889,11 +889,7 @@ class WorkflowEngineTest {
                 chainWorkflow(
                         "wf-join",
                         Arrays.asList(
-                                node("start", NodeType.START),
-                                a,
-                                b,
-                                j,
-                                node("end", NodeType.END)),
+                                node("start", NodeType.START), a, b, j, node("end", NodeType.END)),
                         Arrays.asList(
                                 edge("start", "a", EdgeCondition.ALWAYS),
                                 edge("start", "b", EdgeCondition.ALWAYS),
@@ -911,7 +907,11 @@ class WorkflowEngineTest {
 
         ArgumentCaptor<String> ctx = ArgumentCaptor.forClass(String.class);
         verify(agentNodeExecutor)
-                .executeNode(anyString(), org.mockito.ArgumentMatchers.eq(j), ctx.capture(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        org.mockito.ArgumentMatchers.eq(j),
+                        ctx.capture(),
+                        anyBoolean());
         assertThat(ctx.getValue()).contains("output of a").contains("output of b");
         assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
     }

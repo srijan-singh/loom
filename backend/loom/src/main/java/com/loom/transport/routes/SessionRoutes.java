@@ -39,8 +39,8 @@ import com.loom.transport.SSEManager;
  * Registers the HTTP routes that manage {@link com.loom.domain.Session} lifecycle:
  *
  * <ul>
- *   <li>{@code GET /sessions} — list all sessions; {@code workspaceId} filters, {@code
- *       sort=recent} orders newest first
+ *   <li>{@code GET /sessions} — list all sessions; {@code workspaceId} filters, {@code sort=recent}
+ *       orders newest first
  *   <li>{@code GET /sessions/{id}/executions} — the session's agent executions
  *   <li>{@code GET /sessions/{id}} — get a session with its execution records
  *   <li>{@code POST /sessions} — create a new session
@@ -86,6 +86,7 @@ public class SessionRoutes {
      *
      * @param router the Javalin routing API to register routes on
      */
+    @SuppressWarnings("checkstyle:NPathComplexity") // one lambda per route
     public void register(JavalinDefaultRoutingApi router) {
 
         router.get(
@@ -223,7 +224,8 @@ public class SessionRoutes {
                         return;
                     }
                     if (!workflowEngine.cancel(sessionId)) {
-                        ctx.status(409).json(Map.of("status", "not running", "sessionId", sessionId));
+                        ctx.status(409)
+                                .json(Map.of("status", "not running", "sessionId", sessionId));
                         return;
                     }
                     ctx.status(202).json(Map.of("status", "cancelling", "sessionId", sessionId));
@@ -238,7 +240,8 @@ public class SessionRoutes {
                         return;
                     }
                     if (!workflowEngine.cancel(sessionId)) {
-                        ctx.status(409).json(Map.of("status", "not running", "sessionId", sessionId));
+                        ctx.status(409)
+                                .json(Map.of("status", "not running", "sessionId", sessionId));
                         return;
                     }
                     ctx.status(202).json(Map.of("status", "stopping", "sessionId", sessionId));

@@ -16,6 +16,7 @@
  */
 package com.loom.transport.routes;
 
+import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 
 import java.util.ArrayList;
@@ -68,8 +69,8 @@ public class WorkspaceRoutes {
     }
 
     /**
-     * A knowledge entry plus the agent and session that wrote it; both null when that execution
-     * is gone.
+     * A knowledge entry plus the agent and session that wrote it; both null when that execution is
+     * gone.
      */
     record KnowledgeView(
             String id,
@@ -223,17 +224,53 @@ public class WorkspaceRoutes {
                             new ArrayList<>(knowledgeRepository.findByWorkspaceId(id));
                     entries.sort(
                             Comparator.comparingLong(WorkspaceKnowledge::getCreatedAt).reversed());
-                    List<KnowledgeView> out = new ArrayList<>();
-                    for (WorkspaceKnowledge k : entries) {
-                        AgentExecution source =
-                                k.getSourceExecutionId() == null
-                                        ? null
-                                        : executionRepository
-                                                .findById(k.getSourceExecutionId())
-                                                .orElse(null);
-                        out.add(KnowledgeView.of(k, source));
+                    ctx.json(entries.stream().map(this::view).toList());
+                });
+
+        // GET /workspaces/{id}/knowledge/search?q= — title or content contains q, newest first.
+        // Registered before {knowledgeId}, or "search" would be read as an id.
+        router.get(
+                "/workspaces/{id}/knowledge/search",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (workspaceRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
                     }
-                    ctx.json(out);
+                    String q = ctx.queryParam("q");
+                    if (q == null || q.isBlank()) {
+                        ctx.status(400).json(RouteHelper.error("q is required"));
+                        return;
+                    }
+                    ctx.json(
+                            knowledgeRepository.searchByWorkspaceId(id, q).stream()
+                                    .map(this::view)
+                                    .toList());
+                });
+
+        // GET /workspaces/{id}/knowledge/{knowledgeId} — 404 if missing or in another workspace
+        router.get(
+                "/workspaces/{id}/knowledge/{knowledgeId}",
+                ctx -> {
+                    Optional<WorkspaceKnowledge> found = findKnowledge(ctx);
+                    if (found.isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                    } else {
+                        ctx.json(view(found.get()));
+                    }
+                });
+
+        // DELETE /workspaces/{id}/knowledge/{knowledgeId} — 204, or 404 as for GET
+        router.delete(
+                "/workspaces/{id}/knowledge/{knowledgeId}",
+                ctx -> {
+                    Optional<WorkspaceKnowledge> found = findKnowledge(ctx);
+                    if (found.isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    knowledgeRepository.delete(found.get().getId());
+                    ctx.status(204);
                 });
 
         // GET /workspaces/{id}/workflows — workflows linked to this workspace
@@ -259,7 +296,8 @@ public class WorkspaceRoutes {
                         return;
                     }
                     if (workflowRepository.findById(workflowId).isEmpty()) {
-                        ctx.status(404).json(RouteHelper.error("workflow not found: " + workflowId));
+                        ctx.status(404)
+                                .json(RouteHelper.error("workflow not found: " + workflowId));
                         return;
                     }
                     workflowRepository.linkWorkspace(workspaceId, workflowId);
@@ -273,5 +311,21 @@ public class WorkspaceRoutes {
                                             "workflowId",
                                             workflowId));
                 });
+    }
+
+    private KnowledgeView view(WorkspaceKnowledge k) {
+        AgentExecution source =
+                k.getSourceExecutionId() == null
+                        ? null
+                        : executionRepository.findById(k.getSourceExecutionId()).orElse(null);
+        return KnowledgeView.of(k, source);
+    }
+
+    /** The entry named by the path, if it exists in the path's workspace. */
+    private Optional<WorkspaceKnowledge> findKnowledge(Context ctx) {
+        String workspaceId = ctx.pathParam("id");
+        return knowledgeRepository
+                .findById(ctx.pathParam("knowledgeId"))
+                .filter(k -> workspaceId.equals(k.getWorkspaceId()));
     }
 }

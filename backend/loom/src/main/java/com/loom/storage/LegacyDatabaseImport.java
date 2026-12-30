@@ -32,14 +32,14 @@ import java.util.stream.Stream;
 import org.sqlite.SQLiteConfig;
 
 /**
- * Copies a database an earlier version left in the launch directory to the current location.
- * Meant to run while the caller holds the engine lock, so no other engine creates or opens the
+ * Copies a database an earlier version left in the launch directory to the current location. Meant
+ * to run while the caller holds the engine lock, so no other engine creates or opens the
  * destination meanwhile; it goes through the engine's own JDBC driver, so no {@code sqlite3}
  * executable is needed.
  *
- * <p>The source is never modified. The import works on a private copy of the source and its
- * journal files, so SQLite can recover an interrupted write there. Writes made to the source after
- * the copy are not carried over, and a writer active during the copy fails the import, so that no
+ * <p>The source is never modified. The import works on a private copy of the source and its journal
+ * files, so SQLite can recover an interrupted write there. Writes made to the source after the copy
+ * are not carried over, and a writer active during the copy fails the import, so that no
  * half-current snapshot is published.
  */
 @Slf4j
@@ -77,7 +77,8 @@ public final class LegacyDatabaseImport {
             config.setBusyTimeout(BUSY_TIMEOUT_MILLIS);
             // Opening the copy for writing lets SQLite roll back or replay what the source left.
             try (Connection conn =
-                            DriverManager.getConnection("jdbc:sqlite:" + copy, config.toProperties());
+                            DriverManager.getConnection(
+                                    "jdbc:sqlite:" + copy, config.toProperties());
                     PreparedStatement ps = conn.prepareStatement("VACUUM INTO ?")) {
                 ps.setString(1, out.toString());
                 ps.execute();

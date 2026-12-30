@@ -38,8 +38,8 @@ public enum LoomEnv {
     LOOM_DB_PATH("LOOM_DB_PATH", "./loom.db"),
 
     /**
-     * Database an earlier version left behind, copied to {@link #LOOM_DB_PATH} at startup when
-     * that file does not exist yet. Default: none.
+     * Database an earlier version left behind, copied to {@link #LOOM_DB_PATH} at startup when that
+     * file does not exist yet. Default: none.
      */
     LOOM_IMPORT_DB_PATH("LOOM_IMPORT_DB_PATH", null),
 

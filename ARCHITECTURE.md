@@ -180,11 +180,12 @@ com.loom
  │         (test sources: MockAgentBackend — deterministic test double with
  │          setEventSequence / failOnSessionId / wasAborted hooks)
  │
- ├── template
- │    ├── TemplateEngine.java     → Evaluates template conditions
- │    ├── TemplateLoader.java     → Loads built-in + custom templates
- │    ├── WorkflowAssembler.java  → Builds workflow JSON from template
- │    └── conditions
+ ├── engine/template
+ │    ├── TemplateEngine.java     → assemble (unsaved workflow) and apply (agents + save + link)
+ │    ├── TemplateLoader.java     → Loads the built-in templates (resources/templates/*.json)
+ │    ├── WorkflowAssembler.java  → Builds nodes, edges and layout from a template + UserContext
+ │    ├── TemplateCondition.java  → evaluate(UserContext); CapabilityCondition is the only kind
+ │    └── TemplateDefinition, TemplateNode, TemplateEdge, ConditionalNode, UserContext
  │
  ├── engine/WorktreeManager.java  → git worktree operations via ProcessBuilder (create, commit,
  │                                  merge, preserve, remove)
@@ -366,32 +367,43 @@ data                (event-specific payload)
 
 ## 9. Template Engine
 
-Templates are JSON config files (not code). `TemplateEngine.assemble(templateId, userContext)` evaluates each template's conditions against the user's context to generate a `WorkflowDefinition` in the same format as a user-built workflow.
+Templates are JSON files in `resources/templates/` (`ux-designer.json`, `developer.json`). `TemplateEngine.assemble(templateId, userContext)` evaluates each conditional node against the user's context and returns an unsaved `WorkflowDefinition` in the same format as a user-built workflow. The `UserContext` (`{"capabilities": ["GITHUB", "FIGMA"]}`) is sent by the client: Loom cannot see what the coding agent has connected (D-010, D-014).
 
 ### Assembly Steps
 
 ```text
-1. Load template definition (JSON config file)
+1. Load template definition (JSON file)
 
-2. Evaluate conditions against userContext
-      └── user context
+2. Add the mandatory nodes and edges
 
-3. For each passing condition
-      └── Add node to workflow
-      └── Add edges per template topology
+3. For each conditional node whose condition passes (any of its capabilities in userContext)
+      └── Add the node and its edges
 
-4. Always add mandatory nodes (Supervisor, etc.)
+4. Dedupe nodes and edges by id, give each edge an id
 
-5. Return WorkflowDefinition
-      └── Feeds into the same WorkflowEngine
+5. Lay out on the canvas grid (SUPERVISOR: supervisor on top, workers in a row, the rest below;
+   CHAIN: left to right at y = 0)
+
+6. Return WorkflowDefinition (type, createdBy = TEMPLATE, nodes without agentDefinitionId;
+   role texts in metadata.agentRoles)
 ```
 
-### Example: UX Persona Template
+`apply` then creates an `AgentDefinition` per node (not START or END), saves the workflow and links it to the workspace, so it can run from the canvas straight away.
+
+### Routes
+
+`GET /templates`, `GET /templates/{id}`, `POST /templates/{id}/assemble` (body: `UserContext`), `POST /templates/{id}/apply` (body: `{workspaceId, userContext}`, 201).
+
+### Example: UX Designer Template
 
 | Node | Condition |
 |------|-----------|
 | Supervisor | Always |
 | ValidationAgent | Always |
+| IssueReaderAgent | `GITHUB` or `JIRA` |
+| DesignContextAgent | `FIGMA` or `CANVA` |
+
+Edges run supervisor → each worker. `developer.json` is a fixed CHAIN: START → ImplementerAgent → ReviewerAgent → END.
 
 ---
 

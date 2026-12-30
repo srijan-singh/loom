@@ -83,6 +83,11 @@ abstract class BaseRepository<T> {
         db.update(deleteSql, ps -> ps.setString(1, id));
     }
 
+    /** Runs {@code work} in one database transaction: all of its writes take effect or none. */
+    public void inTransaction(Runnable work) {
+        db.inTransaction(work);
+    }
+
     /**
      * Deletes the row after first running {@code beforeSql} (each with {@code id} as its only
      * parameter), all in one transaction. For rows that other tables reference.

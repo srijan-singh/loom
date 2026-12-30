@@ -304,3 +304,21 @@ The workspace detail screen has a Delete action. Deleting a single session keeps
 - Deletion is the one place audit history is destroyed, and only on an explicit, confirmed user action.
 - Workflow definitions are shared and are not deleted, only unlinked.
 - Git worktrees and branches created for the deleted sessions are not cleaned up, same as deleting a single session.
+
+---
+
+## D-014 — Templates are capability-based and client-supplied; `apply` creates the agent definitions
+
+**Status:** Accepted
+**Related:** D-009, D-010, D-011
+
+**Context**
+Templates assemble a workflow from what the user has available. Since D-010 and D-011, Loom cannot read tools, MCP servers or skills: the coding agent owns them.
+
+**Decision**
+A template declares capabilities (for example `GITHUB`, `FIGMA`) and conditional nodes that depend on them. The client sends the capabilities the user selected as a `UserContext`; Loom never discovers them. `requiredCapabilities` is display metadata, and the client does the matching, so the API returns no `compatible` or `connectedMcps`. `assemble` returns an unsaved `WorkflowDefinition` with no `agentDefinitionId`s; each node's role text is in `metadata.agentRoles` (node id to role). `apply` creates one `AgentDefinition` per node except START and END (name = node label, role description = that text), saves the workflow with those ids and links it to the workspace. All of these writes happen in one transaction: if a step fails, they are all rolled back.
+
+**Consequences**
+- Built-in templates are JSON files in `resources/templates/`; adding one also means adding its id to `TemplateLoader`. There is no custom template upload.
+- Applying a template twice creates two sets of agent definitions.
+- Search of workspace knowledge is a case-insensitive substring match (SQLite `LIKE`, ASCII case folding only).

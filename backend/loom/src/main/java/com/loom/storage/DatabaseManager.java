@@ -22,6 +22,8 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -96,6 +98,58 @@ public class DatabaseManager {
         return conn;
     }
 
+    /** The connection of the transaction running on this thread, if any. */
+    private final ThreadLocal<Connection> transaction = new ThreadLocal<>();
+
+    /**
+     * Runs {@code work} in one transaction: every {@link #update}, {@link #queryOne} and {@link
+     * #queryList} on this thread inside it shares one connection. All take effect or none does. A
+     * call made inside a transaction joins it.
+     */
+    public void inTransaction(Runnable work) {
+        if (transaction.get() != null) {
+            work.run();
+            return;
+        }
+        try (Connection conn = getConnection()) {
+            conn.setAutoCommit(false);
+            transaction.set(conn);
+            try {
+                work.run();
+                conn.commit();
+            } catch (RuntimeException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                transaction.remove();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("transaction failed", e);
+        }
+    }
+
+    /** The open transaction's connection, which stays open when closed, or a new connection. */
+    private Connection acquire() throws SQLException {
+        Connection conn = transaction.get();
+        if (conn == null) {
+            return getConnection();
+        }
+        return (Connection)
+                Proxy.newProxyInstance(
+                        Connection.class.getClassLoader(),
+                        new Class<?>[] {Connection.class},
+                        (proxy, method, args) -> {
+                            if (method.getName().equals("close")) {
+                                return null;
+                            }
+                            try {
+                                return method.invoke(conn, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+    }
+
     // ── query helpers ─────────────────────────────────────────────────────────
 
     /**
@@ -105,7 +159,7 @@ public class DatabaseManager {
      * @param binder lambda that binds {@code ?} parameters onto the statement
      */
     public int update(String sql, ParamBinder binder) {
-        try (Connection conn = getConnection();
+        try (Connection conn = acquire();
                 PreparedStatement ps = conn.prepareStatement(sql)) {
             binder.bind(ps);
             return ps.executeUpdate();
@@ -116,26 +170,22 @@ public class DatabaseManager {
 
     /**
      * Runs each statement, in order and in one transaction, binding {@code id} as its only
-     * parameter. All take effect or none does.
+     * parameter. All take effect or none does. Inside {@link #inTransaction} it joins that
+     * transaction, whose owner commits or rolls back.
      */
     public void updateAllWithId(String id, String... statements) {
-        try (Connection conn = getConnection()) {
-            conn.setAutoCommit(false);
-            try {
-                for (String sql : statements) {
-                    try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                        ps.setString(1, id);
-                        ps.executeUpdate();
+        inTransaction(
+                () -> {
+                    for (String sql : statements) {
+                        try (Connection conn = acquire();
+                                PreparedStatement ps = conn.prepareStatement(sql)) {
+                            ps.setString(1, id);
+                            ps.executeUpdate();
+                        } catch (SQLException e) {
+                            throw new RuntimeException("transaction failed for id " + id, e);
+                        }
                     }
-                }
-                conn.commit();
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException("transaction failed for id " + id, e);
-        }
+                });
     }
 
     /**
@@ -147,7 +197,7 @@ public class DatabaseManager {
      * @return the mapped value, or {@link Optional#empty()} if no row matched
      */
     public <T> Optional<T> queryOne(String sql, ParamBinder binder, RowMapper<T> mapper) {
-        try (Connection conn = getConnection();
+        try (Connection conn = acquire();
                 PreparedStatement ps = conn.prepareStatement(sql)) {
             binder.bind(ps);
             try (ResultSet rs = ps.executeQuery()) {
@@ -169,7 +219,7 @@ public class DatabaseManager {
      */
     public <T> List<T> queryList(String sql, ParamBinder binder, RowMapper<T> mapper) {
         List<T> result = new ArrayList<>();
-        try (Connection conn = getConnection();
+        try (Connection conn = acquire();
                 PreparedStatement ps = conn.prepareStatement(sql)) {
             binder.bind(ps);
             try (ResultSet rs = ps.executeQuery()) {

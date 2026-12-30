@@ -418,7 +418,9 @@ class RoutesBVT {
                         .asText();
         post(
                 "/sessions",
-                "{\"workspaceId\":\"" + id + "\",\"workflowDefinitionId\":\"wf-research-pipeline\"}");
+                "{\"workspaceId\":\""
+                        + id
+                        + "\",\"workflowDefinitionId\":\"wf-research-pipeline\"}");
 
         HttpResponse<String> renamed = put("/workspaces/" + id, "{\"name\":\"Renamed\"}");
         assertEquals(200, renamed.statusCode());

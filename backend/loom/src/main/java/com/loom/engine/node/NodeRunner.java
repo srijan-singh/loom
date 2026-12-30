@@ -184,8 +184,7 @@ public class NodeRunner {
     }
 
     /** Merges parallel nodes' work into the session's branch. */
-    public SessionWorkspaces.MergeReport mergeWorkerWork(
-            String sessionId, Set<String> completed) {
+    public SessionWorkspaces.MergeReport mergeWorkerWork(String sessionId, Set<String> completed) {
         return nodeExecutor.mergeWorkerWork(sessionId, completed);
     }
 
@@ -214,7 +213,8 @@ public class NodeRunner {
             } catch (TimeoutException poll) {
                 long now = System.nanoTime();
                 boolean working =
-                        started.get() && !nodeExecutor.isAwaitingPermission(sessionId, node.getId());
+                        started.get()
+                                && !nodeExecutor.isAwaitingPermission(sessionId, node.getId());
                 // Charge an interval only if the node was working at both of its ends, so a
                 // permission wait that began or ended inside it is never billed.
                 if (working && wasWorking) {

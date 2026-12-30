@@ -70,6 +70,23 @@ public class WorkspaceKnowledgeRepository extends BaseRepository<WorkspaceKnowle
                         this::map);
     }
 
+    /** Entries whose title or content contains {@code q} (case-insensitive), newest first. */
+    public List<WorkspaceKnowledge> searchByWorkspaceId(String workspaceId, String q) {
+        String like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        return db().queryList(
+                        "SELECT * FROM "
+                                + TABLE
+                                + " WHERE workspace_id = ?"
+                                + " AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')"
+                                + " ORDER BY created_at DESC",
+                        ps -> {
+                            ps.setString(1, workspaceId);
+                            ps.setString(2, like);
+                            ps.setString(3, like);
+                        },
+                        this::map);
+    }
+
     public void save(WorkspaceKnowledge knowledge) {
         db().update(
                         SAVE,

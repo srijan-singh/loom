@@ -63,7 +63,8 @@ class SessionBranchTest {
         sessions.save(withBranch);
         sessions.save(without);
 
-        assertEquals("loom/session-x", sessions.findById(withBranch.getId()).orElseThrow().getBranch());
+        assertEquals(
+                "loom/session-x", sessions.findById(withBranch.getId()).orElseThrow().getBranch());
         assertNull(sessions.findById(without.getId()).orElseThrow().getBranch());
     }
 

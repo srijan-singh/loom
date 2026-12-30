@@ -58,7 +58,9 @@ import com.loom.transport.SSEManager;
 @Slf4j
 public class SupervisorExecutor {
 
-    /** How long a cancelled batch may take to wind down; a worker saves and removes its worktree. */
+    /**
+     * How long a cancelled batch may take to wind down; a worker saves and removes its worktree.
+     */
     private static final long SETTLE_SECONDS = 35;
 
     /** A dispatched worker: its future, and whether it started and has ended. */
@@ -442,7 +444,9 @@ public class SupervisorExecutor {
             }
         }
         if (mergeNotes != null && !mergeNotes.isBlank()) {
-            sb.append("\nWORKSPACE (file changes of the last batch):\n").append(mergeNotes).append("\n");
+            sb.append("\nWORKSPACE (file changes of the last batch):\n")
+                    .append(mergeNotes)
+                    .append("\n");
         }
         return sb.toString();
     }

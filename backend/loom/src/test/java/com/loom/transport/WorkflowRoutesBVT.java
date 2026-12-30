@@ -441,8 +441,7 @@ class WorkflowRoutesBVT {
     void workspaceWorkflowAssociation() throws Exception {
         String wsId = "ws-research";
         // A fresh workflow, not linked by the fixture
-        String wfId =
-                MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
+        String wfId = MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
         assertEquals(0, countLinks(wsId, wfId), "workflow must start unlinked");
 
         // Associate workflow with workspace

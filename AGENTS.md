@@ -26,13 +26,14 @@ backend/loom/            Java engine. This is the Gradle root (none at the repo 
     engine/              WorkflowEngine, StateManager, worktrees, startup recovery
       graph/             validation and execution plans
       executor/          ChainExecutor, SupervisorExecutor
+      template/          TemplateEngine, loader, assembler (built-in JSON templates)
       node/              NodeRunner (thread pool, timeouts)
       agent/             AgentBackend port, ACP adapter, permissions, reports
     storage/             DatabaseManager and repositories (plain JDBC)
     domain/  event/  auth/
   src/main/resources/db/schema/initialSchema.sql
 frontend/lib/            main.dart, router/, services/, providers/, models/, ui/
-DECISIONS.md             decision log (next entry: D-014)
+DECISIONS.md             decision log (next entry: D-015)
 ```
 
 ## Commands
@@ -92,7 +93,7 @@ flutter run -d macos       # or linux, windows
 
 Session status: `CREATED` → `RUNNING` → `COMPLETED`, `PARTIAL` or `FAILED`.
 
-REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, `/{id}/knowledge`), `/sessions` (plus `/{id}/run`, `/cancel`, `/executions`, `/permissions/{requestId}/allow|deny`), `/health`. `/sessions/{id}/stop` duplicates `/cancel`; the app calls `/stop`.
+REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, `/{id}/knowledge`, `/{id}/knowledge/search?q=`, `/{id}/knowledge/{knowledgeId}`), `/templates` (plus `/{id}`, `/{id}/assemble`, `/{id}/apply`), `/sessions` (plus `/{id}/run`, `/cancel`, `/executions`, `/permissions/{requestId}/allow|deny`), `/health`. `/sessions/{id}/stop` duplicates `/cancel`; the app calls `/stop`.
 
 ## Contracts: change both sides together
 
@@ -126,7 +127,6 @@ Reproduced against the engine classes:
 - `POST /sessions` with an unknown workflow id stores null (the route replies with the bad id).
 - The supervisor prompt lists its own reports as worker reports and repeats worker output.
 - `GET /sessions` without `sort=recent` returns oldest first, and the dashboard shows the first five as recent.
-- `./gradlew check` fails: two Checkstyle errors and unformatted files.
 
 From reading the code (Flutter was not run):
 

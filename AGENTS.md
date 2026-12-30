@@ -1,4 +1,4 @@
-# AGENT.md
+# AGENTS.md
 
 Guidance for coding agents (and people) working in this repository.
 Checked against `main` at `b763222` (2026-12-27). If this file and the code disagree, the code wins: fix this file.
@@ -99,7 +99,7 @@ REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, 
 - **Java and Dart models are mirrored by hand.** Test Dart parsing against JSON the engine really produces, nulls included.
 - **Events** carry `eventType`, `sessionId`, `data` (which holds `nodeId`) and `timestampMs`. Null fields are omitted from events, but not from REST entities.
 - **Startup handshake:** Flutter parses the `LOOM_PORT=` and `LOOM_TOKEN=` lines.
-- **Schema:** edit `initialSchema.sql`. A change to an existing table also needs a new entry at the end of `DatabaseManager.MIGRATIONS` (never edit or reorder entries). The file is split on `;`, so keep semicolons out of comments.
+- **Schema:** edit `initialSchema.sql`. A change to an existing table also needs a new entry at the end of `DatabaseManager.MIGRATIONS` (never edit or reorder entries). Statements that depend on a newly added column (such as its index) must run after column setup on both fresh and existing databases; use a shared post-initialization step after `initSchema` and `migrate()` so fresh databases receive them too (they skip `DatabaseManager.MIGRATIONS`). The file is split on `;`, so keep semicolons out of comments.
 - **Executions:** `agent_executions` has one row per (session, node), so a later supervisor round overwrites it. `output` holds the transcript; `report` holds the agent's reply text.
 - **Node ids** become parts of worktree paths and branch names. Keep them git-ref safe (no spaces).
 

@@ -16,8 +16,6 @@
  */
 package com.loom.engine.template;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 import com.loom.domain.AgentDefinition;
@@ -58,37 +56,33 @@ public class TemplateEngine {
 
     /**
      * Assembles, creates one agent definition per agent node, saves the workflow and links it to
-     * the workspace. If a step fails, what was created is removed again.
+     * the workspace, all in one transaction: if a step fails, nothing is kept.
      */
     public WorkflowDefinition apply(
             String templateId, String workspaceId, UserContext userContext) {
         WorkflowDefinition wf = assemble(templateId, userContext);
         Map<?, ?> roles = (Map<?, ?>) wf.getMetadata().get(WorkflowAssembler.AGENT_ROLES);
         long now = System.currentTimeMillis();
-        List<AgentDefinition> created = new ArrayList<>();
-        try {
-            for (WorkflowNode node : wf.getNodes()) {
-                if (node.getNodeType() == NodeType.START || node.getNodeType() == NodeType.END) {
-                    continue;
-                }
-                AgentDefinition agent = new AgentDefinition();
-                agent.setName(node.getLabel());
-                agent.setRoleDescription((String) roles.get(node.getId()));
-                agent.setCreatedAt(now);
-                agent.setUpdatedAt(now);
-                agentRepository.save(agent);
-                created.add(agent);
-                node.setAgentDefinitionId(agent.getId());
-            }
-            wf.setCreatedAt(now);
-            wf.setUpdatedAt(now);
-            workflowRepository.save(wf);
-            workflowRepository.linkWorkspace(workspaceId, wf.getId());
-            return wf;
-        } catch (RuntimeException e) {
-            workflowRepository.delete(wf.getId());
-            created.forEach(a -> agentRepository.delete(a.getId()));
-            throw e;
-        }
+        agentRepository.inTransaction(
+                () -> {
+                    for (WorkflowNode node : wf.getNodes()) {
+                        if (node.getNodeType() == NodeType.START
+                                || node.getNodeType() == NodeType.END) {
+                            continue;
+                        }
+                        AgentDefinition agent = new AgentDefinition();
+                        agent.setName(node.getLabel());
+                        agent.setRoleDescription((String) roles.get(node.getId()));
+                        agent.setCreatedAt(now);
+                        agent.setUpdatedAt(now);
+                        agentRepository.save(agent);
+                        node.setAgentDefinitionId(agent.getId());
+                    }
+                    wf.setCreatedAt(now);
+                    wf.setUpdatedAt(now);
+                    workflowRepository.save(wf);
+                    workflowRepository.linkWorkspace(workspaceId, wf.getId());
+                });
+        return wf;
     }
 }

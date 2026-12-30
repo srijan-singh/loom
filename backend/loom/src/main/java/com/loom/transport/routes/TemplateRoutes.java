@@ -102,8 +102,15 @@ public class TemplateRoutes {
         router.post(
                 "/templates/{id}/apply",
                 ctx -> {
-                    ApplyRequest body = ctx.bodyAsClass(ApplyRequest.class);
-                    if (body.workspaceId() == null || body.workspaceId().isBlank()) {
+                    // Javalin throws on an empty or literal null body instead of returning null
+                    String raw = ctx.body().trim();
+                    ApplyRequest body =
+                            raw.isEmpty() || "null".equals(raw)
+                                    ? null
+                                    : ctx.bodyAsClass(ApplyRequest.class);
+                    if (body == null
+                            || body.workspaceId() == null
+                            || body.workspaceId().isBlank()) {
                         ctx.status(400).json(RouteHelper.error("workspaceId is required"));
                         return;
                     }

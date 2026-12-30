@@ -16,7 +16,9 @@
  */
 package com.loom.transport;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -26,6 +28,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,8 +42,16 @@ import com.loom.engine.agent.MockAgentBackend;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.storage.DatabaseManager;
 import com.loom.storage.TestFixtures;
-import com.loom.storage.repository.*;
-import org.junit.jupiter.api.*;
+import com.loom.storage.repository.AgentExecutionRepository;
+import com.loom.storage.repository.AgentRepository;
+import com.loom.storage.repository.SessionRepository;
+import com.loom.storage.repository.WorkflowRepository;
+import com.loom.storage.repository.WorkspaceKnowledgeRepository;
+import com.loom.storage.repository.WorkspaceRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 
 /** BVT for the template routes and the knowledge search, get and delete routes. */
 @DisplayName("TemplateRoutes + knowledge routes BVT")
@@ -226,16 +238,21 @@ class TemplateKnowledgeRoutesBVT {
 
     @Test
     void applyChainHasNoAgentOnStartAndEnd() throws Exception {
-        JsonNode wf =
-                json(
-                        send(
-                                "POST",
-                                "/templates/developer/apply",
-                                "{\"workspaceId\":\"" + WS + "\"}"));
-        for (JsonNode n : wf.path("nodes")) {
+        HttpResponse<String> res =
+                send("POST", "/templates/developer/apply", "{\"workspaceId\":\"" + WS + "\"}");
+        assertEquals(201, res.statusCode());
+        JsonNode nodes = json(res).path("nodes");
+        assertEquals(4, nodes.size());
+        Set<String> ids = new HashSet<>();
+        for (JsonNode n : nodes) {
+            ids.add(n.path("id").asText());
             boolean boundary = n.path("nodeType").asText().matches("START|END");
             assertEquals(boundary, n.path("agentDefinitionId").isNull());
+            if (!boundary) {
+                assertTrue(agentRepo.findById(n.path("agentDefinitionId").asText()).isPresent());
+            }
         }
+        assertEquals(Set.of("start", "implementer", "reviewer", "end"), ids);
     }
 
     @Test
@@ -249,6 +266,8 @@ class TemplateKnowledgeRoutesBVT {
                 send("POST", "/templates/developer/apply", "{\"workspaceId\":\"missing\"}")
                         .statusCode());
         assertEquals(400, send("POST", "/templates/developer/apply", "{}").statusCode());
+        assertEquals(400, send("POST", "/templates/developer/apply", "").statusCode());
+        assertEquals(400, send("POST", "/templates/developer/apply", "null").statusCode());
     }
 
     // ── knowledge ────────────────────────────────────────────────────────────

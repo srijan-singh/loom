@@ -73,4 +73,21 @@ class InTransactionTest {
 
         assertTrue(agents.findById(a.getId()).isEmpty());
     }
+
+    @Test
+    void deleteInsideFailedTransactionKeepsExistingAgent() {
+        AgentDefinition existing = agent();
+        agents.save(existing);
+
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        agents.inTransaction(
+                                () -> {
+                                    agents.delete(existing.getId());
+                                    throw new IllegalStateException("boom");
+                                }));
+
+        assertTrue(agents.findById(existing.getId()).isPresent());
+    }
 }

@@ -170,26 +170,22 @@ public class DatabaseManager {
 
     /**
      * Runs each statement, in order and in one transaction, binding {@code id} as its only
-     * parameter. All take effect or none does.
+     * parameter. All take effect or none does. Inside {@link #inTransaction} it joins that
+     * transaction, whose owner commits or rolls back.
      */
     public void updateAllWithId(String id, String... statements) {
-        try (Connection conn = getConnection()) {
-            conn.setAutoCommit(false);
-            try {
-                for (String sql : statements) {
-                    try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                        ps.setString(1, id);
-                        ps.executeUpdate();
+        inTransaction(
+                () -> {
+                    for (String sql : statements) {
+                        try (Connection conn = acquire();
+                                PreparedStatement ps = conn.prepareStatement(sql)) {
+                            ps.setString(1, id);
+                            ps.executeUpdate();
+                        } catch (SQLException e) {
+                            throw new RuntimeException("transaction failed for id " + id, e);
+                        }
                     }
-                }
-                conn.commit();
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException("transaction failed for id " + id, e);
-        }
+                });
     }
 
     /**

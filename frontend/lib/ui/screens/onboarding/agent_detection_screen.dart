@@ -15,8 +15,8 @@ final agentDetectorProvider = Provider<AgentDetector>((_) => AgentDetector());
 
 /// Route: /onboarding/agent  (Step 1 of 2)
 ///
-/// Detects which supported coding agents are installed and lets the user pick
-/// one (or enter a path manually).
+/// Detects whether OpenCode, the only supported coding agent (D-016), is
+/// installed and lets the user pick it (or enter its path manually).
 class AgentDetectionScreen extends ConsumerStatefulWidget {
   const AgentDetectionScreen({super.key});
 
@@ -84,22 +84,23 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
     });
   }
 
-  /// A manually entered executable named like a supported agent that honours a
-  /// custom path (OpenCode) keeps that type; anything else is assumed to speak
-  /// ACP on stdio with no arguments.
-  static String _typeForPath(String path) {
+  /// Whether a manually entered executable is named `opencode`. Anything else
+  /// is not a supported agent.
+  static bool _isOpenCode(String path) {
     final name = path
         .split(RegExp(r'[\\/]'))
         .last
         .toLowerCase()
         .replaceFirst(RegExp(r'\.(exe|cmd|bat)$'), '');
-    return name == 'opencode' ? 'opencode' : otherAgentId;
+    return name == 'opencode';
   }
 
   AgentConfig? get _config {
     if (_selected == otherAgentId) {
       final r = _otherResult;
-      return r == null ? null : AgentConfig(type: _typeForPath(r.path), path: r.path);
+      return r == null || !_isOpenCode(r.path)
+          ? null
+          : AgentConfig(type: 'opencode', path: r.path);
     }
     final r = _results[_selected];
     return r == null ? null : AgentConfig(type: _selected!, path: r.path);
@@ -111,7 +112,11 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
     _saving = true;
     final bool saved;
     try {
-      saved = await ref.read(storageServiceProvider).saveAgentConfig(config);
+      final storage = ref.read(storageServiceProvider);
+      // A replacement agent is untested: onboarding stays incomplete until the
+      // test screen succeeds, or the router would skip the test.
+      await storage.resetOnboarding();
+      saved = await storage.saveAgentConfig(config);
     } finally {
       _saving = false;
     }
@@ -173,8 +178,8 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
                         style: Theme.of(context).textTheme.titleLarge),
                     const SizedBox(height: 6),
                     Text(
-                      'Loom runs your workflows with the agent installed on this machine. '
-                      'The agent keeps its own sign-in.',
+                      'Loom runs your workflows with OpenCode installed on this machine. '
+                      'OpenCode keeps its own sign-in.',
                       style: TextStyle(fontSize: 13.5, color: colors.ink2),
                     ),
                     const SizedBox(height: 24),
@@ -193,18 +198,18 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
                     ],
                     _AgentRow(
                       key: const ValueKey('agent-row-other'),
-                      label: 'Other',
+                      label: 'OpenCode at another path',
                       selected: _selected == otherAgentId,
                       pending: false,
                       detected: null,
-                      detail: 'Enter the path to an agent executable',
+                      detail: 'Enter the path to the opencode executable',
                       onTap: () => setState(() => _selected = otherAgentId),
                     ),
                     if (_selected == otherAgentId) ...[
                       const SizedBox(height: 12),
                       LoomTextField(
                         label: 'Executable path',
-                        hint: '/usr/local/bin/my-agent',
+                        hint: '/usr/local/bin/opencode',
                         controller: _otherController,
                         onChanged: _onOtherChanged,
                       ),
@@ -213,6 +218,11 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
                         Text('Checking…',
                             style:
                                 TextStyle(fontSize: 12, color: colors.ink3))
+                      else if (_otherResult != null &&
+                          !_isOpenCode(_otherResult!.path))
+                        Text('Loom supports OpenCode only',
+                            style:
+                                TextStyle(fontSize: 12, color: colors.danger))
                       else if (_otherResult != null)
                         Text('Found ${_otherResult!.version}',
                             style: TextStyle(

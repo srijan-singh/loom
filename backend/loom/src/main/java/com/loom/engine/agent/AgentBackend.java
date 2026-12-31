@@ -64,4 +64,13 @@ public interface AgentBackend {
      *     sequential (chain) nodes
      */
     void persistExecution(String sessionId, String worktreePath);
+
+    /**
+     * Live capabilities reported by the connected coding agent (never persisted).
+     *
+     * @return current capabilities, or {@link AgentCapabilities#unknown(String)} when unavailable
+     */
+    default AgentCapabilities capabilities() {
+        return AgentCapabilities.unknown("unknown");
+    }
 }

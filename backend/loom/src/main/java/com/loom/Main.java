@@ -56,6 +56,15 @@ public class Main {
         int port = LoomEnv.LOOM_PORT.getInt();
         String agentType = argValue(args, "--agent-type");
         String agentPath = argValue(args, "--agent-path");
+        boolean agentRequested = agentType != null || agentPath != null;
+        if (agentRequested) {
+            try {
+                agentType = requireOpenCode(agentType);
+            } catch (IllegalArgumentException e) {
+                log.error("{}; exiting", e.getMessage());
+                System.exit(1);
+            }
+        }
 
         // Before anything touches the database: startup recovery settles whatever is RUNNING,
         // which would wreck the work of a second engine that is still alive.
@@ -87,7 +96,7 @@ public class Main {
         // Coding agent: built here, connected in the background once the server is up;
         // progress is reported on /health.
         AgentConnection agentConnection = null;
-        if (agentType != null || agentPath != null) {
+        if (agentRequested) {
             agentConnection = AgentConnection.create(agentType, agentPath);
             Runtime.getRuntime().addShutdownHook(new Thread(agentConnection::close));
         }
@@ -216,5 +225,19 @@ public class Main {
             }
         }
         return null;
+    }
+
+    /**
+     * Loom V1 drives OpenCode only (D-016). A missing type with a path means OpenCode.
+     *
+     * @return {@code "opencode"}
+     * @throws IllegalArgumentException for any other agent type
+     */
+    static String requireOpenCode(String agentType) {
+        if (agentType == null || "opencode".equals(agentType)) {
+            return "opencode";
+        }
+        throw new IllegalArgumentException(
+                "Unsupported agent type '" + agentType + "': Loom supports OpenCode only");
     }
 }

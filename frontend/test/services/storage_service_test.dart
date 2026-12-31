@@ -35,13 +35,33 @@ void main() {
 
     test('combined value wins over the legacy pair', () {
       SharedPreferences.setMockInitialValues({
-        'loom_agent': '{"type":"codex","path":"/bin/codex"}',
+        'loom_agent': '{"type":"opencode","path":"/opt/opencode"}',
         'loom_agent_type': 'opencode',
         'loom_agent_path': '/usr/bin/opencode',
       });
       return SharedPreferences.getInstance().then((p) {
         expect(StorageService(p).loadAgentConfig(),
-            const AgentConfig(type: 'codex', path: '/bin/codex'));
+            const AgentConfig(type: 'opencode', path: '/opt/opencode'));
+      });
+    });
+
+    test('a saved agent other than OpenCode counts as no selection', () {
+      SharedPreferences.setMockInitialValues({
+        'loom_agent': '{"type":"codex","path":"/bin/codex"}',
+      });
+      return SharedPreferences.getInstance().then((p) {
+        expect(StorageService(p).loadAgentConfig(), isNull);
+        expect(StorageService(p).isAgentSetupComplete(), isFalse);
+      });
+    });
+
+    test('a legacy selection of another agent counts as no selection', () {
+      SharedPreferences.setMockInitialValues({
+        'loom_agent_type': 'claude',
+        'loom_agent_path': '/bin/claude',
+      });
+      return SharedPreferences.getInstance().then((p) {
+        expect(StorageService(p).loadAgentConfig(), isNull);
       });
     });
 

@@ -404,12 +404,13 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
   }
 
   /// Ignored while a run is starting, executing or unconfirmed: its workflow
-  /// stays shown. Output of an earlier run is not carried over to the new one.
-  void setWorkflow(WorkflowDefinition workflow) {
+  /// stays shown and this returns false. Output of an earlier run is not
+  /// carried over to the new one.
+  bool setWorkflow(WorkflowDefinition workflow) {
     if (value.isRunning ||
         value.isStarting ||
         _unconfirmedSessionId != null) {
-      return;
+      return false;
     }
     value = value.copyWith(
       activeWorkflow: () => workflow,
@@ -420,6 +421,7 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
           node.id: AgentExecutionStatus.waiting,
       },
     );
+    return true;
   }
 
   void dismissBanner() {

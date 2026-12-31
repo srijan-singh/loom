@@ -21,17 +21,33 @@ import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.Optional;
 
 import com.loom.domain.AgentDefinition;
+import com.loom.engine.agent.AgentBackend;
+import com.loom.engine.agent.AgentCapabilities;
 import com.loom.storage.repository.AgentRepository;
 
 public class AgentRoutes {
 
     private final AgentRepository agentRepository;
+    private final AgentBackend agentBackend;
 
     public AgentRoutes(AgentRepository agentRepository) {
+        this(agentRepository, null);
+    }
+
+    public AgentRoutes(AgentRepository agentRepository, AgentBackend agentBackend) {
         this.agentRepository = agentRepository;
+        this.agentBackend = agentBackend;
     }
 
     public void register(JavalinDefaultRoutingApi router) {
+
+        router.get(
+                "/agent/capabilities",
+                ctx ->
+                        ctx.json(
+                                agentBackend == null
+                                        ? AgentCapabilities.unknown("unknown")
+                                        : agentBackend.capabilities()));
 
         router.get("/agents", ctx -> ctx.json(agentRepository.findAll()));
 

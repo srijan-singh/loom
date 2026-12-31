@@ -1,6 +1,9 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:loom_ui/models/agent_capabilities.dart';
 import 'package:loom_ui/models/agent_definition.dart';
+import 'package:loom_ui/models/workflow_definition.dart';
+import 'package:loom_ui/models/workflow_template.dart';
 import 'package:loom_ui/services/engine_process_service.dart';
 
 enum AgentConnectionState { connecting, connected, failed }
@@ -148,6 +151,40 @@ class ApiClient {
     final health = await get('/health') as Map<String, dynamic>;
     final agent = health['agent'];
     return agent is Map<String, dynamic> ? AgentStatus.fromJson(agent) : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Capabilities & Templates
+  // ---------------------------------------------------------------------------
+
+  Future<AgentCapabilities> getAgentCapabilities() async {
+    final raw = await get('/agent/capabilities') as Map<String, dynamic>;
+    return AgentCapabilities.fromJson(raw);
+  }
+
+  Future<List<WorkflowTemplate>> getTemplates() async {
+    final raw = await get('/templates') as List<dynamic>;
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(WorkflowTemplate.fromJson)
+        .toList();
+  }
+
+  Future<WorkflowDefinition> applyTemplate(
+    String templateId,
+    String workspaceId, {
+    List<String> capabilities = const [],
+  }) async {
+    final raw =
+        await post(
+              '/templates/$templateId/apply',
+              data: {
+                'workspaceId': workspaceId,
+                'userContext': {'capabilities': capabilities},
+              },
+            )
+            as Map<String, dynamic>;
+    return WorkflowDefinition.fromJson(raw);
   }
 }
 

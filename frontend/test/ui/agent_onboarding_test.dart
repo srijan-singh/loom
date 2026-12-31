@@ -93,7 +93,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Found opencode 1.2.3'), findsOneWidget);
-      expect(find.text('Not installed'), findsNWidgets(2));
+      expect(find.text('Not installed'), findsNothing);
+      expect(find.byKey(const ValueKey('agent-row-claude')), findsNothing);
+      expect(find.byKey(const ValueKey('agent-row-codex')), findsNothing);
 
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
@@ -120,13 +122,16 @@ void main() {
       expect(find.text('Choose your coding agent'), findsOneWidget);
     });
 
-    testWidgets('Other: validates a manually entered path', (tester) async {
+    testWidgets('Other: validates a manually entered OpenCode path',
+        (tester) async {
       tester.view.physicalSize = const Size(1000, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final storage = await _storage();
       final detector = _FakeDetector({
         '/opt/agent': const DetectedAgent(path: '/opt/agent', version: 'v9'),
+        '/opt/opencode':
+            const DetectedAgent(path: '/opt/opencode', version: 'v9'),
       });
       await tester.pumpWidget(_app(storage, [
         agentDetectorProvider.overrideWithValue(detector),
@@ -142,14 +147,55 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Not found or not executable'), findsOneWidget);
 
+      // An executable that is not OpenCode is found but refused.
       await tester.enterText(find.byType(TextField), '/opt/agent');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Loom supports OpenCode only'), findsOneWidget);
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(storage.loadAgentConfig(), isNull);
+
+      await tester.enterText(find.byType(TextField), '/opt/opencode');
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Found v9'), findsOneWidget);
 
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(storage.loadAgentConfig(),
-          const AgentConfig(type: 'other', path: '/opt/agent'));
+          const AgentConfig(type: 'opencode', path: '/opt/opencode'));
+    });
+
+    testWidgets(
+        'replacing a rejected agent must pass the test before onboarding is '
+        'complete (production router)', (tester) async {
+      final storage = await _storage({
+        'loom_onboarding_done': true,
+        'loom_agent': '{"type":"codex","path":"/usr/bin/codex"}',
+      });
+      expect(storage.isAgentSetupComplete(), isFalse);
+      final container = ProviderContainer(overrides: [
+        storageServiceProvider.overrideWithValue(storage),
+        agentDetectorProvider.overrideWithValue(_FakeDetector({
+          'opencode':
+              const DetectedAgent(path: '/usr/bin/opencode', version: 'v1'),
+        })),
+        engineProcessServiceProvider.overrideWithValue(_FakeEngine()),
+        apiClientProvider.overrideWithValue(_FakeApi(() async => _connected)),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(theme: LoomTheme.light, routerConfig: router),
+      ));
+      router.go(Routes.onboardingAgent);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Agent connected'), findsOneWidget);
+      expect(storage.isOnboardingComplete(), isFalse);
     });
   });
 

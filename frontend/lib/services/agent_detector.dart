@@ -10,13 +10,12 @@ class KnownAgent {
   const KnownAgent(this.id, this.label, this.binary);
 }
 
+/// Loom V1 supports OpenCode only (D-016).
 const knownAgents = [
   KnownAgent('opencode', 'OpenCode', 'opencode'),
-  KnownAgent('claude', 'Claude Code', 'claude'),
-  KnownAgent('codex', 'Codex', 'codex'),
 ];
 
-/// Id used for the "Other" (manually entered path) option.
+/// Id used for the "OpenCode at another path" (manually entered path) option.
 const otherAgentId = 'other';
 
 /// Result of a successful probe.

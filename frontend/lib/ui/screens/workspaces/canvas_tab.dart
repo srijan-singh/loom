@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/agent_definition.dart';
+import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
 import 'package:loom_ui/providers/canvas_providers.dart';
 import 'package:loom_ui/providers/library_providers.dart';
@@ -249,6 +251,8 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
               onRun: () => canvasNotifier.startRun(),
               onStop: () => _handleStop(workspaceId),
               onNewWorkflow: () => _handleNewWorkflow(workspaceId),
+              onLoadTemplate: () =>
+                  context.go('${Routes.workspaces}/$workspaceId/templates'),
               isRunning: canvasState.isRunning,
               canRun: activeWorkflow != null && !busy && !unassigned,
               canChangeWorkflow: !busy,

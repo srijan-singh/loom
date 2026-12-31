@@ -75,6 +75,7 @@ public class MockAgentBackend implements AgentBackend {
     private final Map<String, String> persistedExecutions = new ConcurrentHashMap<>();
 
     private volatile List<AgentBackendEvent> eventSequence = DEFAULT_EVENTS;
+    private volatile AgentCapabilities capabilities = AgentCapabilities.unknown("mock");
 
     // ── configuration hooks ───────────────────────────────────────────────────
 
@@ -101,6 +102,11 @@ public class MockAgentBackend implements AgentBackend {
      */
     public void failOnSessionId(String sessionId) {
         sessionsThatFail.add(sessionId);
+    }
+
+    /** Configures the live capabilities returned by {@link #capabilities()}. */
+    public void setCapabilities(AgentCapabilities capabilities) {
+        this.capabilities = capabilities != null ? capabilities : AgentCapabilities.unknown("mock");
     }
 
     // ── AgentBackend impl ─────────────────────────────────────────────────────
@@ -165,6 +171,11 @@ public class MockAgentBackend implements AgentBackend {
                 worktreePath);
         // ConcurrentHashMap does not allow null values; use an explicit sentinel instead.
         persistedExecutions.put(sessionId, worktreePath != null ? worktreePath : "");
+    }
+
+    @Override
+    public AgentCapabilities capabilities() {
+        return capabilities;
     }
 
     // ── test-inspection helpers ───────────────────────────────────────────────

@@ -49,6 +49,7 @@ class AgentCapabilityProbe {
 
     private final String agentType;
     private final String command;
+    private final OpencodeCapabilityClient httpClient;
     private final Object lock = new Object();
     private List<AgentCapabilities.Command> latestCommands = List.of();
     private long commandGeneration;
@@ -59,8 +60,23 @@ class AgentCapabilityProbe {
     private Path inFlightDir;
 
     AgentCapabilityProbe(String agentType, String command) {
+        this(
+                agentType,
+                command,
+                "opencode".equals(agentType) ? new OpencodeCapabilityClient(command) : null);
+    }
+
+    AgentCapabilityProbe(String agentType, String command, OpencodeCapabilityClient httpClient) {
         this.agentType = agentType == null || agentType.isBlank() ? "unknown" : agentType;
         this.command = command;
+        this.httpClient = httpClient;
+    }
+
+    /** Stops the OpenCode server started for capability discovery, if any. */
+    void close() {
+        if (httpClient != null) {
+            httpClient.close();
+        }
     }
 
     void recordCommands(List<AgentCapabilities.Command> commands) {
@@ -144,6 +160,12 @@ class AgentCapabilityProbe {
 
     private AgentCapabilities fetch(List<AgentCapabilities.Command> cmds, Path workingDir) {
         if ("opencode".equals(agentType)) {
+            // OpenCode 2.x HTTP first (D-016); the CLI parse covers every other case.
+            List<AgentCapabilities.McpServer> viaHttp =
+                    httpClient == null ? null : httpClient.mcpServers(workingDir).orElse(null);
+            if (viaHttp != null) {
+                return new AgentCapabilities(agentType, "http", viaHttp, cmds);
+            }
             List<AgentCapabilities.McpServer> servers = runOpenCodeMcpList(workingDir);
             if (servers != null) {
                 return new AgentCapabilities(agentType, "cli", servers, cmds);

@@ -59,20 +59,20 @@ void main() {
     testWidgets('shows the failure reason when the agent failed to connect',
         (tester) async {
       await tester.pumpWidget(await _app(
-        config: const AgentConfig(type: 'other', path: '/opt/my-agent'),
+        config: const AgentConfig(type: 'opencode', path: '/opt/opencode'),
         onStatus: () async =>
             const AgentStatus(AgentConnectionState.failed, error: 'boom'),
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Custom agent'), findsOneWidget);
+      expect(find.text('OpenCode'), findsOneWidget);
       expect(find.text('Connection failed: boom'), findsOneWidget);
     });
 
     testWidgets('shows an error when the status request fails',
         (tester) async {
       await tester.pumpWidget(await _app(
-        config: const AgentConfig(type: 'claude', path: '/bin/claude'),
+        config: const AgentConfig(type: 'opencode', path: '/bin/opencode'),
         onStatus: () async => throw Exception('down'),
       ));
       await tester.pumpAndSettle();

@@ -25,9 +25,9 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 ### Onboarding (no shell chrome)
 - **Welcome screen** (`/onboarding/welcome`) — logo mark, tagline, body copy,
   primary CTA, fine-print, decorative woven-grid strip at the bottom edge.
-- **Agent detection screen** (`/onboarding/agent`) — probes for known coding
-  agents (OpenCode, Claude Code, Codex) or accepts a manual path; "Connect"
-  saves the selection.
+- **Agent detection screen** (`/onboarding/agent`) — probes for OpenCode (the
+  only supported agent in V1) or accepts a path to an `opencode` binary;
+  "Connect" saves the selection.
 - **Agent test screen** (`/onboarding/agent/test`) — restarts the engine with
   the chosen agent and shows its connection status from `GET /health`;
   completing it marks onboarding complete.

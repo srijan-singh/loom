@@ -44,17 +44,23 @@ class StorageService {
   /// Loads the saved selection. Type and path live in one preference value so
   /// they can never be read as a mismatched pair. The combined value is
   /// authoritative; the legacy type/path pair is used only when it is absent.
+  ///
+  /// Loom V1 supports OpenCode only (D-016), so a selection of any other agent
+  /// saved by an earlier version counts as no selection and sends the user back
+  /// through agent setup; the engine would refuse to start with it.
   AgentConfig? loadAgentConfig() {
     final combined = _prefs.getString(_keyAgent);
     if (combined == null) {
       final type = _prefs.getString(_keyLegacyAgentType);
       final path = _prefs.getString(_keyLegacyAgentPath);
-      if (type == null || path == null) return null;
-      return AgentConfig(type: type, path: path);
+      if (type != 'opencode' || path == null) return null;
+      return AgentConfig(type: 'opencode', path: path);
     }
     try {
       final json = jsonDecode(combined);
-      if (json is Map && json['type'] is String && json['path'] is String) {
+      if (json is Map &&
+          json['type'] == 'opencode' &&
+          json['path'] is String) {
         return AgentConfig(
             type: json['type'] as String, path: json['path'] as String);
       }

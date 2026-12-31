@@ -1,6 +1,6 @@
 /// The coding agent Loom drives, chosen during onboarding.
 class AgentConfig {
-  /// Agent id: `opencode`, `claude`, `codex`, or `other`.
+  /// Agent id. Loom V1 supports `opencode` only (D-016).
   final String type;
 
   /// Absolute path (or bare command name) of the agent executable.

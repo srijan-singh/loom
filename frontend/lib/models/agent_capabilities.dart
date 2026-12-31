@@ -1,9 +1,10 @@
-enum CapabilitySource { cli, acp, unknown }
+enum CapabilitySource { cli, http, acp, unknown }
 
 enum RequirementStatus { met, missing, unknown }
 
 CapabilitySource _sourceFromString(String? s) => switch (s?.toLowerCase()) {
   'cli' => CapabilitySource.cli,
+  'http' => CapabilitySource.http,
   'acp' => CapabilitySource.acp,
   _ => CapabilitySource.unknown,
 };
@@ -72,8 +73,8 @@ class AgentCapabilities {
     if (alternatives.any(available.contains)) {
       return RequirementStatus.met;
     }
-    // Only CLI discovery enumerates MCP servers; ACP/unknown cannot confirm absence.
-    if (source != CapabilitySource.cli) {
+    // Only CLI and HTTP discovery enumerate MCP servers; ACP/unknown cannot confirm absence.
+    if (source != CapabilitySource.cli && source != CapabilitySource.http) {
       return RequirementStatus.unknown;
     }
     return RequirementStatus.missing;

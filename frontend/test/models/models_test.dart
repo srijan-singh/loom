@@ -236,6 +236,21 @@ void main() {
       expect(unknown.checkRequirement('GITHUB|JIRA'), RequirementStatus.unknown);
     });
 
+    test('AgentCapabilities from the HTTP API can confirm a missing server', () {
+      final http = AgentCapabilities.fromJson({
+        'agent': 'opencode',
+        'source': 'http',
+        'mcpServers': [
+          {'name': 'github', 'status': 'connected'},
+        ],
+        'commands': [],
+      });
+      expect(http.source, CapabilitySource.http);
+      expect(http.isUnknown, isFalse);
+      expect(http.checkRequirement('GITHUB'), RequirementStatus.met);
+      expect(http.checkRequirement('JIRA'), RequirementStatus.missing);
+    });
+
     test('WorkflowTemplate fromJson handles real engine JSON and nulls', () {
       final t = WorkflowTemplate.fromJson({
         'id': 'ux-designer',

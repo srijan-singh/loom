@@ -5,7 +5,7 @@ Checked against `main` at `b763222` (2026-12-27). If this file and the code disa
 
 ## What Loom is
 
-A local-first desktop app for building and running workflows of AI agents: Flutter UI, a Java 21 engine run as a subprocess, and SQLite. The engine drives existing coding agents (OpenCode, Claude Code, Codex) over the Agent Client Protocol (ACP).
+A local-first desktop app for building and running workflows of AI agents: Flutter UI, a Java 21 engine run as a subprocess, and SQLite. The engine drives existing coding agents (OpenCode only in V1, D-016) over the Agent Client Protocol (ACP).
 
 ## Rules that shape every change
 
@@ -33,7 +33,7 @@ backend/loom/            Java engine. This is the Gradle root (none at the repo 
     domain/  event/  auth/
   src/main/resources/db/schema/initialSchema.sql
 frontend/lib/            main.dart, router/, services/, providers/, models/, ui/
-DECISIONS.md             decision log (next entry: D-015)
+DECISIONS.md             decision log (next entry: D-017)
 ```
 
 ## Commands
@@ -55,8 +55,7 @@ Run the engine on its own:
 
 ```bash
 LOOM_REPO_ROOT=/path/to/scratch-repo \
-java -jar build/libs/loom-engine.jar --agent-type opencode   # or claude, codex
-# any other ACP agent: --agent-type other --agent-path /path/to/agent
+java -jar build/libs/loom-engine.jar --agent-type opencode   # --agent-path /path/to/opencode for another binary
 ```
 
 It prints `LOOM_PORT=` and then `LOOM_TOKEN=`. Only one engine can run per user (`~/.loom/engine.lock`). `--verify-agent` requires a real model reply before the agent counts as connected. Without `LOOM_REPO_ROOT`, agents work on whatever git repo you launched from.
@@ -113,6 +112,7 @@ REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, 
 
 - Java: JUnit 6, Mockito, AssertJ. `*BVT` classes are build verification tests. `@Tag("integration")` is left out of `test`.
 - Use `MockAgentBackend` for engine tests, `FakeAcpAgent` for the ACP layer and `TestFixtures` for storage. Unit tests never call a real model.
+- `OpencodeCapabilityClient` (GET-only, OpenCode 2.x, D-016) is tested against a fake `opencode` script. `OpencodeCapabilityClientIntegrationBVT` runs against a real binary when `LOOM_INTEGRATION_OPENCODE` points to an OpenCode 2.x executable.
 - To fix a defect below, write the failing test first.
 
 ## Known defects at `b763222` (delete each line once fixed)
@@ -135,7 +135,7 @@ From reading the code (Flutter was not run):
 - The canvas runs with an empty prompt, and "New Workflow" only builds a one-agent chain.
 - Nothing calls `saveRepoRoot`, so a Finder-launched app has no repo for agents.
 - The engine is not stopped when the app quits, so it can keep holding the lock.
-- `codex` launches the deprecated `@zed-industries/codex-acp` (replacement: `@agentclientprotocol/codex-acp`). Both `npx` adapters are unpinned.
+- `AcpAgentBackend` still knows the `claude` and `codex` launch commands, but `Main` rejects them in V1 (D-016). `codex` would launch the deprecated `@zed-industries/codex-acp` (replacement: `@agentclientprotocol/codex-acp`). Both `npx` adapters are unpinned.
 
 ## Which docs to trust
 

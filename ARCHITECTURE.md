@@ -37,10 +37,11 @@ The Java server binds exclusively to the loopback interface (`127.0.0.1`). The l
 │                               └────────────────────┘    │
 └─────────────────────────────────────────────────────────┘
          │                              │
-         │ ACP over stdio
+         │ ACP over stdio (runs, permissions, cancel)
+         │ HTTP GET on loopback (read-only MCP list, D-016)
          ▼
-   Coding Agent  ───────►  its own tools / MCP servers
-   (subprocess)            (GitHub/Figma/etc, owned by the agent)
+   OpenCode  ───────►  its own tools / MCP servers
+   (subprocess)        (GitHub/Figma/etc, owned by the agent)
 ```
 
 The engine talks only to the coding agent, which it launches as a local subprocess. The agent owns the model credentials, its tools and its own MCP connections; Loom stores and passes none of them (D-010). Everything is **outbound only**. No inbound network access is required; no user data is sent to Loom's servers because there are none.
@@ -171,8 +172,10 @@ com.loom
  │         │                             persists the execution, writes the report; abortNode()
  │         │                             aborts the running backend session on timeout
  │         ├── AcpAgentBackend.java    → AgentBackend over the Agent Client Protocol: drives an
- │         │                             ACP coding agent (OpenCode, Claude Code, …) as a
+ │         │                             ACP coding agent (OpenCode in V1) as a
  │         │                             subprocess; surfaces its permission requests
+ │         ├── OpencodeCapabilityClient.java → GET-only client for a Loom-owned loopback
+ │         │                             `opencode serve --stdio` (OpenCode 2.x): MCP server list
  │         ├── AgentConnection.java    → Owns the single long-lived AcpAgentBackend started at
  │         │                             boot; exposes its PermissionStore to SessionRoutes
  │         └── ReportWriter.java       → Persists agent output as WorkspaceKnowledge record
@@ -367,7 +370,7 @@ data                (event-specific payload)
 
 ## 9. Template Engine
 
-Templates are JSON files in `resources/templates/` (`ux-designer.json`, `developer.json`). `TemplateEngine.assemble(templateId, userContext)` evaluates each conditional node against the user's context and returns an unsaved `WorkflowDefinition` in the same format as a user-built workflow. The client populates `UserContext` (`{"capabilities": ["GITHUB", "FIGMA"]}`) from `GET /agent/capabilities`, which queries the connected coding agent live and never persists the result (D-015; v1 capability discovery is tested **only with OpenCode**, while Claude Code and Codex return `source: "unknown"`).
+Templates are JSON files in `resources/templates/` (`ux-designer.json`, `developer.json`). `TemplateEngine.assemble(templateId, userContext)` evaluates each conditional node against the user's context and returns an unsaved `WorkflowDefinition` in the same format as a user-built workflow. The client populates `UserContext` (`{"capabilities": ["GITHUB", "FIGMA"]}`) from `GET /agent/capabilities`, which queries the connected coding agent live and never persists the result (D-015; V1 supports **only OpenCode**. `AgentCapabilityProbe` reads MCP servers from `OpencodeCapabilityClient` when OpenCode 2.x is installed (`source: "http"`), otherwise from `opencode mcp list` (`cli`), and takes commands from ACP; see D-016).
 
 ### Assembly Steps
 

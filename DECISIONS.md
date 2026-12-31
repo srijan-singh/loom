@@ -336,9 +336,48 @@ A template declares capabilities (for example `GITHUB`, `FIGMA`) and conditional
 D-014 assumed Loom could never see what the coding agent has connected, so the user had to manually declare capabilities when applying a template. Asking the connected agent live lets the template screen show real compatibility without Loom storing or managing MCP servers, tools, or skills.
 
 **Decision**
-`AgentBackend` exposes `capabilities()` (served on `GET /agent/capabilities`), returning `{agent, source, mcpServers, commands}` where `source` is `cli`, `acp`, or `unknown`. Capabilities are live and never persisted: `AcpAgentBackend` caches results in memory for 12 seconds with request de-duplication, and captures ACP `AvailableCommandsUpdate` notifications. In v1, live capability discovery is tested **only with OpenCode** (via `opencode mcp list` and ACP commands). Claude Code and Codex are not verified, so for them `GET /agent/capabilities` returns `source: "unknown"` with empty lists, and the template screen shows `unknown` for every requirement rather than guessing. Client-side matching in Flutter compares `requiredCapabilities` against the live server and command names.
+`AgentBackend` exposes `capabilities()` (served on `GET /agent/capabilities`), returning `{agent, source, mcpServers, commands}` where `source` is `cli`, `acp`, or `unknown` (D-016 adds `http`). Capabilities are live and never persisted: `AcpAgentBackend` caches results in memory for 12 seconds with request de-duplication, and captures ACP `AvailableCommandsUpdate` notifications. In v1, live capability discovery is tested **only with OpenCode** (via `opencode mcp list` and ACP commands). Claude Code and Codex are not verified, so for them `GET /agent/capabilities` returns `source: "unknown"` with empty lists, and the template screen shows `unknown` for every requirement rather than guessing. Client-side matching in Flutter compares `requiredCapabilities` against the live server and command names.
 
 **Consequences**
 - Loom still does not store, model, or configure MCP servers, tools, or skills.
 - Applying a template still creates a new workflow and never overwrites an existing one.
 - Supporting Claude Code or Codex capability discovery later only requires implementing their CLI/ACP probes inside `AgentCapabilityProbe`.
+
+---
+
+## D-016 — ACP stays for execution; OpenCode's HTTP API is used read-only for capability discovery; OpenCode is the only agent in V1
+
+**Status:** Accepted and implemented.
+**Related:** D-009 (chose ACP; its multi-agent scope is narrowed here), D-015 (capability discovery)
+
+**Context**
+The proposal was to drop ACP and make OpenCode's HTTP server (`opencode serve`) Loom's primary integration: Loom needs runtime ownership, not protocol interoperability. Before committing, I checked whether that API gives the engine the session, permission, cancellation and event-recovery guarantees it needs, and which parts are stable. I ran OpenCode 1.19.6 and 2.7.0 (released 2026-12-29) with real sessions.
+
+D-009 chose ACP because it is an open, versioned protocol with an official Java SDK, spoken by OpenCode natively and by Claude Code and Codex through adapters, and it needs no port, credential or server lifecycle.
+
+**Findings**
+- **Capability.** Both versions can do everything the engine needs: create a session in a worktree, queue a prompt, list and answer pending permissions, interrupt a turn, and re-read the transcript. Three things are better than ACP: pending permissions survive a reconnect, sessions survive an engine crash, and MCP servers can be listed without parsing CLI output.
+- **No stable API.** 1.19.6 (`/session`) and 2.7.0 (`/api/*`) are incompatible, six weeks apart. The 2.x spec is titled "Experimental HttpApi surface", version `0.0.1`, with about half its operations marked experimental. A client cannot read compatibility from it.
+- **Events are volatile.** Neither version replays missed events. Recovery means re-reading messages, running sessions and pending permissions, so Loom would own that reconciliation.
+- **Security.** Both bind `127.0.0.1` and use HTTP Basic auth. 1.x has no auth unless a password is set, and 2.x prints a generated one to its log. Loom would have to always set its own.
+- **Not tested:** unanswered permissions held for a long time, a server crash mid-turn, parallel sessions, Windows.
+
+**Decision**
+1. **Execution stays on ACP.** `AcpAgentBackend` and `opencode acp` keep handling sessions, prompts, permissions and cancellation. Loom does not use OpenCode's HTTP session, permission, abort or event APIs.
+2. **HTTP is used read-only to list MCP servers**, replacing the `opencode mcp list` parsing from D-015. `OpencodeCapabilityClient` sends only `GET /api/mcp` to a Loom-owned `opencode serve --stdio`:
+   - OpenCode 2.x only. `opencode --version` is checked first, so a 1.x server is never started, then `/api/info` is checked. On any failure, `AgentCapabilityProbe` falls back to the CLI probe. Capabilities are best-effort and never block a run.
+   - Loopback only (a non-loopback URL is refused), with a random per-run password in `OPENCODE_PASSWORD` and `OPENCODE_SERVER_PASSWORD`, never logged. The server exits when Loom closes its stdin.
+   - The first call per directory returns an empty list while OpenCode loads the config, so the client makes a warm-up call and waits 500 ms.
+   - Commands still come from ACP. `GET /agent/capabilities` reports `source: "http"` when this path is used.
+3. **OpenCode is the only agent in V1.** `Main` rejects any other `--agent-type`, and onboarding offers OpenCode only. A saved config for another agent sends the user back to onboarding. Claude Code, Codex and other ACP agents are deferred, not designed out: `AcpAgentBackend` stays generic.
+4. **Revisit HTTP execution** if Loom needs a guarantee ACP cannot give (such as reattaching sessions after an engine crash) and OpenCode publishes a stable, versioned API.
+
+**Alternatives**
+- **Keep ACP only.** No migration cost, but keeps the CLI parsing.
+- **Replace ACP with HTTP** (the proposal). Best fit for runtime ownership. Takes on a moving API, puts event reconciliation in Loom and drops Claude Code and Codex. Rejected for V1.
+- **Both transports for execution.** Two adapters for one agent, with double the scenario tests, for no gain on today's run path. Rejected.
+
+**Consequences**
+- V1 is OpenCode-only. Claude Code and Codex stay deferred (D-015 already noted they were unverified).
+- An OpenCode upgrade can only degrade capability discovery to the CLI probe, not break runs. A real-server test (`OpencodeCapabilityClientIntegrationBVT`, gated on `LOOM_INTEGRATION_OPENCODE`) shows a break first.
+- Each engine run spawns a second, short-lived OpenCode process with a port and a password.

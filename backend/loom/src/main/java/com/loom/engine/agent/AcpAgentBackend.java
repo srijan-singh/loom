@@ -335,6 +335,7 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     @Override
     public synchronized void close() {
         closed = true;
+        capabilityProbe.close();
         AcpSyncClient active = client;
         client = null; // cleared first so the transport's exit is not reported as unexpected
         if (active != null) {

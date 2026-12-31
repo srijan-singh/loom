@@ -53,4 +53,14 @@ class MainArgsTest {
                         Main.argValue(
                                 new String[] {"--agent-path", "--verify-agent"}, "--agent-path"));
     }
+
+    @Test
+    @DisplayName("V1 drives OpenCode only: a path alone means OpenCode, other types are refused")
+    void openCodeOnly() {
+        assertEquals("opencode", Main.requireOpenCode(null));
+        assertEquals("opencode", Main.requireOpenCode("opencode"));
+        for (String type : new String[] {"claude", "codex", "other", ""}) {
+            assertThrows(IllegalArgumentException.class, () -> Main.requireOpenCode(type));
+        }
+    }
 }

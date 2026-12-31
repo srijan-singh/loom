@@ -40,12 +40,14 @@ Future<({String agentId, AgentPlacement placement})?> addAgentDialog(
   required List<AgentDefinition> agents,
   required String? selectedLabel,
   required bool canBranch,
+  bool isSupervisor = false,
 }) => showDialog<({String agentId, AgentPlacement placement})>(
   context: context,
   builder: (_) => _AddAgentDialog(
     agents: agents,
     selectedLabel: selectedLabel,
     canBranch: canBranch,
+    isSupervisor: isSupervisor,
   ),
 );
 
@@ -206,11 +208,13 @@ class _AddAgentDialog extends StatefulWidget {
   final List<AgentDefinition> agents;
   final String? selectedLabel;
   final bool canBranch;
+  final bool isSupervisor;
 
   const _AddAgentDialog({
     required this.agents,
     required this.selectedLabel,
     required this.canBranch,
+    required this.isSupervisor,
   });
 
   @override
@@ -238,7 +242,13 @@ class _AddAgentDialogState extends State<_AddAgentDialog> {
               onChanged: (id) => setState(() => _agentId = id ?? _agentId),
             ),
             const SizedBox(height: 12),
-            if (selected == null)
+            if (widget.isSupervisor)
+              Text(
+                'It will be added as a worker that the supervisor can '
+                'dispatch to.',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else if (selected == null)
               Text(
                 'It will be added before End. Select a node first to place it '
                 'after that node.',

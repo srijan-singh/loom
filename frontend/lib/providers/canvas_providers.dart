@@ -403,13 +403,16 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     value = value.copyWith(activeNodeId: () => nodeId);
   }
 
+  /// Whether a run is starting, executing, or awaiting confirmation;
+  /// workflow-mutating actions must stay disabled while this is true.
+  bool get isWorkflowBusy =>
+      value.isRunning || value.isStarting || _unconfirmedSessionId != null;
+
   /// Ignored while a run is starting, executing or unconfirmed: its workflow
   /// stays shown and this returns false. Output of an earlier run is not
   /// carried over to the new one.
   bool setWorkflow(WorkflowDefinition workflow) {
-    if (value.isRunning ||
-        value.isStarting ||
-        _unconfirmedSessionId != null) {
+    if (isWorkflowBusy) {
       return false;
     }
     value = value.copyWith(
@@ -426,9 +429,7 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
 
   /// Shows no workflow. Ignored under the same conditions as [setWorkflow].
   bool clearWorkflow() {
-    if (value.isRunning ||
-        value.isStarting ||
-        _unconfirmedSessionId != null) {
+    if (isWorkflowBusy) {
       return false;
     }
     value = value.copyWith(

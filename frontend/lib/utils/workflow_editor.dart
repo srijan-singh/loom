@@ -143,14 +143,9 @@ WorkflowGraph addAgent(
       ],
       edges: [
         for (final e in wf.edges)
-          if (e.fromNodeId == after.id)
-            _edge(
-              id,
-              e.toNodeId,
-              e.condition == EdgeCondition.always
-                  ? EdgeCondition.onSuccess
-                  : e.condition,
-            )
+          if (e.fromNodeId == after.id &&
+              e.condition != EdgeCondition.onFailure)
+            _edge(id, e.toNodeId, e.condition)
           else
             e,
         _edge(
@@ -196,12 +191,18 @@ WorkflowGraph removeAgent(WorkflowDefinition wf, String nodeId) {
     // branch beside the removed node keeps the others connected.
     final into = wf.edges.where((e) => e.toNodeId == nodeId).toList();
     final out = wf.edges.where((e) => e.fromNodeId == nodeId).toList();
-    bool stranded(String from) => !edges.any((e) => e.fromNodeId == from);
+    bool stranded(WorkflowEdge i) => i.condition == EdgeCondition.onFailure
+        ? !edges.any((e) => e.fromNodeId == i.fromNodeId)
+        : !edges.any(
+            (e) =>
+                e.fromNodeId == i.fromNodeId &&
+                e.condition != EdgeCondition.onFailure,
+          );
     bool unreached(String to) => !edges.any((e) => e.toNodeId == to);
     final joins = [
       for (final i in into)
         for (final o in out)
-          if (stranded(i.fromNodeId) || unreached(o.toNodeId))
+          if (stranded(i) || unreached(o.toNodeId))
             _edge(i.fromNodeId, o.toNodeId, i.condition),
     ];
     for (final joined in joins) {
@@ -221,9 +222,14 @@ WorkflowGraph removeAgent(WorkflowDefinition wf, String nodeId) {
   return (nodes: nodes, edges: edges);
 }
 
+EdgeCondition _normalizeCondition(EdgeCondition c) =>
+    c == EdgeCondition.onFailure || c == EdgeCondition.always
+        ? c
+        : EdgeCondition.onSuccess;
+
 /// When [nodeId] runs, from the condition on its incoming edges. Null if
-/// that is not editable: in a supervisor workflow, or when the node follows
-/// Start, which never fails.
+/// that is not editable: in a supervisor workflow, when the node follows
+/// Start, which never fails, or when incoming edges have mixed conditions.
 EdgeCondition? runCondition(WorkflowDefinition wf, String nodeId) {
   if (_isSupervisor(wf)) return null;
   final into = wf.edges.where((e) => e.toNodeId == nodeId).toList();
@@ -233,10 +239,11 @@ EdgeCondition? runCondition(WorkflowDefinition wf, String nodeId) {
   if (into.isEmpty || into.any((e) => starts.contains(e.fromNodeId))) {
     return null;
   }
-  final c = into.first.condition;
-  return c == EdgeCondition.onFailure || c == EdgeCondition.always
-      ? c
-      : EdgeCondition.onSuccess;
+  final first = _normalizeCondition(into.first.condition);
+  if (into.any((e) => _normalizeCondition(e.condition) != first)) {
+    return null;
+  }
+  return first;
 }
 
 /// Renames a node, changes the agent it runs and, if [runWhen] is given,

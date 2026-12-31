@@ -202,4 +202,218 @@ void main() {
     expect(graphProblem(wf, removeAgent(wf, 'agent-1')), isNotNull);
     expect(graphProblem(wf, addAgent(wf, 'a2')), isNull);
   });
+
+  test('addAgent after node keeps onFailure edges and preserves always', () {
+    final wf = WorkflowDefinition(
+      id: 'wf',
+      name: 'c',
+      type: 'CHAIN',
+      nodes: const [
+        WorkflowNode(id: 'start', label: 'Start', nodeType: NodeType.start),
+        WorkflowNode(
+          id: 'agent-1',
+          label: 'A1',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a1',
+          positionX: 1,
+        ),
+        WorkflowNode(
+          id: 'fallback',
+          label: 'Fallback',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a2',
+          positionX: 1,
+          positionY: 1,
+        ),
+        WorkflowNode(
+          id: 'end',
+          label: 'End',
+          nodeType: NodeType.end,
+          positionX: 2,
+        ),
+      ],
+      edges: const [
+        WorkflowEdge(
+          id: 'start->agent-1',
+          fromNodeId: 'start',
+          toNodeId: 'agent-1',
+          condition: EdgeCondition.always,
+        ),
+        WorkflowEdge(
+          id: 'agent-1->end',
+          fromNodeId: 'agent-1',
+          toNodeId: 'end',
+          condition: EdgeCondition.onSuccess,
+        ),
+        WorkflowEdge(
+          id: 'agent-1->fallback',
+          fromNodeId: 'agent-1',
+          toNodeId: 'fallback',
+          condition: EdgeCondition.onFailure,
+        ),
+        WorkflowEdge(
+          id: 'fallback->end',
+          fromNodeId: 'fallback',
+          toNodeId: 'end',
+          condition: EdgeCondition.onSuccess,
+        ),
+      ],
+    );
+
+    final afterStart = addAgent(wf, 'a3', afterNodeId: 'start');
+    expect(
+      afterStart.edges
+          .firstWhere((e) => e.fromNodeId == 'agent-2' && e.toNodeId == 'agent-1')
+          .condition,
+      EdgeCondition.always,
+    );
+
+    final afterWorker = addAgent(wf, 'a3', afterNodeId: 'agent-1');
+    expect(
+      afterWorker.edges.any(
+        (e) =>
+            e.fromNodeId == 'agent-1' &&
+            e.toNodeId == 'fallback' &&
+            e.condition == EdgeCondition.onFailure,
+      ),
+      isTrue,
+    );
+    expect(
+      afterWorker.edges.any(
+        (e) => e.fromNodeId == 'agent-2' && e.toNodeId == 'end',
+      ),
+      isTrue,
+    );
+  });
+
+  test('removeAgent preserves success route when only failure route remains', () {
+    final wf = WorkflowDefinition(
+      id: 'wf',
+      name: 'c',
+      type: 'CHAIN',
+      nodes: const [
+        WorkflowNode(id: 'start', label: 'Start', nodeType: NodeType.start),
+        WorkflowNode(
+          id: 'agent-1',
+          label: 'A1',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a1',
+          positionX: 1,
+        ),
+        WorkflowNode(
+          id: 'agent-2',
+          label: 'A2',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a2',
+          positionX: 2,
+        ),
+        WorkflowNode(
+          id: 'fallback',
+          label: 'Fallback',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a3',
+          positionX: 2,
+          positionY: 1,
+        ),
+        WorkflowNode(
+          id: 'end',
+          label: 'End',
+          nodeType: NodeType.end,
+          positionX: 3,
+        ),
+      ],
+      edges: const [
+        WorkflowEdge(
+          id: 'start->agent-1',
+          fromNodeId: 'start',
+          toNodeId: 'agent-1',
+          condition: EdgeCondition.always,
+        ),
+        WorkflowEdge(
+          id: 'agent-1->agent-2',
+          fromNodeId: 'agent-1',
+          toNodeId: 'agent-2',
+          condition: EdgeCondition.onSuccess,
+        ),
+        WorkflowEdge(
+          id: 'agent-1->fallback',
+          fromNodeId: 'agent-1',
+          toNodeId: 'fallback',
+          condition: EdgeCondition.onFailure,
+        ),
+        WorkflowEdge(
+          id: 'agent-2->end',
+          fromNodeId: 'agent-2',
+          toNodeId: 'end',
+          condition: EdgeCondition.onSuccess,
+        ),
+        WorkflowEdge(
+          id: 'fallback->end',
+          fromNodeId: 'fallback',
+          toNodeId: 'end',
+          condition: EdgeCondition.onSuccess,
+        ),
+      ],
+    );
+
+    final g = removeAgent(wf, 'agent-2');
+    expect(
+      g.edges.any(
+        (e) =>
+            e.fromNodeId == 'agent-1' &&
+            e.toNodeId == 'end' &&
+            e.condition == EdgeCondition.onSuccess,
+      ),
+      isTrue,
+    );
+    expect(graphProblem(wf, g), isNull);
+  });
+
+  test('runCondition returns null for mixed incoming conditions', () {
+    final wf = WorkflowDefinition(
+      id: 'wf',
+      name: 'c',
+      type: 'CHAIN',
+      nodes: const [
+        WorkflowNode(id: 'start', label: 'Start', nodeType: NodeType.start),
+        WorkflowNode(
+          id: 'agent-1',
+          label: 'A1',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a1',
+          positionX: 1,
+        ),
+        WorkflowNode(
+          id: 'agent-2',
+          label: 'A2',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'a2',
+          positionX: 1,
+          positionY: 1,
+        ),
+        WorkflowNode(
+          id: 'end',
+          label: 'End',
+          nodeType: NodeType.end,
+          positionX: 2,
+        ),
+      ],
+      edges: const [
+        WorkflowEdge(
+          id: 'agent-1->end',
+          fromNodeId: 'agent-1',
+          toNodeId: 'end',
+          condition: EdgeCondition.onSuccess,
+        ),
+        WorkflowEdge(
+          id: 'agent-2->end',
+          fromNodeId: 'agent-2',
+          toNodeId: 'end',
+          condition: EdgeCondition.onFailure,
+        ),
+      ],
+    );
+
+    expect(runCondition(wf, 'end'), isNull);
+  });
 }

@@ -56,6 +56,16 @@ class _FakeApi extends ApiClient {
   @override
   Future<dynamic> post(String path, {dynamic data}) async {
     postCalls[path] = data;
+    if (path == '/workflows') {
+      final body = data as Map<String, dynamic>;
+      return <String, dynamic>{
+        'id': 'wf-created',
+        'name': body['name'],
+        'type': body['type'],
+        'nodes': body['nodes'],
+        'edges': body['edges'],
+      };
+    }
     if (path == '/sessions') {
       sessionCreations++;
       return {'id': 'sess-123'};
@@ -807,6 +817,11 @@ void main() {
     expect(sent['type'], 'CHAIN');
     expect((sent['nodes'] as List).length, 3);
     expect((sent['edges'] as List).length, 2);
+    expect(
+      api.postCalls.containsKey('/workspaces/ws-test/workflows/wf-created'),
+      isTrue,
+    );
+    expect(find.text('Research Pipeline (copy)'), findsOneWidget);
   });
 
   testWidgets('New Workflow asks for the type and creates a supervisor',
@@ -824,6 +839,12 @@ void main() {
     final sent = api.postCalls['/workflows'] as Map<String, dynamic>;
     expect(sent['type'], 'SUPERVISOR');
     expect((sent['nodes'] as List).length, 2);
+    expect(
+      api.postCalls.containsKey('/workspaces/ws-test/workflows/wf-created'),
+      isTrue,
+    );
+    expect(find.text('New Supervisor Workflow'), findsOneWidget);
+    expect(find.text('Supervisor'), findsOneWidget);
   });
 
   testWidgets('Toolbar selector switches between linked workflows',

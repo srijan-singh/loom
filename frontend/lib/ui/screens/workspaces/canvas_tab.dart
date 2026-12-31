@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -41,6 +43,8 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
 
   /// Graphs to return to with Undo, latest last, per workflow id.
   final Map<String, List<WorkflowGraph>> _undo = {};
+
+  bool _isMutating = false;
 
   @override
   void initState() {
@@ -151,7 +155,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
   }
 
   bool _isBusy(CanvasNotifier notifier) =>
-      notifier.value.isRunning || notifier.value.isStarting;
+      notifier.isWorkflowBusy || _isMutating;
 
   /// Saves [body] (fields of the workflow to change) and shows the result.
   /// Returns whether it was saved.
@@ -161,20 +165,28 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     Map<String, dynamic> body,
     String failure,
   ) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    if (_isBusy(notifier)) return false;
+    setState(() => _isMutating = true);
     try {
       final res = await ref
           .read(apiClientProvider)
           .put('/workflows/${workflow.id}', data: body);
+      final updated = WorkflowDefinition.fromJson(res as Map<String, dynamic>);
       ref.invalidate(workspaceWorkflowsProvider(workspaceId));
-      ref
-          .read(canvasNotifierProvider(workspaceId))
-          .setWorkflow(
-            WorkflowDefinition.fromJson(res as Map<String, dynamic>),
-          );
+      if (notifier.value.activeWorkflow?.id == workflow.id) {
+        if (!notifier.setWorkflow(updated)) {
+          if (mounted) _showMessage('$failure: a run is in progress');
+          return false;
+        }
+      }
       return true;
     } catch (e) {
       if (mounted) _showMessage('$failure: $e');
       return false;
+    } finally {
+      _isMutating = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -252,6 +264,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
           selected != null &&
           state.activeWorkflow != null &&
           canBranchFrom(state.activeWorkflow!, selected.id),
+      isSupervisor: state.activeWorkflow?.type == 'SUPERVISOR',
     );
     final workflow = notifier.value.activeWorkflow;
     if (chosen == null || workflow == null || !mounted || _isBusy(notifier)) {
@@ -348,7 +361,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
   Future<void> _handleDeleteWorkflow(String workspaceId) async {
     final notifier = ref.read(canvasNotifierProvider(workspaceId));
     final workflow = notifier.value.activeWorkflow;
-    if (workflow == null) return;
+    if (workflow == null || _isBusy(notifier)) return;
     final confirmed = await ConfirmDialog.show(
       context,
       title: 'Delete ${workflow.name}?',
@@ -357,20 +370,38 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
       isDestructive: true,
     );
     if (!confirmed || !mounted || _isBusy(notifier)) return;
+    setState(() => _isMutating = true);
     try {
       await ref.read(apiClientProvider).delete('/workflows/${workflow.id}');
-      _undo.remove(workflow.id);
-      final remaining = (await ref.refresh(
-        workspaceWorkflowsProvider(workspaceId).future,
-      )).where((w) => w.id != workflow.id);
-      if (remaining.isEmpty) {
-        notifier.clearWorkflow();
-      } else {
-        notifier.setWorkflow(remaining.first);
-      }
-      ref.invalidate(workspaceSessionsProvider(workspaceId));
     } catch (e) {
       if (mounted) _showMessage('Could not delete the workflow: $e');
+      _isMutating = false;
+      if (mounted) setState(() {});
+      return;
+    }
+    try {
+      _undo.remove(workflow.id);
+      if (notifier.value.activeWorkflow?.id == workflow.id) {
+        notifier.clearWorkflow();
+      }
+      ref.invalidate(workspaceSessionsProvider(workspaceId));
+      try {
+        final remaining = (await ref.refresh(
+          workspaceWorkflowsProvider(workspaceId).future,
+        )).where((w) => w.id != workflow.id);
+        if (remaining.isEmpty) {
+          notifier.clearWorkflow();
+        } else {
+          notifier.setWorkflow(remaining.first);
+        }
+      } catch (e) {
+        if (mounted) {
+          _showMessage('Workflow deleted, but could not refresh list: $e');
+        }
+      }
+    } finally {
+      _isMutating = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -399,59 +430,77 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     String workspaceId, {
     WorkflowDefinition? copyOf,
   }) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    if (_isBusy(notifier)) return;
     final client = ref.read(apiClientProvider);
-    var pending = _unlinked;
+    var pending = copyOf == null ? _unlinked : null;
     if (pending != null && pending.workspaceId != workspaceId) pending = null;
 
+    Map<String, dynamic>? body;
+    if (pending == null) {
+      if (copyOf != null) {
+        body = {
+          'name': '${copyOf.name} (copy)',
+          'type': copyOf.type,
+          ..._graphBody((nodes: copyOf.nodes, edges: copyOf.edges)),
+        };
+      } else {
+        final type = await _pickType();
+        if (type == null || !mounted || _isBusy(notifier)) return;
+        final agent = await _pickAgent();
+        if (agent == null || !mounted || _isBusy(notifier)) return;
+        final graph = type == 'SUPERVISOR'
+            ? newSupervisorGraph(agent.id)
+            : newChainGraph(agent.id);
+        body = {
+          'name': type == 'SUPERVISOR'
+              ? 'New Supervisor Workflow'
+              : 'New Chain Workflow',
+          'type': type,
+          ..._graphBody(graph),
+        };
+      }
+    }
+
+    setState(() => _isMutating = true);
     var step = 'Creating the workflow';
+    var createdUnlinked = false;
     try {
       if (pending == null) {
-        final Map<String, dynamic> body;
-        if (copyOf != null) {
-          body = {
-            'name': '${copyOf.name} (copy)',
-            'type': copyOf.type,
-            ..._graphBody((nodes: copyOf.nodes, edges: copyOf.edges)),
-          };
-        } else {
-          final type = await _pickType();
-          if (type == null || !mounted) return;
-          final agent = await _pickAgent();
-          if (agent == null || !mounted) return;
-          final graph = type == 'SUPERVISOR'
-              ? newSupervisorGraph(agent.id)
-              : newChainGraph(agent.id);
-          body = {
-            'name': type == 'SUPERVISOR'
-                ? 'New Supervisor Workflow'
-                : 'New Chain Workflow',
-            'type': type,
-            ..._graphBody(graph),
-          };
-        }
         final res = await client.post('/workflows', data: body);
         pending = (
           workspaceId: workspaceId,
           workflow: WorkflowDefinition.fromJson(res as Map<String, dynamic>),
         );
-        _unlinked = pending;
+        if (copyOf == null) {
+          _unlinked = pending;
+          createdUnlinked = true;
+        }
+      } else {
+        createdUnlinked = true;
       }
       step = 'Linking the workflow to this workspace';
       await client.post(
         '/workspaces/$workspaceId/workflows/${pending.workflow.id}',
       );
-      _unlinked = null;
+      if (copyOf == null) {
+        _unlinked = null;
+        createdUnlinked = false;
+      }
       ref.invalidate(workspaceWorkflowsProvider(workspaceId));
       // Ignored by the notifier if a run began while this was pending.
-      ref.read(canvasNotifierProvider(workspaceId)).setWorkflow(pending.workflow);
+      notifier.setWorkflow(pending.workflow);
     } catch (e) {
       if (!mounted) return;
       _showMessage(
-        _unlinked == null
+        !createdUnlinked
             ? '$step failed: $e'
             : '$step failed: $e. The workflow was created; press New '
                 'Workflow to retry linking it.',
       );
+    } finally {
+      _isMutating = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -481,7 +530,9 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
       builder: (context, _) {
         final canvasState = canvasNotifier.value;
         final activeWorkflow = canvasState.activeWorkflow;
-        final busy = canvasState.isRunning || canvasState.isStarting;
+        final busy = _isBusy(canvasNotifier);
+        final runBusy =
+            canvasState.isRunning || canvasState.isStarting || _isMutating;
         // A worker without an agent cannot run.
         final unassigned = activeWorkflow?.nodes.any((n) =>
                 n.nodeType == NodeType.worker &&
@@ -519,7 +570,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
               onLoadTemplate: () =>
                   context.go('${Routes.workspaces}/$workspaceId/templates'),
               isRunning: canvasState.isRunning,
-              canRun: activeWorkflow != null && !busy && !unassigned,
+              canRun: activeWorkflow != null && !runBusy && !unassigned,
               canChangeWorkflow: !busy,
             ),
 
@@ -697,9 +748,33 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                             child: AnimatedBuilder(
                               animation: _animController,
                               builder: (context, _) {
+                                var maxRight = 0.0;
+                                var maxBottom = 0.0;
+                                for (final node in activeWorkflow.nodes) {
+                                  final right =
+                                      WorkflowGraphPainter.getPixelX(
+                                        node.positionX,
+                                      ) +
+                                      WorkflowGraphPainter.nodeWidth;
+                                  final bottom =
+                                      WorkflowGraphPainter.getPixelY(
+                                        node.positionY,
+                                      ) +
+                                      WorkflowGraphPainter.nodeHeight;
+                                  if (right > maxRight) maxRight = right;
+                                  if (bottom > maxBottom) maxBottom = bottom;
+                                }
+                                final canvasWidth = math.max(
+                                  1400.0,
+                                  maxRight + 60.0,
+                                );
+                                final canvasHeight = math.max(
+                                  900.0,
+                                  maxBottom + 80.0,
+                                );
                                 return SizedBox(
-                                  width: 1400,
-                                  height: 900,
+                                  width: canvasWidth,
+                                  height: canvasHeight,
                                   child: Stack(
                                     children: [
                                       // CustomPainter for edges

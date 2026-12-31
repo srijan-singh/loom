@@ -10,6 +10,7 @@ class CanvasToolbar extends StatelessWidget {
   final VoidCallback onRun;
   final VoidCallback onStop;
   final VoidCallback onNewWorkflow;
+  final VoidCallback? onLoadTemplate;
   final bool isRunning;
   final bool canRun;
 
@@ -23,6 +24,7 @@ class CanvasToolbar extends StatelessWidget {
     required this.onRun,
     required this.onStop,
     required this.onNewWorkflow,
+    this.onLoadTemplate,
     this.isRunning = false,
     this.canRun = true,
     this.canChangeWorkflow = true,
@@ -83,7 +85,17 @@ class CanvasToolbar extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           const Spacer(),
-          // Actions: New Workflow, Run / Stop
+          // Actions: Load Template, New Workflow, Run / Stop
+          if (onLoadTemplate != null) ...[
+            LoomButton(
+              label: 'Load Template',
+              compact: true,
+              variant: LoomButtonVariant.secondary,
+              icon: const Icon(Icons.view_quilt_outlined, size: 14),
+              onPressed: canChangeWorkflow ? onLoadTemplate : null,
+            ),
+            const SizedBox(width: 6),
+          ],
           LoomButton(
             label: 'New Workflow',
             compact: true,

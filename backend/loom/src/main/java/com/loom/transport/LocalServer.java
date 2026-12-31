@@ -21,6 +21,7 @@ import io.javalin.http.UnauthorizedResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import com.loom.engine.WorkflowEngine;
+import com.loom.engine.agent.AgentBackend;
 import com.loom.engine.agent.AgentConnection;
 import com.loom.engine.agent.PermissionStore;
 import com.loom.engine.graph.GraphResolver;
@@ -68,6 +69,7 @@ public class LocalServer {
     private final WorkspaceKnowledgeRepository knowledgeRepository;
     private final GraphResolver graphResolver;
     private AgentConnection agentConnection;
+    private AgentBackend agentBackend;
     private Javalin app;
 
     public LocalServer(
@@ -102,8 +104,21 @@ public class LocalServer {
         return this;
     }
 
+    /**
+     * Overrides the backend used by {@code GET /agent/capabilities}. Optional; call before {@link
+     * #start}.
+     */
+    public LocalServer withAgentBackend(AgentBackend backend) {
+        this.agentBackend = backend;
+        return this;
+    }
+
     public void start(int port) {
-        AgentRoutes agentRoutes = new AgentRoutes(agentRepository);
+        AgentBackend effectiveBackend =
+                agentBackend != null
+                        ? agentBackend
+                        : agentConnection == null ? null : agentConnection.backend();
+        AgentRoutes agentRoutes = new AgentRoutes(agentRepository, effectiveBackend);
         WorkflowRoutes workflowRoutes = new WorkflowRoutes(workflowRepository, graphResolver);
         // Permission decisions must resolve the same store the agent backend blocks on. A
         // connection that failed before its backend was built has no store.

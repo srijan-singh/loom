@@ -9,6 +9,7 @@ import 'package:loom_ui/ui/screens/onboarding/agent_test_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/welcome_screen.dart';
 import 'package:loom_ui/ui/screens/settings_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces/knowledge_detail_screen.dart';
+import 'package:loom_ui/ui/screens/workspaces/template_selection_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces/workspace_detail_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces_screen.dart';
 
@@ -107,6 +108,13 @@ final routerProvider = Provider<GoRouter>((ref) {
                 'knowledge' => 2,
                 _ => 0,
               },
+            ),
+          ),
+          GoRoute(
+            path: '${Routes.workspaces}/:id/templates',
+            name: 'workspace-templates',
+            builder: (_, state) => TemplateSelectionScreen(
+              workspaceId: state.pathParameters['id']!,
             ),
           ),
           GoRoute(

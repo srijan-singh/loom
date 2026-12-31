@@ -322,3 +322,23 @@ A template declares capabilities (for example `GITHUB`, `FIGMA`) and conditional
 - Built-in templates are JSON files in `resources/templates/`; adding one also means adding its id to `TemplateLoader`. There is no custom template upload.
 - Applying a template twice creates two sets of agent definitions.
 - Search of workspace knowledge is a case-insensitive substring match (SQLite `LIKE`, ASCII case folding only).
+
+---
+
+## D-015 — Live agent capability discovery (`GET /agent/capabilities`)
+
+**Status:** Accepted
+**Supersedes:** the "client-supplied, no discovery" part of D-014
+**Amends:** D-010 (the "templates cannot match on tools or skills" consequence)
+**Related:** D-009, D-011
+
+**Context**
+D-014 assumed Loom could never see what the coding agent has connected, so the user had to manually declare capabilities when applying a template. Asking the connected agent live lets the template screen show real compatibility without Loom storing or managing MCP servers, tools, or skills.
+
+**Decision**
+`AgentBackend` exposes `capabilities()` (served on `GET /agent/capabilities`), returning `{agent, source, mcpServers, commands}` where `source` is `cli`, `acp`, or `unknown`. Capabilities are live and never persisted: `AcpAgentBackend` caches results in memory for 12 seconds with request de-duplication, and captures ACP `AvailableCommandsUpdate` notifications. In v1, live capability discovery is tested **only with OpenCode** (via `opencode mcp list` and ACP commands). Claude Code and Codex are not verified, so for them `GET /agent/capabilities` returns `source: "unknown"` with empty lists, and the template screen shows `unknown` for every requirement rather than guessing. Client-side matching in Flutter compares `requiredCapabilities` against the live server and command names.
+
+**Consequences**
+- Loom still does not store, model, or configure MCP servers, tools, or skills.
+- Applying a template still creates a new workflow and never overwrites an existing one.
+- Supporting Claude Code or Codex capability discovery later only requires implementing their CLI/ACP probes inside `AgentCapabilityProbe`.

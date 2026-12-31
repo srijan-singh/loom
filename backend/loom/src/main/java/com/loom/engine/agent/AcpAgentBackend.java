@@ -36,6 +36,7 @@ import com.agentclientprotocol.sdk.client.transport.AgentParameters;
 import com.agentclientprotocol.sdk.client.transport.StdioAcpClientTransport;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.AcpSchema.AgentMessageChunk;
+import com.agentclientprotocol.sdk.spec.AcpSchema.AvailableCommandsUpdate;
 import com.agentclientprotocol.sdk.spec.AcpSchema.CancelNotification;
 import com.agentclientprotocol.sdk.spec.AcpSchema.NewSessionRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionCancelled;
@@ -67,6 +68,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
  * {@code AgentExecution.backendSessionId}).
  */
 @Slf4j
+@SuppressWarnings("checkstyle:ClassDataAbstractionCoupling")
 public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
     /**
@@ -82,6 +84,7 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     private final PermissionStore permissionStore;
     private final Duration promptTimeout;
     private final Duration permissionTimeout;
+    private final AgentCapabilityProbe capabilityProbe;
 
     private final ConcurrentHashMap<String, AgentEventSubscriber> subscribers =
             new ConcurrentHashMap<>();
@@ -108,10 +111,20 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             PermissionStore permissionStore,
             Duration promptTimeout,
             Duration permissionTimeout) {
+        this(launch, permissionStore, promptTimeout, permissionTimeout, "unknown");
+    }
+
+    public AcpAgentBackend(
+            AgentParameters launch,
+            PermissionStore permissionStore,
+            Duration promptTimeout,
+            Duration permissionTimeout,
+            String agentType) {
         this.launch = launch;
         this.permissionStore = permissionStore;
         this.promptTimeout = promptTimeout;
         this.permissionTimeout = permissionTimeout;
+        this.capabilityProbe = new AgentCapabilityProbe(agentType, launch.getCommand());
     }
 
     /**
@@ -126,7 +139,8 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                 launchParameters(agentType, agentPath),
                 new PermissionStore(),
                 DEFAULT_PROMPT_TIMEOUT,
-                DEFAULT_PERMISSION_TIMEOUT);
+                DEFAULT_PERMISSION_TIMEOUT,
+                agentType);
     }
 
     static AgentParameters launchParameters(String agentType, String agentPath) {
@@ -310,6 +324,11 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         worktrees.put(sessionId, worktreePath == null ? "" : worktreePath);
     }
 
+    @Override
+    public AgentCapabilities capabilities() {
+        return capabilityProbe.discover();
+    }
+
     /** Stops the agent. Terminal: a closed backend never starts a new agent process. */
     @Override
     public synchronized void close() {
@@ -324,12 +343,16 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     // ── ACP → AgentBackendEvent ──────────────────────────────────────────────
 
     private void onSessionUpdate(SessionNotification notification) {
+        Object update = notification.update();
+        if (update instanceof AvailableCommandsUpdate commandsUpdate) {
+            capabilityProbe.recordCommands(commandsUpdate);
+            return;
+        }
         String sessionId = notification.sessionId();
         AgentEventSubscriber subscriber = subscribers.get(sessionId);
         if (subscriber == null) {
             return;
         }
-        Object update = notification.update();
         if (update instanceof AgentMessageChunk chunk) {
             if (chunk.content() instanceof TextContent text) {
                 subscriber.onEvent(AgentBackendEvent.token(text.text()));

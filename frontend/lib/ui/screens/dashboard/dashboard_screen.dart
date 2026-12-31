@@ -141,9 +141,7 @@ class DashboardScreen extends ConsumerWidget {
                   ? EmptyState(
                       icon: Icons.history_rounded,
                       headline: 'Run your first workflow',
-                      body: 'Sessions appear here once a workflow runs. A template is the fastest way to start.',
-                      actionLabel: 'Use a template',
-                      onAction: () => context.go(Routes.templates),
+                      body: 'Sessions appear here once a workflow runs.',
                       colors: colors,
                     )
                   : Column(
@@ -169,12 +167,6 @@ class DashboardScreen extends ConsumerWidget {
                 LoomButton(
                   label: '+ New workspace',
                   onPressed: () => context.go(Routes.workspacesNew),
-                ),
-                const SizedBox(width: 8),
-                LoomButton(
-                  label: 'Use a template',
-                  variant: LoomButtonVariant.secondary,
-                  onPressed: () => context.go(Routes.templates),
                 ),
               ],
             ),

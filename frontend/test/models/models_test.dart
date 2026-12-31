@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:loom_ui/models/agent_capabilities.dart';
+import 'package:loom_ui/models/workflow_template.dart';
+
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/models/session.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
@@ -186,6 +189,55 @@ void main() {
       final copied = wf.copyWith(name: 'Updated Name');
       expect(copied.name, 'Updated Name');
       expect(copied.nodes.length, 2);
+    });
+
+    test('AgentCapabilities fromJson handles live engine JSON and nulls', () {
+      final live = AgentCapabilities.fromJson({
+        'agent': 'opencode',
+        'source': 'cli',
+        'mcpServers': [
+          {'name': 'github', 'status': 'connected'},
+        ],
+        'commands': [
+          {'name': 'review', 'description': null},
+        ],
+      });
+      expect(live.agent, 'opencode');
+      expect(live.source, CapabilitySource.cli);
+      expect(live.isUnknown, isFalse);
+      expect(live.mcpServers.single.name, 'github');
+      expect(live.commands.single.description, isNull);
+      expect(live.checkRequirement('GITHUB|JIRA'), RequirementStatus.met);
+      expect(live.checkRequirement('FIGMA|CANVA'), RequirementStatus.missing);
+      expect(live.checkRequirement('REVIEW'), RequirementStatus.met);
+
+      final unknown = AgentCapabilities.fromJson({
+        'agent': null,
+        'source': 'unknown',
+        'mcpServers': null,
+        'commands': null,
+      });
+      expect(unknown.agent, 'unknown');
+      expect(unknown.isUnknown, isTrue);
+      expect(unknown.mcpServers, isEmpty);
+      expect(unknown.commands, isEmpty);
+      expect(unknown.checkRequirement('GITHUB|JIRA'), RequirementStatus.unknown);
+    });
+
+    test('WorkflowTemplate fromJson handles real engine JSON and nulls', () {
+      final t = WorkflowTemplate.fromJson({
+        'id': 'ux-designer',
+        'name': 'UX Designer',
+        'description': null,
+        'icon': null,
+        'requiredCapabilities': ['GITHUB|JIRA', 'FIGMA|CANVA'],
+        'workflowType': null,
+      });
+      expect(t.id, 'ux-designer');
+      expect(t.name, 'UX Designer');
+      expect(t.description, '');
+      expect(t.requiredCapabilities, ['GITHUB|JIRA', 'FIGMA|CANVA']);
+      expect(t.workflowType, 'CHAIN');
     });
   });
 }

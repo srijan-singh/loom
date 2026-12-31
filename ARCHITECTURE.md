@@ -367,7 +367,7 @@ data                (event-specific payload)
 
 ## 9. Template Engine
 
-Templates are JSON files in `resources/templates/` (`ux-designer.json`, `developer.json`). `TemplateEngine.assemble(templateId, userContext)` evaluates each conditional node against the user's context and returns an unsaved `WorkflowDefinition` in the same format as a user-built workflow. The `UserContext` (`{"capabilities": ["GITHUB", "FIGMA"]}`) is sent by the client: Loom cannot see what the coding agent has connected (D-010, D-014).
+Templates are JSON files in `resources/templates/` (`ux-designer.json`, `developer.json`). `TemplateEngine.assemble(templateId, userContext)` evaluates each conditional node against the user's context and returns an unsaved `WorkflowDefinition` in the same format as a user-built workflow. The client populates `UserContext` (`{"capabilities": ["GITHUB", "FIGMA"]}`) from `GET /agent/capabilities`, which queries the connected coding agent live and never persists the result (D-015; v1 capability discovery is tested **only with OpenCode**, while Claude Code and Codex return `source: "unknown"`).
 
 ### Assembly Steps
 
@@ -392,7 +392,7 @@ Templates are JSON files in `resources/templates/` (`ux-designer.json`, `develop
 
 ### Routes
 
-`GET /templates`, `GET /templates/{id}`, `POST /templates/{id}/assemble` (body: `UserContext`), `POST /templates/{id}/apply` (body: `{workspaceId, userContext}`, 201).
+`GET /agent/capabilities`, `GET /templates`, `GET /templates/{id}`, `POST /templates/{id}/assemble` (body: `UserContext`), `POST /templates/{id}/apply` (body: `{workspaceId, userContext}`, 201).
 
 ### Example: UX Designer Template
 

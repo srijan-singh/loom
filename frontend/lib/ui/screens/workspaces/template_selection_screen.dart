@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/agent_capabilities.dart';
 import 'package:loom_ui/models/workflow_template.dart';
 import 'package:loom_ui/providers/canvas_providers.dart';
+import 'package:loom_ui/providers/library_providers.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/confirm_dialog.dart';
@@ -83,12 +84,13 @@ class _TemplateSelectionScreenState
   Future<void> _useTemplate(WorkflowTemplate template) async {
     if (_applyingTemplateId != null) return;
     final caps = _capabilities ?? const AgentCapabilities();
-    final hasMissing = template.requiredCapabilities.any(
-      (req) => caps.checkRequirement(req) == RequirementStatus.missing,
+    final hasUnmet = template.requiredCapabilities.any(
+      (req) => caps.checkRequirement(req) != RequirementStatus.met,
     );
 
-    final message = hasMissing
+    final message = hasUnmet
         ? 'Some steps will be left out. Continue?\n\n'
+              'Missing or unconfirmed capabilities will be omitted. '
               'This adds a new workflow to this workspace.'
         : 'This adds a new workflow to this workspace.';
 
@@ -100,21 +102,22 @@ class _TemplateSelectionScreenState
     );
     if (!confirmed || !mounted) return;
 
+    final container = ProviderScope.containerOf(context, listen: false);
+    final workspaceId = widget.workspaceId;
     setState(() => _applyingTemplateId = template.id);
     try {
       final workflow = await ref
           .read(apiClientProvider)
           .applyTemplate(
             template.id,
-            widget.workspaceId,
+            workspaceId,
             capabilities: caps.capabilityNames,
           );
+      container.invalidate(workspaceWorkflowsProvider(workspaceId));
+      container.invalidate(agentsProvider);
       if (!mounted) return;
-      ref.invalidate(workspaceWorkflowsProvider(widget.workspaceId));
-      ref
-          .read(canvasNotifierProvider(widget.workspaceId))
-          .setWorkflow(workflow);
-      context.go('${Routes.workspaces}/${widget.workspaceId}');
+      ref.read(canvasNotifierProvider(workspaceId)).setWorkflow(workflow);
+      context.go('${Routes.workspaces}/$workspaceId');
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(

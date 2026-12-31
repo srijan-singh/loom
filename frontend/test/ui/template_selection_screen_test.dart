@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/agent_capabilities.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
+import 'package:loom_ui/models/workflow_event.dart';
 import 'package:loom_ui/models/workflow_template.dart';
 import 'package:loom_ui/providers/canvas_providers.dart';
 import 'package:loom_ui/providers/permission_providers.dart';
@@ -17,8 +18,11 @@ import 'package:loom_ui/ui/screens/workspaces/template_selection_screen.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 class _FakeSse extends SseService {
-  final controller = StreamController<dynamic>.broadcast();
+  final controller = StreamController<WorkflowEvent>.broadcast();
   _FakeSse() : super(EngineProcessService());
+
+  @override
+  Stream<WorkflowEvent> get events => controller.stream;
 
   @override
   void dispose() => controller.close();
@@ -52,6 +56,9 @@ class _FakeApi extends ApiClient {
   Completer<WorkflowDefinition>? applyCompleter;
   Object? applyError;
   int capabilityCalls = 0;
+  String? appliedTemplateId;
+  String? appliedWorkspaceId;
+  List<String>? appliedCapabilities;
 
   _FakeApi() : super(EngineProcessService());
 
@@ -76,6 +83,9 @@ class _FakeApi extends ApiClient {
     String workspaceId, {
     List<String> capabilities = const [],
   }) async {
+    appliedTemplateId = templateId;
+    appliedWorkspaceId = workspaceId;
+    appliedCapabilities = capabilities;
     if (applyError != null) throw applyError!;
     if (applyCompleter != null) return applyCompleter!.future;
     return WorkflowDefinition(
@@ -233,6 +243,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // Navigated back to Canvas and activeWorkflow was set on CanvasNotifier.
+    expect(api.appliedTemplateId, 'ux-designer');
+    expect(api.appliedWorkspaceId, 'ws-1');
+    expect(api.appliedCapabilities, ['GITHUB']);
     expect(find.text('Canvas:ws-1'), findsOneWidget);
     final container = ProviderScope.containerOf(
       tester.element(find.text('Canvas:ws-1')),

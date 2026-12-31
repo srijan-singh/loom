@@ -49,27 +49,34 @@ class AgentCapabilities {
 
   bool get isUnknown => source == CapabilitySource.unknown;
 
-  /// Uppercase/exact names from servers and commands for `UserContext.capabilities`.
+  Iterable<McpServerCapability> get _enabledServers =>
+      mcpServers.where((s) => s.status.toLowerCase() != 'disabled');
+
+  /// Uppercase names from enabled servers and commands for `UserContext.capabilities`.
   List<String> get capabilityNames => [
-    for (final s in mcpServers)
-      if (s.name.isNotEmpty) s.name,
+    for (final s in _enabledServers)
+      if (s.name.isNotEmpty) s.name.toUpperCase(),
     for (final c in commands)
-      if (c.name.isNotEmpty) c.name,
+      if (c.name.isNotEmpty) c.name.toUpperCase(),
   ];
 
   RequirementStatus checkRequirement(String requirement) {
-    if (isUnknown) return RequirementStatus.unknown;
     final available = {
-      for (final s in mcpServers) s.name.toLowerCase(),
+      for (final s in _enabledServers) s.name.toLowerCase(),
       for (final c in commands) c.name.toLowerCase(),
     };
     final alternatives = requirement
         .split('|')
         .map((s) => s.trim().toLowerCase())
         .where((s) => s.isNotEmpty);
-    return alternatives.any(available.contains)
-        ? RequirementStatus.met
-        : RequirementStatus.missing;
+    if (alternatives.any(available.contains)) {
+      return RequirementStatus.met;
+    }
+    // Only CLI discovery enumerates MCP servers; ACP/unknown cannot confirm absence.
+    if (source != CapabilitySource.cli) {
+      return RequirementStatus.unknown;
+    }
+    return RequirementStatus.missing;
   }
 
   factory AgentCapabilities.fromJson(Map<String, dynamic> json) =>

@@ -68,14 +68,37 @@ class AgentCapabilitiesTest {
                 """
                 ┌  MCP Servers
                 │  \u001B[32m✓\u001B[0m  github   connected
+                │       https://api.githubcopilot.com/mcp/
+                │  ⚠  jira     needs_auth
+                │  ✗  slack    failed
+                │       Connection refused
                 │  ●  figma    (disabled)
                 └
                 """;
         List<AgentCapabilities.McpServer> parsed =
                 AgentCapabilityProbe.parseOpenCodeMcpList(configured);
-        assertEquals(2, parsed.size());
+        assertEquals(4, parsed.size());
         assertEquals(new AgentCapabilities.McpServer("github", "connected"), parsed.get(0));
-        assertEquals(new AgentCapabilities.McpServer("figma", "disabled"), parsed.get(1));
+        assertEquals(new AgentCapabilities.McpServer("jira", "needs_auth"), parsed.get(1));
+        assertEquals(new AgentCapabilities.McpServer("slack", "failed"), parsed.get(2));
+        assertEquals(new AgentCapabilities.McpServer("figma", "disabled"), parsed.get(3));
+    }
+
+    @Test
+    void probeReflectsUpdatedCommandsAcrossDiscoverCalls() {
+        AgentCapabilityProbe probe = new AgentCapabilityProbe("other", "other");
+        assertEquals("unknown", probe.discover().source());
+
+        probe.recordCommands(List.of(new AgentCapabilities.Command("review", "Review PR")));
+        AgentCapabilities first = probe.discover();
+        assertEquals("acp", first.source());
+        assertEquals(1, first.commands().size());
+        assertEquals("review", first.commands().get(0).name());
+
+        probe.recordCommands(List.of(new AgentCapabilities.Command("lint", "Lint code")));
+        AgentCapabilities second = probe.discover();
+        assertEquals("acp", second.source());
+        assertEquals("lint", second.commands().get(0).name());
     }
 
     @Test

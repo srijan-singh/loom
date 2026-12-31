@@ -68,7 +68,9 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
  * {@code AgentExecution.backendSessionId}).
  */
 @Slf4j
-@SuppressWarnings("checkstyle:ClassDataAbstractionCoupling")
+// AcpAgentBackend is the sole ACP SDK boundary: it coordinates SDK transport, permissions,
+// and capability probing in one adapter.
+@SuppressWarnings({"checkstyle:ClassDataAbstractionCoupling", "checkstyle:ClassFanOutComplexity"})
 public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
     /**
@@ -345,7 +347,16 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     private void onSessionUpdate(SessionNotification notification) {
         Object update = notification.update();
         if (update instanceof AvailableCommandsUpdate commandsUpdate) {
-            capabilityProbe.recordCommands(commandsUpdate);
+            List<AgentCapabilities.Command> parsed =
+                    commandsUpdate.availableCommands() == null
+                            ? List.of()
+                            : commandsUpdate.availableCommands().stream()
+                                    .map(
+                                            c ->
+                                                    new AgentCapabilities.Command(
+                                                            c.name(), c.description()))
+                                    .toList();
+            capabilityProbe.recordCommands(parsed);
             return;
         }
         String sessionId = notification.sessionId();

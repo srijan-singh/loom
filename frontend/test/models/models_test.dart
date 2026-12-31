@@ -197,6 +197,7 @@ void main() {
         'source': 'cli',
         'mcpServers': [
           {'name': 'github', 'status': 'connected'},
+          {'name': 'figma', 'status': 'disabled'},
         ],
         'commands': [
           {'name': 'review', 'description': null},
@@ -205,11 +206,22 @@ void main() {
       expect(live.agent, 'opencode');
       expect(live.source, CapabilitySource.cli);
       expect(live.isUnknown, isFalse);
-      expect(live.mcpServers.single.name, 'github');
+      expect(live.capabilityNames, ['GITHUB', 'REVIEW']);
       expect(live.commands.single.description, isNull);
       expect(live.checkRequirement('GITHUB|JIRA'), RequirementStatus.met);
       expect(live.checkRequirement('FIGMA|CANVA'), RequirementStatus.missing);
       expect(live.checkRequirement('REVIEW'), RequirementStatus.met);
+
+      final acpOnly = AgentCapabilities.fromJson({
+        'agent': 'other',
+        'source': 'acp',
+        'mcpServers': [],
+        'commands': [
+          {'name': 'review', 'description': 'Review'},
+        ],
+      });
+      expect(acpOnly.checkRequirement('REVIEW'), RequirementStatus.met);
+      expect(acpOnly.checkRequirement('GITHUB|JIRA'), RequirementStatus.unknown);
 
       final unknown = AgentCapabilities.fromJson({
         'agent': null,

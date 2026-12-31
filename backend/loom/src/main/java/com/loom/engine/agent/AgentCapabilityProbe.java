@@ -20,14 +20,19 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import com.agentclientprotocol.sdk.spec.AcpSchema.AvailableCommandsUpdate;
+import com.loom.LoomEnv;
 
 /**
  * Discovers live agent capabilities with a short in-memory cache and request de-duplication so
@@ -39,71 +44,107 @@ class AgentCapabilityProbe {
     private static final long CACHE_TTL_MS = 12_000L;
     private static final long CLI_TIMEOUT_SECONDS = 5L;
     private static final Pattern ANSI_ESCAPE = Pattern.compile("\\x1B\\[[0-9;]*[A-Za-z]");
+    private static final Pattern STATUS_ROW =
+            Pattern.compile("^[●○✓✗⚠•\\-*]+(?:[●○✓✗⚠•\\-*\\s]*)(.+)$");
 
     private final String agentType;
     private final String command;
     private final Object lock = new Object();
-    private volatile List<AgentCapabilities.Command> latestCommands = List.of();
+    private List<AgentCapabilities.Command> latestCommands = List.of();
+    private long commandGeneration;
     private AgentCapabilities cached;
+    private Path cachedDir;
     private long cachedUntilMs;
     private CompletableFuture<AgentCapabilities> inFlight;
+    private Path inFlightDir;
 
     AgentCapabilityProbe(String agentType, String command) {
         this.agentType = agentType == null || agentType.isBlank() ? "unknown" : agentType;
         this.command = command;
     }
 
-    void recordCommands(AvailableCommandsUpdate update) {
-        List<AgentCapabilities.Command> parsed =
-                update.availableCommands() == null
-                        ? List.of()
-                        : update.availableCommands().stream()
-                                .map(c -> new AgentCapabilities.Command(c.name(), c.description()))
-                                .toList();
-        latestCommands = parsed;
+    void recordCommands(List<AgentCapabilities.Command> commands) {
+        List<AgentCapabilities.Command> copy = commands == null ? List.of() : List.copyOf(commands);
         synchronized (lock) {
+            latestCommands = copy;
+            commandGeneration++;
             cached = null;
         }
     }
 
     AgentCapabilities discover() {
-        List<AgentCapabilities.Command> commands = latestCommands;
+        return discover(null);
+    }
+
+    AgentCapabilities discover(Path workingDir) {
+        Path effectiveDir = resolveWorkingDir(workingDir);
         CompletableFuture<AgentCapabilities> joinable = null;
         CompletableFuture<AgentCapabilities> owner = null;
+        List<AgentCapabilities.Command> commandsSnapshot;
+        long generationSnapshot;
+
         synchronized (lock) {
             long now = System.currentTimeMillis();
-            if (cached != null && now < cachedUntilMs) {
+            if (cached != null && now < cachedUntilMs && Objects.equals(cachedDir, effectiveDir)) {
                 return cached;
             }
-            if (inFlight != null) {
+            if (inFlight != null && Objects.equals(inFlightDir, effectiveDir)) {
                 joinable = inFlight;
             } else {
                 owner = new CompletableFuture<>();
                 inFlight = owner;
+                inFlightDir = effectiveDir;
             }
+            commandsSnapshot = latestCommands;
+            generationSnapshot = commandGeneration;
         }
         if (joinable != null) {
             return joinable.join();
         }
         AgentCapabilities result;
         try {
-            result = fetch(commands);
+            result = fetch(commandsSnapshot, effectiveDir);
         } catch (RuntimeException e) {
             log.warn("Failed to discover capabilities for {}: {}", agentType, e.getMessage());
             result = AgentCapabilities.unknown(agentType);
         }
         synchronized (lock) {
-            cached = result;
-            cachedUntilMs = System.currentTimeMillis() + CACHE_TTL_MS;
-            inFlight = null;
+            if (commandGeneration == generationSnapshot) {
+                cached = result;
+                cachedDir = effectiveDir;
+                cachedUntilMs = System.currentTimeMillis() + CACHE_TTL_MS;
+            } else {
+                // Commands updated while probing: return fresh commands and leave cache empty.
+                result =
+                        new AgentCapabilities(
+                                result.agent(),
+                                result.source(),
+                                result.mcpServers(),
+                                latestCommands);
+            }
+            if (inFlight == owner) {
+                inFlight = null;
+                inFlightDir = null;
+            }
         }
         owner.complete(result);
         return result;
     }
 
-    private AgentCapabilities fetch(List<AgentCapabilities.Command> cmds) {
+    private static Path resolveWorkingDir(Path workingDir) {
+        if (workingDir != null) {
+            return workingDir.toAbsolutePath().normalize();
+        }
+        String envRoot = LoomEnv.LOOM_REPO_ROOT.get();
+        if (envRoot != null && !envRoot.isBlank()) {
+            return Path.of(envRoot).toAbsolutePath().normalize();
+        }
+        return Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
+    }
+
+    private AgentCapabilities fetch(List<AgentCapabilities.Command> cmds, Path workingDir) {
         if ("opencode".equals(agentType)) {
-            List<AgentCapabilities.McpServer> servers = runOpenCodeMcpList();
+            List<AgentCapabilities.McpServer> servers = runOpenCodeMcpList(workingDir);
             if (servers != null) {
                 return new AgentCapabilities(agentType, "cli", servers, cmds);
             }
@@ -122,25 +163,50 @@ class AgentCapabilityProbe {
         return AgentCapabilities.unknown(agentType);
     }
 
-    private List<AgentCapabilities.McpServer> runOpenCodeMcpList() {
+    private List<AgentCapabilities.McpServer> runOpenCodeMcpList(Path workingDir) {
         Process process = null;
         try {
-            process = new ProcessBuilder(command, "mcp", "list").redirectErrorStream(true).start();
-            boolean finished = process.waitFor(CLI_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(CLI_TIMEOUT_SECONDS);
+            process =
+                    new ProcessBuilder(command, "mcp", "list")
+                            .directory(workingDir.toFile())
+                            .redirectErrorStream(true)
+                            .start();
+            Process started = process;
+            CompletableFuture<byte[]> outputFuture =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return started.getInputStream().readAllBytes();
+                                } catch (IOException e) {
+                                    throw new RuntimeException(e);
+                                }
+                            });
+            long remainingMs =
+                    Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()));
+            boolean finished = process.waitFor(remainingMs, TimeUnit.MILLISECONDS);
             if (!finished) {
                 process.destroyForcibly();
+                outputFuture.cancel(true);
                 log.warn("opencode mcp list timed out after {}s", CLI_TIMEOUT_SECONDS);
                 return null;
             }
+            long outputRemainingMs =
+                    Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()));
+            byte[] bytes = outputFuture.get(outputRemainingMs, TimeUnit.MILLISECONDS);
             if (process.exitValue() != 0) {
                 log.warn("opencode mcp list exited with code {}", process.exitValue());
                 return null;
             }
-            String output =
-                    new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            return parseOpenCodeMcpList(output);
-        } catch (IOException e) {
+            return parseOpenCodeMcpList(new String(bytes, StandardCharsets.UTF_8));
+        } catch (IOException | ExecutionException e) {
             log.warn("Failed to run opencode mcp list: {}", e.getMessage());
+            return null;
+        } catch (TimeoutException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
+            log.warn("opencode mcp list output timed out after {}s", CLI_TIMEOUT_SECONDS);
             return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -174,11 +240,15 @@ class AgentCapabilityProbe {
                     || line.startsWith("Add servers with:")) {
                 continue;
             }
-            line = line.replaceFirst("^[●○✓✗•\\-*]+\\s*", "").trim();
-            if (line.isEmpty()) {
+            Matcher row = STATUS_ROW.matcher(line);
+            if (!row.matches()) {
                 continue;
             }
-            String[] parts = line.split("\\s+");
+            String content = row.group(1).trim();
+            if (content.isEmpty()) {
+                continue;
+            }
+            String[] parts = content.split("\\s+");
             String name = parts[0].replaceAll(":$", "");
             if (name.isEmpty()) {
                 continue;

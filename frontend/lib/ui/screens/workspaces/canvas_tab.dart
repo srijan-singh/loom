@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/router/router.dart';
+import 'package:loom_ui/utils/workflow_editor.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
 import 'package:loom_ui/providers/canvas_providers.dart';
 import 'package:loom_ui/providers/library_providers.dart';
@@ -11,7 +12,9 @@ import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/confirm_dialog.dart';
 import 'package:loom_ui/ui/components/empty_state.dart';
+import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/canvas_toolbar.dart';
+import 'package:loom_ui/ui/screens/workspaces/canvas/edit_dialogs.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/execution_status_bar.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/live_output_panel.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/node_widget.dart';
@@ -35,6 +38,9 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
   /// A workflow created but not yet linked to its workspace, kept so a retry
   /// resumes with it instead of creating another one.
   ({String workspaceId, WorkflowDefinition workflow})? _unlinked;
+
+  /// Graphs to return to with Undo, latest last, per workflow id.
+  final Map<String, List<WorkflowGraph>> _undo = {};
 
   @override
   void initState() {
@@ -113,7 +119,286 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     );
   }
 
-  Future<void> _handleNewWorkflow(String workspaceId) async {
+  Future<String?> _pickType() {
+    Widget option(BuildContext context, String type, String name, String hint) {
+      return SimpleDialogOption(
+        onPressed: () => Navigator.of(context).pop(type),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(name),
+            Text(hint, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      );
+    }
+
+    return showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Workflow type'),
+        children: [
+          option(context, 'CHAIN', 'Chain', 'Agents run one after another.'),
+          option(
+            context,
+            'SUPERVISOR',
+            'Supervisor',
+            'A supervisor agent directs worker agents.',
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _isBusy(CanvasNotifier notifier) =>
+      notifier.value.isRunning || notifier.value.isStarting;
+
+  /// Saves [body] (fields of the workflow to change) and shows the result.
+  /// Returns whether it was saved.
+  Future<bool> _saveWorkflow(
+    String workspaceId,
+    WorkflowDefinition workflow,
+    Map<String, dynamic> body,
+    String failure,
+  ) async {
+    try {
+      final res = await ref
+          .read(apiClientProvider)
+          .put('/workflows/${workflow.id}', data: body);
+      ref.invalidate(workspaceWorkflowsProvider(workspaceId));
+      ref
+          .read(canvasNotifierProvider(workspaceId))
+          .setWorkflow(
+            WorkflowDefinition.fromJson(res as Map<String, dynamic>),
+          );
+      return true;
+    } catch (e) {
+      if (mounted) _showMessage('$failure: $e');
+      return false;
+    }
+  }
+
+  Map<String, dynamic> _graphBody(WorkflowGraph graph) => {
+    'nodes': [for (final n in graph.nodes) n.toJson()],
+    'edges': [for (final e in graph.edges) e.toJson()],
+  };
+
+  /// Saves [graph] after checking it, and remembers the old graph for Undo.
+  Future<void> _saveGraph(
+    String workspaceId,
+    WorkflowDefinition workflow,
+    WorkflowGraph graph,
+    String failure,
+  ) async {
+    final problem = graphProblem(workflow, graph);
+    if (problem != null) {
+      _showMessage('$failure: $problem');
+      return;
+    }
+    final saved = await _saveWorkflow(
+      workspaceId,
+      workflow,
+      _graphBody(graph),
+      failure,
+    );
+    if (!saved || !mounted) return;
+    setState(() {
+      final stack = _undo.putIfAbsent(workflow.id, () => []);
+      stack.add((nodes: workflow.nodes, edges: workflow.edges));
+      if (stack.length > 20) stack.removeAt(0);
+    });
+  }
+
+  Future<void> _handleUndo(String workspaceId) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    final workflow = notifier.value.activeWorkflow;
+    final stack = workflow == null ? null : _undo[workflow.id];
+    if (workflow == null || stack == null || stack.isEmpty) return;
+    if (_isBusy(notifier)) return;
+    final saved = await _saveWorkflow(
+      workspaceId,
+      workflow,
+      _graphBody(stack.last),
+      'Could not undo',
+    );
+    if (saved && mounted) setState(stack.removeLast);
+  }
+
+  Future<void> _handleAddAgent(String workspaceId) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    final List<AgentDefinition> agents;
+    try {
+      agents = await ref.read(agentsProvider.future);
+    } catch (e) {
+      _showMessage('Could not load agents: $e');
+      return;
+    }
+    if (!mounted) return;
+    if (agents.isEmpty) {
+      _showMessage('Create an agent first, then add it to a workflow.');
+      return;
+    }
+    final state = notifier.value;
+    final selected = state.activeWorkflow?.nodes
+        .where((n) => n.id == state.activeNodeId)
+        .firstOrNull;
+    final chosen = await addAgentDialog(
+      context,
+      agents: agents,
+      selectedLabel: selected == null || selected.nodeType == NodeType.end
+          ? null
+          : (selected.label.isEmpty ? selected.id : selected.label),
+      canBranch:
+          selected != null &&
+          state.activeWorkflow != null &&
+          canBranchFrom(state.activeWorkflow!, selected.id),
+    );
+    final workflow = notifier.value.activeWorkflow;
+    if (chosen == null || workflow == null || !mounted || _isBusy(notifier)) {
+      return;
+    }
+    if (workflow.id != state.activeWorkflow?.id) return;
+    await _saveGraph(
+      workspaceId,
+      workflow,
+      addAgent(
+        workflow,
+        chosen.agentId,
+        afterNodeId: selected?.id,
+        placement: chosen.placement,
+      ),
+      'Could not add the agent',
+    );
+  }
+
+  Future<void> _handleRemoveAgent(String workspaceId) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    final workflow = notifier.value.activeWorkflow;
+    final node = _selectedWorker(notifier.value);
+    if (workflow == null || node == null) return;
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: 'Remove ${node.label.isEmpty ? node.id : node.label}?',
+      message: 'This removes the agent from the workflow.',
+      confirmLabel: 'Remove',
+      isDestructive: true,
+    );
+    if (!confirmed || !mounted || _isBusy(notifier)) return;
+    if (notifier.value.activeWorkflow?.id != workflow.id) return;
+    await _saveGraph(
+      workspaceId,
+      workflow,
+      removeAgent(workflow, node.id),
+      'Could not remove the agent',
+    );
+  }
+
+  Future<void> _handleEditAgent(String workspaceId) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    final workflow = notifier.value.activeWorkflow;
+    final node = _selectedAgentNode(notifier.value);
+    if (workflow == null || node == null) return;
+    final List<AgentDefinition> agents;
+    try {
+      agents = await ref.read(agentsProvider.future);
+    } catch (e) {
+      _showMessage('Could not load agents: $e');
+      return;
+    }
+    if (!mounted) return;
+    final edited = await editAgentNode(
+      context,
+      label: node.label,
+      agentId: node.agentDefinitionId,
+      agents: agents,
+      runWhen: runCondition(workflow, node.id),
+    );
+    if (edited == null || !mounted || _isBusy(notifier)) return;
+    if (notifier.value.activeWorkflow?.id != workflow.id) return;
+    await _saveGraph(
+      workspaceId,
+      workflow,
+      editAgent(
+        workflow,
+        node.id,
+        label: edited.label,
+        agentId: edited.agentId,
+        runWhen: edited.runWhen,
+      ),
+      'Could not update the agent',
+    );
+  }
+
+  Future<void> _handleRenameWorkflow(String workspaceId) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    final workflow = notifier.value.activeWorkflow;
+    if (workflow == null) return;
+    final name = await promptName(
+      context,
+      title: 'Rename workflow',
+      initial: workflow.name,
+    );
+    if (name == null || !mounted || _isBusy(notifier)) return;
+    if (notifier.value.activeWorkflow?.id != workflow.id) return;
+    await _saveWorkflow(workspaceId, workflow, {
+      'name': name,
+    }, 'Could not rename the workflow');
+  }
+
+  Future<void> _handleDeleteWorkflow(String workspaceId) async {
+    final notifier = ref.read(canvasNotifierProvider(workspaceId));
+    final workflow = notifier.value.activeWorkflow;
+    if (workflow == null) return;
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: 'Delete ${workflow.name}?',
+      message: 'Past sessions keep their output but no longer name it.',
+      confirmLabel: 'Delete',
+      isDestructive: true,
+    );
+    if (!confirmed || !mounted || _isBusy(notifier)) return;
+    try {
+      await ref.read(apiClientProvider).delete('/workflows/${workflow.id}');
+      _undo.remove(workflow.id);
+      final remaining = (await ref.refresh(
+        workspaceWorkflowsProvider(workspaceId).future,
+      )).where((w) => w.id != workflow.id);
+      if (remaining.isEmpty) {
+        notifier.clearWorkflow();
+      } else {
+        notifier.setWorkflow(remaining.first);
+      }
+      ref.invalidate(workspaceSessionsProvider(workspaceId));
+    } catch (e) {
+      if (mounted) _showMessage('Could not delete the workflow: $e');
+    }
+  }
+
+  /// The selected node, if it runs an agent (a worker or the supervisor).
+  WorkflowNode? _selectedAgentNode(CanvasState state) => state
+      .activeWorkflow
+      ?.nodes
+      .where(
+        (n) =>
+            n.id == state.activeNodeId &&
+            (n.nodeType == NodeType.worker ||
+                n.nodeType == NodeType.supervisor),
+      )
+      .firstOrNull;
+
+  /// The selected node, if it is a worker.
+  WorkflowNode? _selectedWorker(CanvasState state) => state
+      .activeWorkflow
+      ?.nodes
+      .where((n) => n.id == state.activeNodeId && n.nodeType == NodeType.worker)
+      .firstOrNull;
+
+  /// Creates a workflow and links it to the workspace: a new one, or a copy
+  /// of [copyOf].
+  Future<void> _handleNewWorkflow(
+    String workspaceId, {
+    WorkflowDefinition? copyOf,
+  }) async {
     final client = ref.read(apiClientProvider);
     var pending = _unlinked;
     if (pending != null && pending.workspaceId != workspaceId) pending = null;
@@ -121,54 +406,30 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     var step = 'Creating the workflow';
     try {
       if (pending == null) {
-        final agent = await _pickAgent();
-        if (agent == null || !mounted) return;
-        final res = await client.post(
-          '/workflows',
-          data: {
-            'name': 'New Workflow',
-            'type': 'CHAIN',
-            // Positions are grid units, see WorkflowGraphPainter.getPixelX.
-            'nodes': [
-              {
-                'id': 'start',
-                'label': 'Start',
-                'nodeType': 'START',
-                'positionX': 0.0,
-                'positionY': 0.0,
-              },
-              {
-                'id': 'worker',
-                'label': 'Agent Node',
-                'nodeType': 'WORKER',
-                'agentDefinitionId': agent.id,
-                'positionX': 1.0,
-                'positionY': 0.0,
-              },
-              {
-                'id': 'end',
-                'label': 'End',
-                'nodeType': 'END',
-                'positionX': 2.0,
-                'positionY': 0.0,
-              },
-            ],
-            'edges': [
-              {
-                'id': 'e1',
-                'fromNodeId': 'start',
-                'toNodeId': 'worker',
-                'condition': 'ALWAYS',
-              },
-              {
-                'id': 'e2',
-                'fromNodeId': 'worker',
-                'toNodeId': 'end',
-                'condition': 'ON_SUCCESS',
-              },
-            ],
-          },
-        );
+        final Map<String, dynamic> body;
+        if (copyOf != null) {
+          body = {
+            'name': '${copyOf.name} (copy)',
+            'type': copyOf.type,
+            ..._graphBody((nodes: copyOf.nodes, edges: copyOf.edges)),
+          };
+        } else {
+          final type = await _pickType();
+          if (type == null || !mounted) return;
+          final agent = await _pickAgent();
+          if (agent == null || !mounted) return;
+          final graph = type == 'SUPERVISOR'
+              ? newSupervisorGraph(agent.id)
+              : newChainGraph(agent.id);
+          body = {
+            'name': type == 'SUPERVISOR'
+                ? 'New Supervisor Workflow'
+                : 'New Chain Workflow',
+            'type': type,
+            ..._graphBody(graph),
+          };
+        }
+        final res = await client.post('/workflows', data: body);
         pending = (
           workspaceId: workspaceId,
           workflow: WorkflowDefinition.fromJson(res as Map<String, dynamic>),
@@ -251,12 +512,91 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
               onRun: () => canvasNotifier.startRun(),
               onStop: () => _handleStop(workspaceId),
               onNewWorkflow: () => _handleNewWorkflow(workspaceId),
+              onRenameWorkflow: () => _handleRenameWorkflow(workspaceId),
+              onDeleteWorkflow: () => _handleDeleteWorkflow(workspaceId),
+              onDuplicateWorkflow: () =>
+                  _handleNewWorkflow(workspaceId, copyOf: activeWorkflow),
               onLoadTemplate: () =>
                   context.go('${Routes.workspaces}/$workspaceId/templates'),
               isRunning: canvasState.isRunning,
               canRun: activeWorkflow != null && !busy && !unassigned,
               canChangeWorkflow: !busy,
             ),
+
+            // Edit the graph: add, edit and remove agents, undo.
+            if (activeWorkflow != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  border: Border(bottom: BorderSide(color: colors.line)),
+                ),
+                // A row, scrolling sideways in a narrow window: buttons in a
+                // Wrap would stretch to the full width.
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                    LoomButton(
+                      label: 'Add Agent',
+                      compact: true,
+                      variant: LoomButtonVariant.secondary,
+                      icon: const Icon(
+                        Icons.person_add_alt_1_outlined,
+                        size: 14,
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () => _handleAddAgent(workspaceId),
+                    ),
+                    const SizedBox(width: 6),
+                    LoomButton(
+                      label: 'Edit Agent',
+                      compact: true,
+                      variant: LoomButtonVariant.secondary,
+                      icon: const Icon(Icons.edit_outlined, size: 14),
+                      onPressed: busy || _selectedAgentNode(canvasState) == null
+                          ? null
+                          : () => _handleEditAgent(workspaceId),
+                    ),
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: _selectedWorker(canvasState) != null
+                          ? 'Remove the selected agent'
+                          : 'Select an agent on the canvas to '
+                                'remove it',
+                      child: LoomButton(
+                        label: 'Remove Agent',
+                        compact: true,
+                        variant: LoomButtonVariant.secondary,
+                        icon: const Icon(
+                          Icons.person_remove_outlined,
+                          size: 14,
+                        ),
+                        onPressed: busy || _selectedWorker(canvasState) == null
+                            ? null
+                            : () => _handleRemoveAgent(workspaceId),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    LoomButton(
+                      label: 'Undo',
+                      compact: true,
+                      variant: LoomButtonVariant.secondary,
+                      icon: const Icon(Icons.undo_rounded, size: 14),
+                      onPressed:
+                          busy || (_undo[activeWorkflow.id] ?? const []).isEmpty
+                          ? null
+                          : () => _handleUndo(workspaceId),
+                    ),
+                    ],
+                  ),
+                ),
+              ),
 
             // Live Execution Status Bar
             if (canvasState.isRunning)

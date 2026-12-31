@@ -42,6 +42,17 @@ void main() {
       expect(agent.roleDescription, '');
     });
 
+    test('Session.fromJson accepts a deleted workflow', () {
+      final session = Session.fromJson({
+        'id': 'session-3',
+        'workspaceId': 'ws-1',
+        'workflowDefinitionId': null,
+        'status': 'COMPLETED',
+        'startedAt': 1700000000000,
+      });
+      expect(session.workflowDefinitionId, isNull);
+    });
+
     test('Session.fromJson handles different status values', () {
       final jsonCompleted = {
         'id': 'session-1',

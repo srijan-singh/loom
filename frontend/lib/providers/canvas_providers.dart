@@ -424,6 +424,22 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     return true;
   }
 
+  /// Shows no workflow. Ignored under the same conditions as [setWorkflow].
+  bool clearWorkflow() {
+    if (value.isRunning ||
+        value.isStarting ||
+        _unconfirmedSessionId != null) {
+      return false;
+    }
+    value = value.copyWith(
+      activeWorkflow: () => null,
+      nodeTokens: {},
+      activeNodeId: () => null,
+      nodeStatuses: {},
+    );
+    return true;
+  }
+
   void dismissBanner() {
     value = value.copyWith(bannerMessage: () => null);
   }

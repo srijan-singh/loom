@@ -74,6 +74,25 @@ class _FakeApi extends ApiClient {
     return {};
   }
 
+  final putCalls = <String, dynamic>{};
+  final deleteCalls = <String>[];
+
+  @override
+  Future<dynamic> delete(String path) async {
+    deleteCalls.add(path);
+  }
+
+  @override
+  Future<dynamic> put(String path, {dynamic data}) async {
+    putCalls[path] = data;
+    return <String, dynamic>{
+      'id': 'wf-1',
+      'name': 'Research Pipeline',
+      'type': 'CHAIN',
+      ...(data as Map<String, dynamic>),
+    };
+  }
+
   @override
   Future<void> resolvePermission(
     String sessionId,
@@ -580,6 +599,231 @@ void main() {
 
     expect(find.text('output of the first run'), findsNothing);
     expect(find.byType(LiveOutputPanel), findsNothing);
+  });
+
+  testWidgets('Add Agent saves a new worker and shows it', (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Add Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LoomButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    expect((sent['nodes'] as List).length, 4);
+    expect(find.byType(NodeWidget), findsNWidgets(4));
+  });
+
+  testWidgets('Remove Agent needs a selected worker and drops it',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    LoomButton remove() => tester.widget<LoomButton>(
+        find.widgetWithText(LoomButton, 'Remove Agent'));
+    expect(remove().onPressed, isNull);
+
+    await tester.tap(find.text('Research Node'));
+    await tester.pumpAndSettle();
+    expect(remove().onPressed, isNotNull);
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Remove Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.widgetWithText(LoomButton, 'Remove'),
+    ));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    expect((sent['nodes'] as List).length, 2);
+    expect(find.byType(NodeWidget), findsNWidgets(2));
+  });
+
+  testWidgets('Edit Agent renames the selected node and saves it',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    final edit = find.widgetWithText(LoomButton, 'Edit Agent');
+    expect(tester.widget<LoomButton>(edit).onPressed, isNull);
+
+    await tester.tap(find.text('Research Node'));
+    await tester.pumpAndSettle();
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Deep Research');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(LoomButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    final labels = [for (final n in sent['nodes'] as List) n['label']];
+    expect(labels, contains('Deep Research'));
+    expect(find.text('Deep Research'), findsOneWidget);
+  });
+
+  testWidgets('Rename workflow saves the new name', (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename workflow'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Renamed WF');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(LoomButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(api.putCalls['/workflows/wf-1'], {'name': 'Renamed WF'});
+  });
+
+  testWidgets('Delete workflow asks first, then removes it', (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete workflow'));
+    await tester.pumpAndSettle();
+    expect(api.deleteCalls, isEmpty);
+
+    await tester.tap(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.widgetWithText(LoomButton, 'Delete'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(api.deleteCalls, ['/workflows/wf-1']);
+    expect(find.text('No workflow. Create one with New Workflow.'),
+        findsOneWidget);
+  });
+
+  testWidgets('Undo restores the graph before the last edit', (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    LoomButton undo() =>
+        tester.widget<LoomButton>(find.widgetWithText(LoomButton, 'Undo'));
+    expect(undo().onPressed, isNull);
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Add Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LoomButton, 'Add'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NodeWidget), findsNWidgets(4));
+    expect(undo().onPressed, isNotNull);
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Undo'));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    expect((sent['nodes'] as List).length, 3);
+    expect(find.byType(NodeWidget), findsNWidgets(3));
+    expect(undo().onPressed, isNull);
+  });
+
+  testWidgets('Add Agent as a branch of the selected node', (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Research Node'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LoomButton, 'Add Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Branch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LoomButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    expect((sent['nodes'] as List).length, 4);
+    // start->worker, worker->end and the branch's two edges.
+    expect((sent['edges'] as List).length, 4);
+  });
+
+  testWidgets('Removing the last agent of a supervisor is refused',
+      (tester) async {
+    final supervisor = WorkflowDefinition(
+      id: 'wf-s',
+      name: 'Sup',
+      type: 'SUPERVISOR',
+      nodes: const [
+        WorkflowNode(
+          id: 'supervisor',
+          label: 'Boss',
+          nodeType: NodeType.supervisor,
+          agentDefinitionId: 'agent-researcher',
+        ),
+        WorkflowNode(
+          id: 'agent-1',
+          label: 'Only Worker',
+          nodeType: NodeType.worker,
+          agentDefinitionId: 'agent-researcher',
+          positionY: 1,
+        ),
+      ],
+      edges: const [
+        WorkflowEdge(
+          id: 'e',
+          fromNodeId: 'supervisor',
+          toNodeId: 'agent-1',
+          condition: EdgeCondition.always,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _buildCanvas(sse: sse, api: api, workflows: [supervisor]),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Only Worker'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LoomButton, 'Remove Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.widgetWithText(LoomButton, 'Remove'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(api.putCalls, isEmpty);
+    expect(find.textContaining('at least one agent'), findsOneWidget);
+  });
+
+  testWidgets('Duplicate workflow creates and links a copy', (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Duplicate workflow'));
+    await tester.pumpAndSettle();
+
+    final sent = api.postCalls['/workflows'] as Map<String, dynamic>;
+    expect(sent['name'], 'Research Pipeline (copy)');
+    expect(sent['type'], 'CHAIN');
+    expect((sent['nodes'] as List).length, 3);
+    expect((sent['edges'] as List).length, 2);
+  });
+
+  testWidgets('New Workflow asks for the type and creates a supervisor',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(LoomButton, 'New Workflow'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supervisor'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Researcher Agent').last);
+    await tester.pumpAndSettle();
+
+    final sent = api.postCalls['/workflows'] as Map<String, dynamic>;
+    expect(sent['type'], 'SUPERVISOR');
+    expect((sent['nodes'] as List).length, 2);
   });
 
   testWidgets('Toolbar selector switches between linked workflows',

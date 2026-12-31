@@ -149,7 +149,7 @@ class DashboardScreen extends ConsumerWidget {
                           .map(
                             (s) => SessionRow(
                               session: s,
-                              workflowName: s.workflowDefinitionId,
+                              workflowName: s.workflowDefinitionId ?? 'Deleted workflow',
                               onTap: () =>
                                   context.go('${Routes.sessions}/${s.id}'),
                             ),

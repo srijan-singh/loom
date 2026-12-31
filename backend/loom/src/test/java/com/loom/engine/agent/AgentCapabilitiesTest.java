@@ -85,6 +85,28 @@ class AgentCapabilitiesTest {
     }
 
     @Test
+    void parseOpenCodeMcpList_multiWordStatuses() {
+        String output =
+                """
+                ┌  MCP Servers
+                │  ✓  github   connected (OAuth)
+                │  ⚠  jira     needs authentication
+                │  ⚠  linear   needs client registration
+                │  ✓  plain    connected
+                └
+                """;
+        List<AgentCapabilities.McpServer> parsed =
+                AgentCapabilityProbe.parseOpenCodeMcpList(output);
+        assertEquals(4, parsed.size());
+        assertEquals(new AgentCapabilities.McpServer("github", "connected"), parsed.get(0));
+        assertEquals(new AgentCapabilities.McpServer("jira", "needs_auth"), parsed.get(1));
+        assertEquals(
+                new AgentCapabilities.McpServer("linear", "needs_client_registration"),
+                parsed.get(2));
+        assertEquals(new AgentCapabilities.McpServer("plain", "connected"), parsed.get(3));
+    }
+
+    @Test
     void probeReflectsUpdatedCommandsAcrossDiscoverCalls() {
         AgentCapabilityProbe probe = new AgentCapabilityProbe("other", "other");
         assertEquals("unknown", probe.discover().source());

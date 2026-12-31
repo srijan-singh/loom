@@ -64,6 +64,7 @@ class OpencodeCapabilityClientTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private final AtomicInteger mcpCalls = new AtomicInteger();
     private volatile int mcpStatus = 200;
+    private volatile boolean alwaysEmpty;
     private volatile String serverVersion = "2.7.0";
     private OpencodeCapabilityClient client;
 
@@ -162,6 +163,26 @@ class OpencodeCapabilityClientTest {
     }
 
     @Test
+    @DisplayName("close() is terminal: a closed client never starts the server again")
+    void closeIsTerminal() throws Exception {
+        client = new OpencodeCapabilityClient(fakeOpencode("v2.7.0"));
+        client.close();
+
+        assertTrue(client.mcpServers(Path.of("/p")).isEmpty());
+        assertFalse(Files.exists(tmp.resolve("served")), "serve must not run after close()");
+    }
+
+    @Test
+    @DisplayName("an empty first load is not authoritative; a later lookup may trust it")
+    void emptyFirstLoadIsNotComplete() throws Exception {
+        alwaysEmpty = true;
+        client = new OpencodeCapabilityClient(fakeOpencode("v2.7.0"));
+
+        assertTrue(client.mcpServers(Path.of("/p")).isEmpty(), "still loading: no answer");
+        assertEquals(List.of(), client.mcpServers(Path.of("/p")).orElseThrow());
+    }
+
+    @Test
     @DisplayName("probe reports source http, and falls back when the client has no answer")
     void probeUsesHttpThenFallsBack() throws Exception {
         client = new OpencodeCapabilityClient(fakeOpencode("v2.7.0"));
@@ -236,7 +257,7 @@ class OpencodeCapabilityClientTest {
         if (mcpStatus != 200) {
             reply(exchange, mcpStatus, "{}");
         } else {
-            reply(exchange, 200, call == 1 ? EMPTY_BODY : MCP_BODY);
+            reply(exchange, 200, alwaysEmpty || call == 1 ? EMPTY_BODY : MCP_BODY);
         }
     }
 

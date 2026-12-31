@@ -116,7 +116,20 @@ class _TemplateSelectionScreenState
       container.invalidate(workspaceWorkflowsProvider(workspaceId));
       container.invalidate(agentsProvider);
       if (!mounted) return;
-      ref.read(canvasNotifierProvider(workspaceId)).setWorkflow(workflow);
+      final selected = ref
+          .read(canvasNotifierProvider(workspaceId))
+          .setWorkflow(workflow);
+      if (!selected) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Workflow saved but not selected: a run is in progress on '
+              'this workspace.',
+            ),
+          ),
+        );
+        return;
+      }
       context.go('${Routes.workspaces}/$workspaceId');
     } catch (e) {
       if (!mounted) return;

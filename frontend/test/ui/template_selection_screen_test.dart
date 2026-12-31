@@ -270,4 +270,45 @@ void main() {
     expect(find.byType(SnackBar), findsOneWidget);
     expect(find.textContaining('Could not apply template'), findsOneWidget);
   });
+
+  testWidgets('A failed GITHUB server triggers the omission warning',
+      (tester) async {
+    final api = _FakeApi()
+      ..capabilities = const AgentCapabilities(
+        agent: 'opencode',
+        source: CapabilitySource.http,
+        mcpServers: [McpServerCapability(name: 'github', status: 'failed')],
+      );
+    await tester.pumpWidget(_wrapRouter(api));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Use Template').at(1));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Some steps will be left out. Continue?'),
+        findsOneWidget);
+  });
+
+  testWidgets('A rejected selection shows a message and does not navigate',
+      (tester) async {
+    final api = _FakeApi();
+    await tester.pumpWidget(_wrapRouter(api));
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.text('Developer')),
+    );
+    final canvas = container.read(canvasNotifierProvider('ws-1'));
+    canvas.value = canvas.value.copyWith(isStarting: true);
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Use Template').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(LoomButton, 'Use Template').last);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Workflow saved but not selected'),
+        findsOneWidget);
+    expect(find.text('Canvas:ws-1'), findsNothing);
+    expect(canvas.value.activeWorkflow, isNull);
+  });
 }

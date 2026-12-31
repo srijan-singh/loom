@@ -251,6 +251,27 @@ void main() {
       expect(http.checkRequirement('JIRA'), RequirementStatus.missing);
     });
 
+    test('unavailable MCP statuses are not capabilities', () {
+      for (final source in ['cli', 'http']) {
+        final caps = AgentCapabilities.fromJson({
+          'agent': 'opencode',
+          'source': source,
+          'mcpServers': [
+            {'name': 'github', 'status': 'failed'},
+            {'name': 'jira', 'status': 'needs_auth'},
+            {'name': 'canva', 'status': 'needs_client_registration'},
+            {'name': 'figma', 'status': 'disabled'},
+            {'name': 'slack', 'status': 'connected'},
+          ],
+          'commands': [],
+        });
+        expect(caps.capabilityNames, ['SLACK']);
+        expect(caps.checkRequirement('GITHUB|JIRA'), RequirementStatus.missing);
+        expect(caps.checkRequirement('FIGMA|CANVA'), RequirementStatus.missing);
+        expect(caps.checkRequirement('SLACK'), RequirementStatus.met);
+      }
+    });
+
     test('WorkflowTemplate fromJson handles real engine JSON and nulls', () {
       final t = WorkflowTemplate.fromJson({
         'id': 'ux-designer',

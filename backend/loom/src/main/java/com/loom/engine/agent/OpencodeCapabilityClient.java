@@ -70,9 +70,11 @@ class OpencodeCapabilityClient implements AutoCloseable {
 
     /**
      * The first request for a project only loads its configuration and returns an empty list (seen
-     * on 2.7.0); the loaded list is there a moment later.
+     * on 2.7.0); the loaded list is there a moment later. Poll for it up to this long.
      */
-    private static final long LOAD_WAIT_MS = 500L;
+    private static final long LOAD_TIMEOUT_MS = 2_000L;
+
+    private static final long LOAD_POLL_MS = 100L;
 
     private static final String USER = "opencode";
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.\\d+\\.\\d+");
@@ -82,6 +84,7 @@ class OpencodeCapabilityClient implements AutoCloseable {
     private final String command;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(HTTP_TIMEOUT).build();
     private final Set<Path> loadedProjects = new HashSet<>();
+    private boolean closed;
     private Process server;
     private URI baseUri;
     private String authorization;
@@ -93,9 +96,14 @@ class OpencodeCapabilityClient implements AutoCloseable {
     /**
      * Lists the MCP servers OpenCode reports for {@code project}.
      *
-     * @return the servers, or empty when OpenCode is not a supported 2.x or the call failed
+     * @return the servers, or empty when OpenCode is not a supported 2.x, the call failed, this
+     *     client was closed, or the project's configuration had not finished loading (an empty list
+     *     that is not known to be complete)
      */
     synchronized Optional<List<AgentCapabilities.McpServer>> mcpServers(Path project) {
+        if (closed) {
+            return Optional.empty();
+        }
         try {
             if (!ensureServer()) {
                 return Optional.empty();
@@ -103,11 +111,16 @@ class OpencodeCapabilityClient implements AutoCloseable {
             String path =
                     "/api/mcp?location%5Bdirectory%5D="
                             + URLEncoder.encode(project.toString(), StandardCharsets.UTF_8);
+            JsonNode data;
             if (loadedProjects.add(project)) {
-                get(path);
-                Thread.sleep(LOAD_WAIT_MS);
+                data = awaitLoaded(path);
+                if (data.isArray() && data.isEmpty()) {
+                    // Not proven complete. A later lookup may trust an empty list.
+                    return Optional.empty();
+                }
+            } else {
+                data = get(path).path("data");
             }
-            JsonNode data = get(path).path("data");
             if (!data.isArray()) {
                 throw new IOException("unexpected response: no data array");
             }
@@ -132,9 +145,22 @@ class OpencodeCapabilityClient implements AutoCloseable {
         }
     }
 
+    /** Terminal: a closed client never starts or restarts the OpenCode server. */
     @Override
     public synchronized void close() {
+        closed = true;
         stopServer();
+    }
+
+    /** Requests the list until it is non-empty, or {@link #LOAD_TIMEOUT_MS} has passed. */
+    private JsonNode awaitLoaded(String path) throws IOException, InterruptedException {
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOAD_TIMEOUT_MS);
+        JsonNode data = get(path).path("data");
+        while (data.isArray() && data.isEmpty() && System.nanoTime() < deadlineNs) {
+            Thread.sleep(LOAD_POLL_MS);
+            data = get(path).path("data");
+        }
+        return data;
     }
 
     // ── Server lifecycle ─────────────────────────────────────────────────────

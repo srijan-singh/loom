@@ -50,8 +50,16 @@ class AgentCapabilities {
 
   bool get isUnknown => source == CapabilitySource.unknown;
 
-  Iterable<McpServerCapability> get _enabledServers =>
-      mcpServers.where((s) => s.status.toLowerCase() != 'disabled');
+  static const _unavailableStatuses = {
+    'disabled',
+    'failed',
+    'needs_auth',
+    'needs_client_registration',
+  };
+
+  Iterable<McpServerCapability> get _enabledServers => mcpServers.where(
+    (s) => !_unavailableStatuses.contains(s.status.toLowerCase()),
+  );
 
   /// Uppercase names from enabled servers and commands for `UserContext.capabilities`.
   List<String> get capabilityNames => [

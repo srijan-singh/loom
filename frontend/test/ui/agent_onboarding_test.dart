@@ -164,6 +164,39 @@ void main() {
       expect(storage.loadAgentConfig(),
           const AgentConfig(type: 'opencode', path: '/opt/opencode'));
     });
+
+    testWidgets(
+        'replacing a rejected agent must pass the test before onboarding is '
+        'complete (production router)', (tester) async {
+      final storage = await _storage({
+        'loom_onboarding_done': true,
+        'loom_agent': '{"type":"codex","path":"/usr/bin/codex"}',
+      });
+      expect(storage.isAgentSetupComplete(), isFalse);
+      final container = ProviderContainer(overrides: [
+        storageServiceProvider.overrideWithValue(storage),
+        agentDetectorProvider.overrideWithValue(_FakeDetector({
+          'opencode':
+              const DetectedAgent(path: '/usr/bin/opencode', version: 'v1'),
+        })),
+        engineProcessServiceProvider.overrideWithValue(_FakeEngine()),
+        apiClientProvider.overrideWithValue(_FakeApi(() async => _connected)),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(theme: LoomTheme.light, routerConfig: router),
+      ));
+      router.go(Routes.onboardingAgent);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Agent connected'), findsOneWidget);
+      expect(storage.isOnboardingComplete(), isFalse);
+    });
   });
 
   group('AgentTestScreen', () {

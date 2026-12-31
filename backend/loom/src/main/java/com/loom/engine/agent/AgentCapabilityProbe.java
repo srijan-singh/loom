@@ -275,14 +275,28 @@ class AgentCapabilityProbe {
             if (name.isEmpty()) {
                 continue;
             }
-            String status =
-                    parts.length > 1
-                            ? parts[parts.length - 1]
-                                    .replaceAll("^[(\\[{]+|[)\\]}]+$", "")
-                                    .toLowerCase(Locale.ROOT)
-                            : "unknown";
-            servers.add(new AgentCapabilities.McpServer(name, status));
+            servers.add(new AgentCapabilities.McpServer(name, statusOf(content, parts)));
         }
         return List.copyOf(servers);
+    }
+
+    /** Maps OpenCode's multi-word status phrases first, then falls back to the last token. */
+    private static String statusOf(String content, String[] parts) {
+        if (parts.length < 2) {
+            return "unknown";
+        }
+        String rest = content.substring(parts[0].length()).trim().toLowerCase(Locale.ROOT);
+        if (rest.contains("needs client registration")) {
+            return "needs_client_registration";
+        }
+        if (rest.contains("needs authentication")) {
+            return "needs_auth";
+        }
+        if (rest.startsWith("connected")) {
+            return "connected";
+        }
+        return parts[parts.length - 1]
+                .replaceAll("^[(\\[{]+|[)\\]}]+$", "")
+                .toLowerCase(Locale.ROOT);
     }
 }

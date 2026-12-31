@@ -112,7 +112,11 @@ class _AgentDetectionScreenState extends ConsumerState<AgentDetectionScreen> {
     _saving = true;
     final bool saved;
     try {
-      saved = await ref.read(storageServiceProvider).saveAgentConfig(config);
+      final storage = ref.read(storageServiceProvider);
+      // A replacement agent is untested: onboarding stays incomplete until the
+      // test screen succeeds, or the router would skip the test.
+      await storage.resetOnboarding();
+      saved = await storage.saveAgentConfig(config);
     } finally {
       _saving = false;
     }

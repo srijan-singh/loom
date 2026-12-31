@@ -271,22 +271,29 @@ void main() {
     expect(find.textContaining('Could not apply template'), findsOneWidget);
   });
 
-  testWidgets('A failed GITHUB server triggers the omission warning',
+  testWidgets('Only a failed GITHUB server triggers the omission warning',
       (tester) async {
-    final api = _FakeApi()
-      ..capabilities = const AgentCapabilities(
-        agent: 'opencode',
-        source: CapabilitySource.http,
-        mcpServers: [McpServerCapability(name: 'github', status: 'failed')],
-      );
-    await tester.pumpWidget(_wrapRouter(api));
-    await tester.pumpAndSettle();
+    for (final githubStatus in ['failed', 'connected']) {
+      final api = _FakeApi()
+        ..capabilities = AgentCapabilities(
+          agent: 'opencode',
+          source: CapabilitySource.http,
+          mcpServers: [
+            McpServerCapability(name: 'github', status: githubStatus),
+            const McpServerCapability(name: 'figma', status: 'connected'),
+          ],
+        );
+      await tester.pumpWidget(_wrapRouter(api));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(LoomButton, 'Use Template').at(1));
-    await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(LoomButton, 'Use Template').at(1));
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('Some steps will be left out. Continue?'),
-        findsOneWidget);
+      expect(find.textContaining('Some steps will be left out. Continue?'),
+          githubStatus == 'failed' ? findsOneWidget : findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('A rejected selection shows a message and does not navigate',

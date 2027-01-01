@@ -145,6 +145,74 @@ class AcpAgentBackendBVT {
     }
 
     @Test
+    @DisplayName("a request within the auto-approve level is allowed without asking")
+    void autoApprovesWithinLevel() throws Exception {
+        backend = fakeAgent("permission-outcome");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.COMMANDS)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(session, "go", events::add);
+
+        assertEquals("selected:allow", tokens(events));
+        assertTrue(
+                events.stream()
+                        .noneMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST));
+        // The decision is still recorded, with what was approved.
+        AgentBackendEvent auto =
+                events.stream()
+                        .filter(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED)
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals("auto", auto.getPermissionDecision());
+        assertTrue(auto.getPermissionDescription().contains("[commands]"));
+    }
+
+    @Test
+    @DisplayName("a request that says 'other' takes the kind its tool call announced")
+    void usesAnnouncedKindWhenRequestSaysOther() throws Exception {
+        backend = fakeAgent("permission-after-call");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.COMMANDS)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(session, "go", events::add);
+
+        assertEquals("selected:allow", tokens(events));
+    }
+
+    @Test
+    @DisplayName("a request beyond the auto-approve level still waits for the user")
+    void asksBeyondLevel() throws Exception {
+        backend = fakeAgent("permission-outcome");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.WRITE) // the fake asks to run a command
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.getPermissionStore()
+                                .resolve(event.getRequestId(), PermissionDecision.DENY);
+                    }
+                });
+
+        assertEquals("selected:reject", tokens(events));
+    }
+
+    @Test
     @DisplayName("an unanswered permission request is reported as expired and dropped")
     void permissionExpires() throws Exception {
         backend = fakeAgent("ask-permission", Duration.ofMillis(500));

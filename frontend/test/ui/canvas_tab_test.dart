@@ -449,7 +449,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.byType(PermissionRequestBanner), findsOneWidget);
-    expect(find.textContaining('git push origin main'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(PermissionRequestBanner),
+        matching: find.textContaining('git push origin main'),
+      ),
+      findsOneWidget,
+    );
 
     // Tap Allow
     await tester.tap(find.widgetWithText(LoomButton, 'Allow'));
@@ -458,6 +464,44 @@ void main() {
 
     expect(api.permissionCalls, contains('sess-123/req-999/allow'));
     expect(find.byType(PermissionRequestBanner), findsNothing);
+  });
+
+  testWidgets('An auto-approved request is logged in the output, no banner',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+    await _run(tester);
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'SESSION_STARTED',
+      'sessionId': 'sess-123',
+      'timestamp': 1000,
+    }));
+    await tester.pump();
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'AGENT_TOKEN',
+      'sessionId': 'sess-123',
+      'nodeId': 'worker',
+      'timestamp': 1004,
+      'data': {'token': 'hi'},
+    }));
+    await tester.pump();
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'AGENT_PERMISSION_RESOLVED',
+      'sessionId': 'sess-123',
+      'nodeId': 'worker',
+      'timestamp': 1005,
+      'data': {
+        'requestId': 'req-1',
+        'decision': 'auto',
+        'description': 'Run ls [commands]',
+      },
+    }));
+    await tester.pump();
+
+    expect(find.byType(PermissionRequestBanner), findsNothing);
+    expect(find.textContaining('Auto-approved: Run ls [commands]'),
+        findsOneWidget);
   });
 
   testWidgets('Stop button asks for confirmation and aborts session',
@@ -689,6 +733,22 @@ void main() {
 
     expect(api.putCalls['/workflows/wf-1'], {'name': 'Renamed WF'});
   });
+  testWidgets('Auto-approve saves the chosen level in the workflow metadata',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Auto-approve: Ask every time'));
+    await tester.tap(find.text('Auto-approve: Ask every time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reads + edits'));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    expect((sent['metadata'] as Map)['autoApprove'], 'write');
+  });
+
+
 
   testWidgets('Delete workflow asks first, then removes it', (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));

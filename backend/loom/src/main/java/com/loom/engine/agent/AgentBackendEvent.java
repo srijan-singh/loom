@@ -70,13 +70,14 @@ public class AgentBackendEvent {
 
     /**
      * Human-readable description of the permission being requested; non-null for {@link
-     * Type#PERMISSION_REQUEST}.
+     * Type#PERMISSION_REQUEST}, and for a {@link Type#PERMISSION_RESOLVED} that was auto-approved.
      */
     private String permissionDescription;
 
     /**
      * How the permission request ended ({@code "allow"} or {@code "deny"} for a user decision,
-     * {@code "expired"} on timeout, {@code "cancelled"} if interrupted); non-null for {@link
+     * {@code "expired"} on timeout, {@code "cancelled"} if interrupted, {@code "auto"} if the
+     * workflow's auto-approve level allowed it without asking); non-null for {@link
      * Type#PERMISSION_RESOLVED}.
      */
     private String permissionDecision;
@@ -116,6 +117,22 @@ public class AgentBackendEvent {
     public static AgentBackendEvent permissionResolved(String requestId, String decision) {
         return new AgentBackendEvent(
                 Type.PERMISSION_RESOLVED, null, null, null, null, requestId, null, decision, null);
+    }
+
+    /**
+     * A request allowed by the auto-approve level: it is never pending, so one event records it.
+     */
+    public static AgentBackendEvent permissionAutoApproved(String requestId, String description) {
+        return new AgentBackendEvent(
+                Type.PERMISSION_RESOLVED,
+                null,
+                null,
+                null,
+                null,
+                requestId,
+                description,
+                "auto",
+                null);
     }
 
     public static AgentBackendEvent sessionEndSuccess() {

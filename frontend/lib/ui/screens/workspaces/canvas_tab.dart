@@ -24,6 +24,15 @@ import 'package:loom_ui/ui/screens/workspaces/canvas/permission_request_banner.d
 import 'package:loom_ui/ui/screens/workspaces/canvas/workflow_graph_painter.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
+/// What a workflow's agents may do without asking; keys are what the engine
+/// reads from the workflow's `metadata.autoApprove`.
+const _autoApproveLabels = {
+  'ask': 'Ask every time',
+  'read': 'Reads',
+  'write': 'Reads + edits',
+  'commands': 'Reads, edits + commands',
+};
+
 class CanvasTab extends ConsumerStatefulWidget {
   final String? workspaceId;
 
@@ -522,6 +531,16 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     }
   }
 
+  /// Saves how much the workflow's agents may do without asking; the engine
+  /// reads it when a session starts, so it applies to the next session.
+  Future<void> _handleAutoApprove(
+    String workspaceId,
+    WorkflowDefinition workflow,
+    String level,
+  ) => _saveWorkflow(workspaceId, workflow, {
+    'metadata': {...?workflow.metadata, 'autoApprove': level},
+  }, 'Could not update auto-approve');
+
   @override
   Widget build(BuildContext context) {
     final workspaceId = widget.workspaceId;
@@ -667,6 +686,32 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                             ? null
                             : () => _handleUndo(workspaceId),
                       ),
+                      const SizedBox(width: 16),
+                      // MapEntry, not String: other menus here are
+                      // PopupMenuButton<String> and tests find them by type.
+                      PopupMenuButton<MapEntry<String, String>>(
+                        tooltip: 'What agents may do without asking',
+                        enabled: !busy && !canvasState.isRunning,
+                        onSelected: (level) => _handleAutoApprove(
+                          workspaceId,
+                          activeWorkflow,
+                          level.key,
+                        ),
+                        itemBuilder: (_) => [
+                          for (final e in _autoApproveLabels.entries)
+                            PopupMenuItem(value: e, child: Text(e.value)),
+                        ],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Auto-approve: ${_autoApproveLabels[activeWorkflow.metadata?['autoApprove']] ?? _autoApproveLabels['ask']}',
+                              style: TextStyle(fontSize: 12, color: colors.ink),
+                            ),
+                            const Icon(Icons.arrow_drop_down, size: 18),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -681,14 +726,6 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                   canvasState.sessionNumber,
                 ),
                 onStop: () => _handleStop(workspaceId),
-              ),
-
-            // Permission Request Banner
-            if (permission != null)
-              PermissionRequestBanner(
-                request: permission,
-                onAllow: () => _answerPermission(permission, true),
-                onDeny: () => _answerPermission(permission, false),
               ),
 
             // Completion, stop-requested or error banner
@@ -858,35 +895,54 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                           ),
                         ),
 
-                        // Live Output Panel (Slide up bottom panel)
-                        if (canvasState.activeNodeId != null)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: LiveOutputPanel(
-                              title:
-                                  activeWorkflow.nodes
-                                      .where(
-                                        (n) => n.id == canvasState.activeNodeId,
-                                      )
-                                      .firstOrNull
-                                      ?.label ??
-                                  canvasState.activeNodeId!,
-                              subtitle:
-                                  agentNames[activeWorkflow.nodes
-                                      .where(
-                                        (n) => n.id == canvasState.activeNodeId,
-                                      )
-                                      .firstOrNull
-                                      ?.agentDefinitionId],
-                              tokens:
-                                  canvasState.nodeTokens[canvasState
-                                      .activeNodeId!] ??
-                                  const [],
-                              onClose: () => canvasNotifier.selectNode(null),
-                            ),
+                        // Bottom panel: the agent's pending request, answered
+                        // live, above its output.
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (permission != null)
+                                PermissionRequestBanner(
+                                  request: permission,
+                                  onAllow: () =>
+                                      _answerPermission(permission, true),
+                                  onDeny: () =>
+                                      _answerPermission(permission, false),
+                                ),
+                              if (canvasState.activeNodeId != null)
+                                LiveOutputPanel(
+                                  title:
+                                      activeWorkflow.nodes
+                                          .where(
+                                            (n) =>
+                                                n.id ==
+                                                canvasState.activeNodeId,
+                                          )
+                                          .firstOrNull
+                                          ?.label ??
+                                      canvasState.activeNodeId!,
+                                  subtitle:
+                                      agentNames[activeWorkflow.nodes
+                                          .where(
+                                            (n) =>
+                                                n.id ==
+                                                canvasState.activeNodeId,
+                                          )
+                                          .firstOrNull
+                                          ?.agentDefinitionId],
+                                  tokens:
+                                      canvasState.nodeTokens[canvasState
+                                          .activeNodeId!] ??
+                                      const [],
+                                  onClose: () =>
+                                      canvasNotifier.selectNode(null),
+                                ),
+                            ],
                           ),
+                        ),
                       ],
                     ),
             ),

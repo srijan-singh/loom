@@ -49,6 +49,8 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolKind;
  *   <li>{@code ask-permission} asks for permission, answers {@code allowed} or {@code denied}
  *   <li>{@code permission-outcome} offers allow and reject options, answers the raw outcome: {@code
  *       selected:<optionId>} or {@code cancelled}
+ *   <li>{@code permission-after-call} announces a tool call of kind execute, then asks for
+ *       permission for it as kind other (as OpenCode does for access outside the worktree)
  *   <li>{@code deny-required} asks for permission and fails the turn if it is approved
  *   <li>{@code tool} runs one tool call whose completion update omits the tool name and rawOutput
  *   <li>{@code exit-on-prompt} dies as soon as a prompt arrives
@@ -74,7 +76,12 @@ public final class FakeAcpAgent {
                                                 ctx.askPermission("run a tool")
                                                         ? "allowed"
                                                         : "denied");
-                                case "permission-outcome" -> ctx.sendMessage(outcome(ctx));
+                                case "permission-outcome" ->
+                                        ctx.sendMessage(outcome(ctx, ToolKind.EXECUTE));
+                                case "permission-after-call" -> {
+                                    announceTool(ctx);
+                                    ctx.sendMessage(outcome(ctx, ToolKind.OTHER));
+                                }
                                 case "deny-required" -> {
                                     if (ctx.askPermission("run a tool")) {
                                         throw new IllegalStateException("permission was approved");
@@ -91,7 +98,7 @@ public final class FakeAcpAgent {
                 .run();
     }
 
-    private static String outcome(SyncPromptContext ctx) {
+    private static String outcome(SyncPromptContext ctx, ToolKind kind) {
         var response =
                 ctx.client()
                         .requestPermission(
@@ -100,7 +107,7 @@ public final class FakeAcpAgent {
                                         new ToolCallUpdate(
                                                 "perm-1",
                                                 "run a tool",
-                                                ToolKind.EXECUTE,
+                                                kind,
                                                 ToolCallStatus.PENDING),
                                         List.of(
                                                 new PermissionOption(
@@ -114,6 +121,22 @@ public final class FakeAcpAgent {
         return response.outcome() instanceof PermissionSelected selected
                 ? "selected:" + selected.optionId()
                 : "cancelled";
+    }
+
+    private static void announceTool(SyncPromptContext ctx) {
+        ctx.sendSessionUpdate(
+                new ToolCall(
+                        "tool_call",
+                        "perm-1",
+                        "run a tool",
+                        "bash",
+                        ToolKind.EXECUTE,
+                        ToolCallStatus.PENDING,
+                        null,
+                        null,
+                        java.util.Map.of("command", "ls"),
+                        null,
+                        null));
     }
 
     private static void runTool(SyncPromptContext ctx) {

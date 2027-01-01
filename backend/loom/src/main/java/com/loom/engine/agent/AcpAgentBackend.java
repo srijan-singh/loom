@@ -99,6 +99,14 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     /** Sessions aborted while a prompt was running: they may no longer be granted anything. */
     private final Set<String> abortedSessions = ConcurrentHashMap.newKeySet();
 
+    /** Requests each ACP session may approve on its own; absent means every request waits. */
+    private final ConcurrentHashMap<String, ApprovalLevel> autoApprovals =
+            new ConcurrentHashMap<>();
+
+    /** Tool kinds by session, then tool call id: a permission request may only say "other". */
+    private final ConcurrentHashMap<String, ConcurrentHashMap<String, AcpSchema.ToolKind>>
+            toolKinds = new ConcurrentHashMap<>();
+
     /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> toolNames =
             new ConcurrentHashMap<>();
@@ -272,6 +280,9 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             if (request.getModel() != null && !request.getModel().isBlank()) {
                 selectModel(active, created, request.getModel().trim());
             }
+            if (request.getAutoApprove() != null) {
+                autoApprovals.put(created.sessionId(), request.getAutoApprove());
+            }
             return created.sessionId();
         } catch (RuntimeException e) {
             throw new AgentBackendException("session/new failed: " + e.getMessage(), e);
@@ -324,7 +335,9 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             subscriber.onEvent(AgentBackendEvent.sessionEndError(String.valueOf(e.getMessage())));
         } finally {
             subscribers.remove(sessionId);
+            autoApprovals.remove(sessionId);
             toolNames.remove(sessionId);
+            toolKinds.remove(sessionId);
             revokePermissionRequests(sessionId);
             abortedSessions.remove(sessionId);
         }
@@ -401,6 +414,12 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             toolNames
                     .computeIfAbsent(sessionId, id -> new ConcurrentHashMap<>())
                     .put(String.valueOf(call.toolCallId()), name);
+            if (call.kind() != null) {
+                toolKinds
+                        .computeIfAbsent(sessionId, id -> new ConcurrentHashMap<>())
+                        .put(String.valueOf(call.toolCallId()), call.kind());
+            }
+            log.info("Agent action in ACP session {}: {} ({})", sessionId, name, call.kind());
             subscriber.onEvent(AgentBackendEvent.toolCall(name, toMap(call.rawInput())));
         } else if (update instanceof ToolCallUpdateNotification result
                 && (ToolCallStatus.COMPLETED.equals(result.status())
@@ -447,6 +466,33 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         if (subscriber == null || abortedSessions.contains(request.sessionId())) {
             return new RequestPermissionResponse(new PermissionCancelled());
         }
+        ApprovalLevel auto = autoApprovals.getOrDefault(request.sessionId(), ApprovalLevel.ASK);
+        ApprovalLevel needed = approvalNeeded(requestKind(request));
+        // A lasting grant would outlive this session's policy, so only "once" is approved here.
+        if (auto.covers(needed)
+                && request.options() != null
+                && request.options().stream()
+                        .anyMatch(o -> PermissionOptionKind.ALLOW_ONCE.equals(o.kind()))) {
+            String title = request.toolCall().title();
+            log.info(
+                    "Auto-approved a {} request in ACP session {}: {}",
+                    needed,
+                    request.sessionId(),
+                    title);
+            subscriber.onEvent(
+                    AgentBackendEvent.permissionAutoApproved(
+                            UUID.randomUUID().toString(),
+                            (title == null ? "Agent action" : title)
+                                    + " ["
+                                    + needed.name().toLowerCase(Locale.ROOT)
+                                    + "]"));
+            return responseFor(PermissionDecision.ALLOW, request.options());
+        }
+        log.info(
+                "Asking the user: {} request in ACP session {} (auto-approve {})",
+                needed,
+                request.sessionId(),
+                auto);
         String requestId = UUID.randomUUID().toString();
         var decisionFuture = permissionStore.register(requestId);
         openPermissionRequests
@@ -487,6 +533,38 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                 open.remove(requestId);
             }
         }
+    }
+
+    /**
+     * The kind of tool a request is for. OpenCode sends {@code other} on a request that is not the
+     * tool call itself (such as access outside the worktree), so the kind the tool call announced
+     * is used then.
+     */
+    private AcpSchema.ToolKind requestKind(RequestPermissionRequest request) {
+        if (request.toolCall() == null) {
+            return null;
+        }
+        AcpSchema.ToolKind kind = request.toolCall().kind();
+        Map<String, AcpSchema.ToolKind> known = toolKinds.get(request.sessionId());
+        if ((kind == null || kind == AcpSchema.ToolKind.OTHER) && known != null) {
+            AcpSchema.ToolKind announced =
+                    known.get(String.valueOf(request.toolCall().toolCallId()));
+            return announced != null ? announced : kind;
+        }
+        return kind;
+    }
+
+    /** The level a tool kind needs; {@code null} (never auto-approved) for kinds not known safe. */
+    private static ApprovalLevel approvalNeeded(AcpSchema.ToolKind kind) {
+        if (kind == null) {
+            return null;
+        }
+        return switch (kind) {
+            case READ, SEARCH, THINK -> ApprovalLevel.READ;
+            case EDIT, MOVE, DELETE -> ApprovalLevel.WRITE;
+            case EXECUTE, FETCH -> ApprovalLevel.COMMANDS;
+            default -> null;
+        };
     }
 
     /**

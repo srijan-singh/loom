@@ -122,6 +122,10 @@ public class AgentNodeExecutor {
     @SuppressWarnings("checkstyle:VisibilityModifier")
     long endSettleSeconds = 30;
 
+    /** Loom session id → requests its agents may approve without asking. */
+    private final ConcurrentHashMap<String, ApprovalLevel> autoApprovals =
+            new ConcurrentHashMap<>();
+
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
@@ -166,6 +170,15 @@ public class AgentNodeExecutor {
     public AgentNodeExecutor withRepoRoot(String root) {
         workspaces.setRepoRoot(root);
         return this;
+    }
+
+    /** Sets what the session's agents may do without asking; {@code null} clears it. */
+    public void setAutoApprove(String sessionId, ApprovalLevel level) {
+        if (level == null) {
+            autoApprovals.remove(sessionId);
+        } else {
+            autoApprovals.put(sessionId, level);
+        }
     }
 
     /**
@@ -510,6 +523,7 @@ public class AgentNodeExecutor {
                             .agentId(agent.getId())
                             .worktreePath(directory)
                             .model(agent.getModel())
+                            .autoApprove(autoApprovals.get(sessionId))
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);
@@ -602,8 +616,17 @@ public class AgentNodeExecutor {
                     transcript,
                     "[tool result] " + event.getToolName() + ": " + event.getToolResult());
         } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+            appendLine(transcript, "[permission requested] " + event.getPermissionDescription());
             pendingPermissions.merge(key(session.getId(), node.getId()), 1, Integer::sum);
         } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED) {
+            appendLine(
+                    transcript,
+                    "[permission "
+                            + event.getPermissionDecision()
+                            + "] "
+                            + (event.getPermissionDescription() == null
+                                    ? ""
+                                    : event.getPermissionDescription()));
             pendingPermissions.computeIfPresent(
                     key(session.getId(), node.getId()), (k, open) -> open > 1 ? open - 1 : null);
         } else if (event.getType() == AgentBackendEvent.Type.SESSION_END_ERROR) {

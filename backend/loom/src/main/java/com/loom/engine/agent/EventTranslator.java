@@ -102,6 +102,9 @@ public class EventTranslator {
             case PERMISSION_RESOLVED:
                 data.put("requestId", rawEvent.getRequestId());
                 data.put("decision", rawEvent.getPermissionDecision());
+                if (rawEvent.getPermissionDescription() != null) {
+                    data.put("description", rawEvent.getPermissionDescription());
+                }
                 eventType = EventType.AGENT_PERMISSION_RESOLVED;
                 break;
 

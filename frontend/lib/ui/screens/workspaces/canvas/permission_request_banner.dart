@@ -27,7 +27,7 @@ class PermissionRequestBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.warningTint,
         border: Border(
-          bottom: BorderSide(color: colors.warning.withValues(alpha: 0.3)),
+          top: BorderSide(color: colors.warning.withValues(alpha: 0.3)),
         ),
       ),
       child: Row(

@@ -142,7 +142,7 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     if (value.activeSessionId != null || value.isStarting) return;
     final sessions = ref.read(workspaceSessionsProvider(workspaceId)).value;
     if (sessions == null) return;
-    value = value.copyWith(sessionNumber: sessions.length + 1);
+    value = value.copyWith(sessionNumber: nextSessionNumber(sessions));
 
     final workflows = ref.read(workspaceWorkflowsProvider(workspaceId)).value;
     if (workflows == null) return;
@@ -355,11 +355,16 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
   void _finish(SessionStatus status, {String? error}) {
     _unconfirmedSessionId = null;
     final ok = status == SessionStatus.completed;
+    final title = sessionTitleFor(
+      ref.read(workspaceSessionsProvider(workspaceId)).value,
+      value.activeSessionId,
+      value.sessionNumber,
+    );
     value = value.copyWith(
       sessionStatus: () => status,
       bannerMessage: () => ok
-          ? 'Session #${value.sessionNumber} completed'
-          : 'Session #${value.sessionNumber} failed: '
+          ? '$title completed'
+          : '$title failed: '
               '${error ?? 'Session failed'}',
       isErrorBanner: !ok,
     );
@@ -458,8 +463,7 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
       if (sessionId == null) {
         final sessions =
             await ref.read(workspaceSessionsProvider(workspaceId).future);
-        final nextSessionNumber = sessions.length + 1;
-
+        
         final sessionRes = await client.post(
           '/sessions',
           data: {
@@ -475,7 +479,9 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
         value = value.copyWith(
           activeSessionId: () => createdId,
           sessionStatus: () => SessionStatus.running,
-          sessionNumber: nextSessionNumber,
+          sessionNumber:
+              (sessionRes['number'] as num?)?.toInt() ??
+              nextSessionNumber(sessions),
           nodeStatuses: {
             for (final node in wf.nodes) node.id: AgentExecutionStatus.waiting,
           },

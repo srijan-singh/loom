@@ -7,8 +7,7 @@ import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/confirm_dialog.dart';
 import 'package:loom_ui/ui/components/empty_state.dart';
-import 'package:loom_ui/ui/components/loom_button.dart';
-import 'package:loom_ui/ui/components/loom_text_field.dart';
+import 'package:loom_ui/ui/components/rename_dialog.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas_tab.dart';
 import 'package:loom_ui/ui/screens/workspaces/knowledge_tab.dart';
 import 'package:loom_ui/ui/screens/workspaces/sessions_tab.dart';
@@ -54,7 +53,8 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
   Future<void> _rename(String currentName) async {
     final name = await showDialog<String>(
       context: context,
-      builder: (_) => _RenameDialog(initial: currentName),
+      builder: (_) =>
+          RenameDialog(title: 'Rename workspace', initial: currentName),
     );
     if (name == null || name == currentName || !mounted) return;
     final container = ProviderScope.containerOf(context, listen: false);
@@ -75,7 +75,8 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
       context,
       title: 'Delete "$name"?',
       message:
-          'Its sessions and knowledge are deleted too. This cannot be undone.',
+          'Its workflows, sessions, knowledge, git branches and worktrees are '
+          'deleted too. This cannot be undone.',
       confirmLabel: 'Delete',
       isDestructive: true,
     );
@@ -83,11 +84,18 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
     final container = ProviderScope.containerOf(context, listen: false);
     final workspaceId = widget.workspaceId;
     try {
-      await container
-          .read(apiClientProvider)
-          .delete('/workspaces/$workspaceId');
+      await deleteDiscarding(
+        container.read(apiClientProvider),
+        '/workspaces/$workspaceId',
+        (branches) async =>
+            mounted && await ConfirmDialog.discardUnmerged(context, branches),
+      );
       container.invalidate(workspacesProvider);
+      container.invalidate(allWorkflowsProvider);
+      container.invalidate(allSessionsProvider);
       if (mounted) context.go(Routes.workspaces);
+    } on UnmergedWork {
+      if (mounted) _toast('$name was kept: its git work is not merged.');
     } on DioException catch (e) {
       if (mounted) {
         _toast(
@@ -202,84 +210,6 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _RenameDialog extends StatefulWidget {
-  final String initial;
-  const _RenameDialog({required this.initial});
-
-  @override
-  State<_RenameDialog> createState() => _RenameDialogState();
-}
-
-class _RenameDialogState extends State<_RenameDialog> {
-  late final _name = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = LoomColors.of(context);
-    final valid = _name.text.trim().isNotEmpty;
-
-    return Dialog(
-      backgroundColor: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(LoomRadius.window),
-        side: BorderSide(color: colors.line),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
-          padding: const EdgeInsets.all(LoomSpace.s24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Rename workspace',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: colors.ink,
-                ),
-              ),
-              const SizedBox(height: LoomSpace.s16),
-              LoomTextField(
-                label: 'Name',
-                controller: _name,
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: LoomSpace.s24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  LoomButton(
-                    label: 'Cancel',
-                    variant: LoomButtonVariant.secondary,
-                    compact: true,
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: LoomSpace.s8),
-                  LoomButton(
-                    label: 'Rename',
-                    compact: true,
-                    onPressed: valid
-                        ? () => Navigator.of(context).pop(_name.text.trim())
-                        : null,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

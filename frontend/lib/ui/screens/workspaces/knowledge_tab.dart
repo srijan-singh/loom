@@ -1,22 +1,31 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/workspace_knowledge.dart';
 import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/router/router.dart';
+import 'package:loom_ui/services/api_client.dart';
+import 'package:loom_ui/ui/components/confirm_dialog.dart';
 import 'package:loom_ui/ui/components/empty_state.dart';
 import 'package:loom_ui/ui/components/knowledge_card.dart';
+import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
-/// "AgentName · Session #N", or whichever part is known; null when neither is.
+/// "AgentName · Session #N" (or the session's name; "(deleted)" after it is
+/// pruned), or whichever part is known; null when none is.
 String? knowledgeByline(
   WorkspaceKnowledge entry,
   Map<String, String> agentNames,
-  Map<String, int> sessionNumbers,
+  Map<String, String> sessionTitles,
 ) {
   final agent = agentNames[entry.agentDefinitionId];
-  final number = sessionNumbers[entry.sessionId];
-  final parts = [?agent, if (number != null) 'Session #$number'];
+  final removed = entry.removedSession;
+  final parts = [
+    ?agent,
+    ?sessionTitles[entry.sessionId],
+    if (removed != null) '$removed (deleted)',
+  ];
   return parts.isEmpty ? null : parts.join(' · ');
 }
 
@@ -36,6 +45,34 @@ class _KnowledgeTabState extends ConsumerState<KnowledgeTab>
   @override
   bool get wantKeepAlive => true;
 
+  /// Deletes the reports whose session was deleted, after confirmation.
+  Future<void> _deleteOrphans(List<WorkspaceKnowledge> entries) async {
+    final orphans = entries.where((e) => e.removedSession != null).toList();
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: 'Delete ${orphans.length} reports?',
+      message:
+          'These reports came from sessions that were deleted. This cannot be undone.',
+      confirmLabel: 'Delete',
+      isDestructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      for (final e in orphans) {
+        await container
+            .read(apiClientProvider)
+            .delete('/workspaces/${widget.workspaceId}/knowledge/${e.id}');
+      }
+    } on DioException {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not delete every report.')),
+      );
+    }
+    container.invalidate(workspaceKnowledgeProvider(widget.workspaceId));
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -44,7 +81,7 @@ class _KnowledgeTabState extends ConsumerState<KnowledgeTab>
       workspaceKnowledgeProvider(widget.workspaceId),
     );
     final agentNames = ref.watch(agentNamesProvider);
-    final numbers = sessionNumbers(
+    final titles = sessionTitles(
       ref.watch(workspaceSessionsProvider(widget.workspaceId)).value ??
           const [],
     );
@@ -130,10 +167,17 @@ class _KnowledgeTabState extends ConsumerState<KnowledgeTab>
                   key: PageStorageKey('knowledge-${widget.workspaceId}'),
                   padding: const EdgeInsets.only(bottom: 28),
                   children: [
+                    if (entries.any((e) => e.removedSession != null))
+                      _DeletedSessionsNotice(
+                        count: entries
+                            .where((e) => e.removedSession != null)
+                            .length,
+                        onDelete: () => _deleteOrphans(entries),
+                      ),
                     for (final e in shown)
                       KnowledgeCard(
                         entry: e,
-                        byline: knowledgeByline(e, agentNames, numbers),
+                        byline: knowledgeByline(e, agentNames, titles),
                         onTap: () => context.push(
                           '${Routes.workspaces}/${widget.workspaceId}'
                           '/knowledge/${e.id}',
@@ -143,6 +187,48 @@ class _KnowledgeTabState extends ConsumerState<KnowledgeTab>
                 );
               },
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tells the user that some reports outlived their session, and offers to delete them.
+class _DeletedSessionsNotice extends StatelessWidget {
+  final int count;
+  final VoidCallback onDelete;
+
+  const _DeletedSessionsNotice({required this.count, required this.onDelete});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LoomColors.of(context);
+    return Container(
+      key: const ValueKey('knowledge-deleted-sessions'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.sunken,
+        borderRadius: BorderRadius.circular(LoomRadius.control),
+        border: Border.all(color: colors.line),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '$count ${count == 1 ? 'report comes' : 'reports come'} from '
+              'sessions that were deleted. They are kept and agents still read '
+              'them.',
+              style: TextStyle(fontSize: 13, color: colors.ink2),
+            ),
+          ),
+          const SizedBox(width: 12),
+          LoomButton(
+            label: 'Delete them',
+            variant: LoomButtonVariant.secondary,
+            compact: true,
+            onPressed: onDelete,
           ),
         ],
       ),

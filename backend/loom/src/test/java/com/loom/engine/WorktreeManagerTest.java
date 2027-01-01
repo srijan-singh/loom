@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -57,5 +58,42 @@ class WorktreeManagerTest {
 
         assertThat(manager.cleanup(worktree)).isTrue();
         assertThat(Files.exists(Path.of(worktree))).isFalse();
+    }
+
+    @Test
+    void removeSessionLeavesNothingOfTheSessionAndNothingOfOthers(@TempDir Path tmp)
+            throws Exception {
+        Path repo = Files.createDirectory(tmp.resolve("repo"));
+        git(repo, "init");
+        String[] id = {"-c", "user.name=t", "-c", "user.email=t@t"};
+        git(repo, id[0], id[1], id[2], id[3], "commit", "--allow-empty", "-m", "init");
+        git(repo, "branch", "loom/session-s1"); // same commit as HEAD, so merged
+        git(repo, "branch", "loom/session-s1-head-5");
+        git(repo, "branch", "loom/session-s10"); // another session whose id starts with s1
+        git(repo, "branch", "loom/e1-n1-1-99"); // preserved by execution e1
+        git(repo, "branch", "feature");
+        git(repo, "checkout", "-q", "-b", "loom/session-s1-work");
+        git(repo, id[0], id[1], id[2], id[3], "commit", "--allow-empty", "-m", "work");
+        git(repo, "checkout", "-q", "-"); // back to the initial branch; the work branch is ahead
+        git(repo, "branch", "-m", "loom/session-s1-work", "loom/e1-n2-1-100");
+        WorktreeManager manager = new WorktreeManager(tmp.resolve("wt").toString());
+        String path = repo.toString();
+        String worktree = manager.create("n1", "e1", path);
+
+        List<String> branches = manager.sessionBranches(path, "s1", List.of("e1"));
+        assertThat(branches)
+                .containsExactlyInAnyOrder(
+                        "loom/session-s1",
+                        "loom/session-s1-head-5",
+                        "loom/e1-n1-1-99",
+                        "loom/e1-n2-1-100");
+        assertThat(manager.unmergedBranches(path, branches)).containsExactly("loom/e1-n2-1-100");
+
+        assertThat(manager.removeSession(path, "s1", List.of("e1"), branches)).isEmpty();
+
+        assertThat(Files.exists(Path.of(worktree))).isFalse();
+        assertThat(manager.sessionBranches(path, "s1", List.of("e1"))).isEmpty();
+        assertThat(manager.sessionBranches(path, "s10", List.of()))
+                .containsExactly("loom/session-s10");
     }
 }

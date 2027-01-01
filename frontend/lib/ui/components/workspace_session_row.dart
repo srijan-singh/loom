@@ -6,6 +6,7 @@ import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/ui/components/agent_execution_row.dart';
 import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/components/output_modal.dart';
+import 'package:loom_ui/ui/components/rename_dialog.dart';
 import 'package:loom_ui/ui/components/report_modal.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 import 'package:loom_ui/utils/format.dart';
@@ -17,12 +18,12 @@ import 'package:loom_ui/utils/format.dart';
 /// (Not the dashboard's `SessionRow`, which is a flat list entry.)
 class WorkspaceSessionRow extends ConsumerStatefulWidget {
   final Session session;
-  final int number;
+  final String title;
   final VoidCallback onOpenCanvas;
 
   const WorkspaceSessionRow({
     required this.session,
-    required this.number,
+    required this.title,
     required this.onOpenCanvas,
     super.key,
   });
@@ -62,13 +63,21 @@ class _WorkspaceSessionRowState extends ConsumerState<WorkspaceSessionRow> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Session #${widget.number}',
+                      widget.title,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                         color: colors.ink,
                       ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Rename',
+                    iconSize: 16,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.edit_outlined, color: colors.ink3),
+                    onPressed: () =>
+                        promptRenameSession(context, s, widget.title),
                   ),
                   Text(
                     relativeTime(s.startedAt),

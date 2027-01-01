@@ -1,15 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:loom_ui/models/session.dart';
-import 'package:loom_ui/models/workflow_event.dart';
-import 'package:loom_ui/providers/permission_providers.dart';
+import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/empty_state.dart';
 import 'package:loom_ui/ui/components/loom_button.dart';
-import 'package:loom_ui/ui/components/session_row.dart';
 import 'package:loom_ui/ui/components/stat_card.dart';
+import 'package:loom_ui/ui/screens/sessions_screen.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 // ---------------------------------------------------------------------------
@@ -19,23 +17,6 @@ import 'package:loom_ui/ui/theme/loom_theme.dart';
 final _agentsCountProvider = FutureProvider.autoDispose<int>((ref) async {
   final list = await ref.watch(apiClientProvider).getAgents();
   return list.length;
-});
-
-final _recentSessionsProvider = FutureProvider.autoDispose<List<Session>>((
-  ref,
-) async {
-  // A session starting or ending changes the list; reload it instead of
-  // showing what was true when the screen opened.
-  final sub = ref.watch(sseServiceProvider).events.listen((event) {
-    if (event.type == WorkflowEventType.sessionStarted ||
-        event.type == WorkflowEventType.sessionCompleted ||
-        event.type == WorkflowEventType.sessionFailed) {
-      ref.invalidateSelf();
-    }
-  });
-  ref.onDispose(sub.cancel);
-  final list = await ref.watch(apiClientProvider).getRecentSessions(limit: 5);
-  return list.map((j) => Session.fromJson(j as Map<String, dynamic>)).toList();
 });
 
 // ---------------------------------------------------------------------------
@@ -49,7 +30,7 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = LoomColors.of(context);
     final agentsAsync = ref.watch(_agentsCountProvider);
-    final sessionsAsync = ref.watch(_recentSessionsProvider);
+    final sessionsAsync = ref.watch(allSessionsProvider);
 
     // New-user: show checklist instead of stat card when there are no agents
     final isNewUser = agentsAsync.hasValue && agentsAsync.value == 0;
@@ -105,17 +86,17 @@ class DashboardScreen extends ConsumerWidget {
             const SizedBox(height: 28),
 
             // ----------------------------------------------------------------
-            // Recent Sessions
+            // Recent workflows
             // ----------------------------------------------------------------
             Row(
               children: [
                 Text(
-                  'Recent sessions',
+                  'Recent workflows',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const Spacer(),
                 GestureDetector(
-                  onTap: () {},
+                  onTap: () => context.go(Routes.sessions),
                   child: Text(
                     'View all',
                     style: TextStyle(
@@ -133,7 +114,7 @@ class DashboardScreen extends ConsumerWidget {
               loading: () => _SkeletonRows(colors: colors),
               error: (_, _) => EmptyState(
                 icon: Icons.error_outline_rounded,
-                headline: 'Could not load sessions',
+                headline: 'Could not load workflows',
                 body: 'Make sure the Loom engine is running.',
                 colors: colors,
               ),
@@ -141,20 +122,13 @@ class DashboardScreen extends ConsumerWidget {
                   ? EmptyState(
                       icon: Icons.history_rounded,
                       headline: 'Run your first workflow',
-                      body: 'Sessions appear here once a workflow runs.',
+                      body: 'Workflows appear here once you run one.',
                       colors: colors,
                     )
-                  : Column(
-                      children: sessions
-                          .map(
-                            (s) => SessionRow(
-                              session: s,
-                              workflowName: s.workflowDefinitionId ?? 'Deleted workflow',
-                              onTap: () =>
-                                  context.go('${Routes.sessions}/${s.id}'),
-                            ),
-                          )
-                          .toList(),
+                  : WorkflowGroups(
+                      sessions: sessions,
+                      maxWorkflows: 5,
+                      maxSessions: 0,
                     ),
             ),
             const SizedBox(height: 28),

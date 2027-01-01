@@ -75,7 +75,14 @@ public class DatabaseManager {
                             + " (SELECT MIN(rowid) FROM workspace_workflows"
                             + " GROUP BY workspace_id, workflow_definition_id)",
                     "CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_workflows_pair"
-                            + " ON workspace_workflows (workspace_id, workflow_definition_id)");
+                            + " ON workspace_workflows (workspace_id, workflow_definition_id)",
+                    "ALTER TABLE sessions ADD COLUMN name TEXT",
+                    "ALTER TABLE sessions ADD COLUMN number INTEGER",
+                    "UPDATE sessions SET number = (SELECT COUNT(*) FROM sessions s2"
+                            + " WHERE s2.workspace_id = sessions.workspace_id"
+                            + " AND (s2.started_at < sessions.started_at"
+                            + " OR (s2.started_at = sessions.started_at AND s2.id <= sessions.id)))",
+                    "ALTER TABLE workspace_knowledge ADD COLUMN source_session_label TEXT");
 
     private final String jdbcUrl;
 

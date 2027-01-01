@@ -27,6 +27,7 @@ import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
 
 import com.loom.auth.TokenGenerator;
+import com.loom.engine.RepoSessionGit;
 import com.loom.engine.StartupReconciler;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
@@ -162,6 +163,9 @@ public class Main {
                         knowledgeRepo,
                         graphResolver);
 
+        if (repoRoot != null) {
+            localServer.withSessionGit(new RepoSessionGit(worktreeManager, repoRoot));
+        }
         if (agentConnection != null) {
             localServer.withAgentConnection(agentConnection);
             agentConnection.start(hasFlag(args, "--verify-agent"));

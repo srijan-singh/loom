@@ -16,6 +16,7 @@
  */
 package com.loom.transport.routes;
 
+import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import lombok.extern.slf4j.Slf4j;
 
@@ -24,10 +25,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import com.loom.domain.AgentExecution;
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
+import com.loom.engine.SessionCleanup;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.PermissionDecision;
 import com.loom.engine.agent.PermissionStore;
@@ -44,7 +47,12 @@ import com.loom.transport.SSEManager;
  *   <li>{@code GET /sessions/{id}/executions} — the session's agent executions
  *   <li>{@code GET /sessions/{id}} — get a session with its execution records
  *   <li>{@code POST /sessions} — create a new session
- *   <li>{@code DELETE /sessions/{id}} — delete a session (409 if active or RUNNING)
+ *   <li>{@code POST /sessions/prune} — delete sessions last active more than {@code olderThanDays}
+ *       ago, unless running or holding unmerged work; returns {@code deleted}, {@code
+ *       keptKnowledge}, {@code keptSessions} and {@code leftover}
+ *   <li>{@code PATCH /sessions/{id}} — rename a session ({@code {"name": "..."}}; blank clears it)
+ *   <li>{@code DELETE /sessions/{id}} — delete a session (409 if active or RUNNING, or 409 {@code
+ *       unmerged} unless {@code ?discardUnmerged=true})
  *   <li>{@code POST /sessions/{id}/run} — start async execution of a CREATED session; 202 on
  *       acceptance, 409 if already run, already running or overloaded
  *   <li>{@code POST /sessions/{id}/cancel} — stop a running session; 202, or 409 if not running
@@ -58,6 +66,7 @@ public class SessionRoutes {
     private final AgentExecutionRepository executionRepository;
     private final PermissionStore permissionStore;
     private final SSEManager sseManager;
+    private final SessionCleanup cleanup;
 
     /**
      * Constructs a SessionRoutes with the required collaborators.
@@ -67,18 +76,21 @@ public class SessionRoutes {
      * @param executionRepository repository for reading agent execution records
      * @param permissionStore store for pending agent permission request futures
      * @param sseManager knows which session announced each pending permission request
+     * @param cleanup deletes a session together with its merged git branch
      */
     public SessionRoutes(
             SessionRepository sessionRepository,
             WorkflowEngine workflowEngine,
             AgentExecutionRepository executionRepository,
             PermissionStore permissionStore,
-            SSEManager sseManager) {
+            SSEManager sseManager,
+            SessionCleanup cleanup) {
         this.sessionRepository = sessionRepository;
         this.workflowEngine = workflowEngine;
         this.executionRepository = executionRepository;
         this.permissionStore = permissionStore;
         this.sseManager = sseManager;
+        this.cleanup = cleanup;
     }
 
     /**
@@ -145,11 +157,13 @@ public class SessionRoutes {
                     session.setWorkflowDefinitionId(body.workflowDefinitionId);
                     session.setStatus(SessionStatus.CREATED);
                     session.setStartedAt(System.currentTimeMillis());
-                    sessionRepository.save(session);
+                    sessionRepository.saveNew(session);
                     ctx.status(201).json(session);
                 });
 
-        router.delete(
+        router.post("/sessions/prune", this::prune);
+
+        router.patch(
                 "/sessions/{id}",
                 ctx -> {
                     String id = ctx.pathParam("id");
@@ -158,14 +172,13 @@ public class SessionRoutes {
                         ctx.status(404).json(RouteHelper.notFound());
                         return;
                     }
-                    if (found.get().getStatus() == SessionStatus.RUNNING
-                            || workflowEngine.isActive(id)) {
-                        ctx.status(409).json(Map.of("status", "conflict", "sessionId", id));
-                        return;
-                    }
-                    sessionRepository.delete(id);
-                    ctx.status(204);
+                    SessionRenameRequest body = ctx.bodyAsClass(SessionRenameRequest.class);
+                    String name = body.name == null ? "" : body.name.trim();
+                    sessionRepository.rename(id, name.isEmpty() ? null : name);
+                    ctx.json(sessionRepository.findById(id).orElseThrow());
                 });
+
+        router.delete("/sessions/{id}", this::delete);
 
         // ── permission allow/deny ─────────────────────────────────────────────
 
@@ -296,11 +309,90 @@ public class SessionRoutes {
                 });
     }
 
+    /**
+     * {@code DELETE /sessions/{id}}: 404, 409 while running, else 204. Deletes the session with its
+     * worktrees and branches, or nothing: 409 {@code unmerged} (with the {@code branches}) if git
+     * does not consider them merged, unless {@code ?discardUnmerged=true}.
+     */
+    private void delete(Context ctx) {
+        String id = ctx.pathParam("id");
+        Optional<Session> found = sessionRepository.findById(id);
+        if (found.isEmpty()) {
+            ctx.status(404).json(RouteHelper.notFound());
+            return;
+        }
+        if (found.get().getStatus() == SessionStatus.RUNNING || workflowEngine.isActive(id)) {
+            ctx.status(409).json(Map.of("status", "conflict", "sessionId", id));
+            return;
+        }
+        SessionCleanup.Plan plan = cleanup.plan(List.of(found.get()));
+        if (!plan.unmerged().isEmpty() && !"true".equals(ctx.queryParam("discardUnmerged"))) {
+            ctx.status(409).json(Map.of("status", "unmerged", "branches", plan.unmerged()));
+            return;
+        }
+        sessionRepository.delete(id);
+        plan.remove();
+        ctx.status(204);
+    }
+
+    /**
+     * {@code POST /sessions/prune}: deletes sessions last active before the cutoff, each one whole
+     * or not at all. A session whose git work is not merged is kept ({@code keptSessions}), since
+     * nobody is asking. Also reports the knowledge entries kept (they outlive their session) and
+     * anything git could not remove ({@code leftover}).
+     */
+    private void prune(Context ctx) {
+        PruneRequest body = ctx.bodyAsClass(PruneRequest.class);
+        if (body.olderThanDays == null || body.olderThanDays < 1) {
+            ctx.status(400).json(RouteHelper.error("olderThanDays must be >= 1"));
+            return;
+        }
+        long cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(body.olderThanDays);
+        int deleted = 0;
+        int keptKnowledge = 0;
+        int keptSessions = 0;
+        List<String> leftover = new ArrayList<>();
+        for (Session s : sessionRepository.findAll()) {
+            long last = s.getCompletedAt() != null ? s.getCompletedAt() : s.getStartedAt();
+            if (last < cutoff
+                    && s.getStatus() != SessionStatus.RUNNING
+                    && !workflowEngine.isActive(s.getId())) {
+                SessionCleanup.Plan plan = cleanup.plan(List.of(s));
+                if (!plan.unmerged().isEmpty()) {
+                    keptSessions++;
+                    continue;
+                }
+                keptKnowledge += sessionRepository.countKnowledge(s.getId());
+                sessionRepository.delete(s.getId());
+                leftover.addAll(plan.remove());
+                deleted++;
+            }
+        }
+        ctx.json(
+                Map.of(
+                        "deleted", deleted,
+                        "keptKnowledge", keptKnowledge,
+                        "keptSessions", keptSessions,
+                        "leftover", leftover));
+    }
+
     /** Simple request body for POST /sessions. Fields are public for Jackson deserialisation. */
     @SuppressWarnings("checkstyle:VisibilityModifier")
     public static final class SessionCreateRequest {
         public String workspaceId;
         public String workflowDefinitionId;
+    }
+
+    /** Request body for POST /sessions/prune. */
+    @SuppressWarnings("checkstyle:VisibilityModifier")
+    public static final class PruneRequest {
+        public Integer olderThanDays;
+    }
+
+    /** Request body for PATCH /sessions/{id}. A blank name clears the name. */
+    @SuppressWarnings("checkstyle:VisibilityModifier")
+    public static final class SessionRenameRequest {
+        public String name;
     }
 
     /** Request body for POST /sessions/{id}/run. Fields are public for Jackson deserialisation. */

@@ -18,6 +18,7 @@ SessionStatus _statusFromString(String? s) {
 class Session {
   final String id;
   final String workspaceId;
+
   /// Null once the workflow has been deleted.
   final String? workflowDefinitionId;
   final SessionStatus status;
@@ -28,6 +29,12 @@ class Session {
   /// Git branch holding the work the session's agents did, if any.
   final String? branch;
 
+  /// Position among the workspace's sessions, fixed when it was created.
+  final int? number;
+
+  /// Name the user gave the session; null until renamed.
+  final String? name;
+
   const Session({
     required this.id,
     required this.workspaceId,
@@ -37,6 +44,8 @@ class Session {
     this.completedAt,
     this.agentCount,
     this.branch,
+    this.name,
+    this.number,
   });
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
@@ -52,5 +61,7 @@ class Session {
         ? (json['agentCount'] as num).toInt()
         : null,
     branch: json['branch'] as String?,
+    name: json['name'] as String?,
+    number: (json['number'] as num?)?.toInt(),
   );
 }

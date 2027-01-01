@@ -19,6 +19,21 @@ class ConfirmDialog extends StatelessWidget {
     this.isDestructive = false,
   });
 
+  /// Asks whether to delete although [branches] hold git work that was never
+  /// merged. `true` if the user agreed to lose it.
+  static Future<bool> discardUnmerged(
+    BuildContext context,
+    List<String> branches,
+  ) => show(
+    context,
+    title: 'Lose unmerged work?',
+    message:
+        'Git has work that was never merged (${branches.join(', ')}). '
+        'Deleting removes it for good.',
+    confirmLabel: 'Delete anyway',
+    isDestructive: true,
+  );
+
   /// Shows the dialog and returns `true` if the user confirmed, `false`
   /// (or `null` dismissed to `false`) if cancelled.
   static Future<bool> show(

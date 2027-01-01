@@ -110,6 +110,7 @@ public class WorkspaceKnowledgeRepository extends BaseRepository<WorkspaceKnowle
         k.setContent(rs.getString(COL_CONTENT));
         k.setTags(fromJsonList(rs.getString(COL_TAGS)));
         k.setCreatedAt(rs.getLong(COL_CREATED_AT));
+        k.setSourceSessionLabel(rs.getString("source_session_label"));
         return k;
     }
 }

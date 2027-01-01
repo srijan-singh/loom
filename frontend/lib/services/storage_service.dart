@@ -11,6 +11,7 @@ class StorageService {
   static const _keyOnboardingDone = 'loom_onboarding_done';
   static const _keyAgent = 'loom_agent';
   static const _keyRepoRoot = 'loom_repo_root';
+  static const _keySessionRetentionDays = 'loom_session_retention_days';
   // Legacy pair written before the combined value; read only as a fallback.
   static const _keyLegacyAgentType = 'loom_agent_type';
   static const _keyLegacyAgentPath = 'loom_agent_path';
@@ -85,4 +86,15 @@ class StorageService {
   String? loadRepoRoot() => _prefs.getString(_keyRepoRoot);
 
   Future<bool> saveRepoRoot(String path) => _prefs.setString(_keyRepoRoot, path);
+
+  // ---------------------------------------------------------------------------
+  // Session retention
+  // ---------------------------------------------------------------------------
+
+  /// Sessions older than this many days are deleted; `null` keeps them forever.
+  int? loadSessionRetentionDays() => _prefs.getInt(_keySessionRetentionDays);
+
+  Future<bool> saveSessionRetentionDays(int? days) => days == null
+      ? _prefs.remove(_keySessionRetentionDays)
+      : _prefs.setInt(_keySessionRetentionDays, days);
 }

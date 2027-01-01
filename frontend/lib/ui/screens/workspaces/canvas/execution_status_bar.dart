@@ -3,11 +3,12 @@ import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 class ExecutionStatusBar extends StatefulWidget {
-  final int sessionNumber;
+  /// The running session's name, e.g. "Session #2".
+  final String title;
   final VoidCallback onStop;
 
   const ExecutionStatusBar({
-    required this.sessionNumber,
+    required this.title,
     required this.onStop,
     super.key,
   });
@@ -63,7 +64,7 @@ class _ExecutionStatusBarState extends State<ExecutionStatusBar>
           ),
           const SizedBox(width: 8),
           Text(
-            'Running Session #${widget.sessionNumber}',
+            'Running ${widget.title}',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,

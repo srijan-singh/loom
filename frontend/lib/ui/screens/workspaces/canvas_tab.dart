@@ -370,14 +370,22 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     final confirmed = await ConfirmDialog.show(
       context,
       title: 'Delete ${workflow.name}?',
-      message: 'Past sessions keep their output but no longer name it.',
+      message:
+          'Also deletes its sessions, with their git branches and worktrees.',
       confirmLabel: 'Delete',
       isDestructive: true,
     );
     if (!confirmed || !mounted || _isBusy(notifier)) return;
     setState(() => _isMutating = true);
     try {
-      await ref.read(apiClientProvider).delete('/workflows/${workflow.id}');
+      final summary = await deleteWorkflow(
+        ProviderScope.containerOf(context, listen: false),
+        workflow.id,
+        workflow.name,
+        (branches) async =>
+            mounted && await ConfirmDialog.discardUnmerged(context, branches),
+      );
+      if (mounted) _showMessage(summary);
     } catch (e) {
       if (mounted) _showMessage('Could not delete the workflow: $e');
       _isMutating = false;
@@ -667,7 +675,11 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
             // Live Execution Status Bar
             if (canvasState.isRunning)
               ExecutionStatusBar(
-                sessionNumber: canvasState.sessionNumber,
+                title: sessionTitleFor(
+                  ref.watch(workspaceSessionsProvider(workspaceId)).value,
+                  canvasState.activeSessionId,
+                  canvasState.sessionNumber,
+                ),
                 onStop: () => _handleStop(workspaceId),
               ),
 

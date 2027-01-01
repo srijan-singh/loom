@@ -7,6 +7,7 @@ import 'package:loom_ui/ui/screens/library_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/agent_detection_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/agent_test_screen.dart';
 import 'package:loom_ui/ui/screens/onboarding/welcome_screen.dart';
+import 'package:loom_ui/ui/screens/sessions_screen.dart';
 import 'package:loom_ui/ui/screens/settings_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces/knowledge_detail_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces/template_selection_screen.dart';
@@ -134,6 +135,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: Routes.settings,
             name: 'settings',
             builder: (_, _) => const SettingsScreen(),
+          ),
+          GoRoute(
+            path: Routes.sessions,
+            name: 'sessions',
+            builder: (_, _) => const SessionsScreen(),
           ),
           GoRoute(
             path: '${Routes.sessions}/:id',

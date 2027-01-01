@@ -18,6 +18,7 @@ package com.loom.engine;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -28,6 +29,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.LoomEnv;
@@ -386,9 +388,18 @@ public class WorkflowEngine {
      * Returns {@code false} if any session in the workspace is currently active or running.
      */
     public boolean tryDeleteWorkspace(String workspaceId, Runnable deleteAction) {
+        return tryDelete(() -> sessionRepository.findByWorkspaceId(workspaceId), deleteAction);
+    }
+
+    /** Like {@link #tryDeleteWorkspace}, for the sessions of one workflow. */
+    public boolean tryDeleteWorkflow(String workflowId, Runnable deleteAction) {
+        return tryDelete(() -> sessionRepository.findByWorkflowId(workflowId), deleteAction);
+    }
+
+    private boolean tryDelete(Supplier<List<Session>> sessions, Runnable deleteAction) {
         synchronized (activeSessions) {
             boolean running =
-                    sessionRepository.findByWorkspaceId(workspaceId).stream()
+                    sessions.get().stream()
                             .anyMatch(
                                     s ->
                                             s.getStatus() == SessionStatus.RUNNING

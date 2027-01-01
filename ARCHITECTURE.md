@@ -247,6 +247,11 @@ The internal DTO for a workflow. The canvas serializes to this format; the engin
 
 ### Session State Machine
 
+Finished sessions can be deleted by retention (`POST /sessions/prune`, D-017). Only `RUNNING` sessions
+are skipped; after an engine restart `StartupReconciler` has already turned those into `FAILED`.
+A deleted session's branches, worktrees and branch marker are removed with it. Unmerged work blocks the delete until the user agrees to lose it (D-017).
+Deleting a workflow deletes its sessions the same way (D-017).
+
 ```text
                     ┌─────────┐
                     │ CREATED │
@@ -447,6 +452,9 @@ sessions
   status                  TEXT
   started_at              INTEGER
   completed_at            INTEGER
+  branch                  TEXT    -- git branch holding the session's work; nullable
+  name                    TEXT    -- user's name for the session; nullable (D-017)
+  number                  INTEGER -- 1, 2, 3 ... per workspace, fixed at creation (D-017)
 
 agent_executions
   id                    TEXT PRIMARY KEY
@@ -465,7 +473,8 @@ agent_executions
 workspace_knowledge
   id                    TEXT PRIMARY KEY
   workspace_id          TEXT
-  source_execution_id   TEXT
+  source_execution_id   TEXT    -- cleared when its session is deleted (D-017)
+  source_session_label  TEXT    -- name or "Session #N" of the deleted session; nullable (D-017)
   title                 TEXT
   content               TEXT    -- report content
   tags                  TEXT

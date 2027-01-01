@@ -60,7 +60,7 @@ class _SessionsTabState extends ConsumerState<SessionsTab>
             ),
           );
         }
-        final numbers = sessionNumbers(sessions);
+        final titles = sessionTitles(sessions);
         return ListView(
           key: PageStorageKey('sessions-${widget.workspaceId}'),
           padding: const EdgeInsets.fromLTRB(28, 16, 28, 28),
@@ -69,7 +69,7 @@ class _SessionsTabState extends ConsumerState<SessionsTab>
               WorkspaceSessionRow(
                 key: ValueKey(s.id),
                 session: s,
-                number: numbers[s.id]!,
+                title: titles[s.id]!,
                 onOpenCanvas: widget.onOpenCanvas,
               ),
           ],

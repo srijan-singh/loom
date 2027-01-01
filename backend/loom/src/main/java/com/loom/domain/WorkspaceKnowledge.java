@@ -32,6 +32,12 @@ public class WorkspaceKnowledge {
     private List<String> tags;
     private long createdAt;
 
+    /**
+     * What the session that wrote the entry was called when it was deleted; {@code null} while the
+     * session exists.
+     */
+    private String sourceSessionLabel;
+
     public WorkspaceKnowledge() {
         this.id = UUID.randomUUID().toString();
     }

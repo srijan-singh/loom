@@ -75,16 +75,33 @@ public class WorkspaceRepository extends BaseRepository<Workspace> {
         return rows > 0;
     }
 
-    /** Deletes the workspace with its knowledge, sessions, executions and workflow links. */
+    /**
+     * Deletes the workspace with its knowledge, sessions, executions and workflows. A workflow
+     * belongs to one workspace (D-017), so its workflows go with it.
+     */
     @Override
     public void delete(String id) {
-        deleteAfter(
-                id,
-                "DELETE FROM workspace_knowledge WHERE workspace_id = ?",
-                "DELETE FROM agent_executions WHERE session_id IN"
-                        + " (SELECT id FROM sessions WHERE workspace_id = ?)",
-                "DELETE FROM sessions WHERE workspace_id = ?",
-                "DELETE FROM workspace_workflows WHERE workspace_id = ?");
+        inTransaction(
+                () -> {
+                    List<String> workflowIds =
+                            db().queryList(
+                                            "SELECT workflow_definition_id FROM workspace_workflows"
+                                                    + " WHERE workspace_id = ?",
+                                            ps -> ps.setString(1, id),
+                                            rs -> rs.getString(1));
+                    deleteAfter(
+                            id,
+                            "DELETE FROM workspace_knowledge WHERE workspace_id = ?",
+                            "DELETE FROM agent_executions WHERE session_id IN"
+                                    + " (SELECT id FROM sessions WHERE workspace_id = ?)",
+                            "DELETE FROM sessions WHERE workspace_id = ?",
+                            "DELETE FROM workspace_workflows WHERE workspace_id = ?");
+                    for (String workflowId : workflowIds) {
+                        db().update(
+                                        "DELETE FROM workflow_definitions WHERE id = ?",
+                                        ps -> ps.setString(1, workflowId));
+                    }
+                });
     }
 
     /** Number of workflows linked to the workspace via the join table. */

@@ -44,7 +44,7 @@ Flutter (macOS) front-end for the Loom AI-workforce desktop app.
 ### Screens (inside the shell)
 | Screen | Route | Status |
 |---|---|---|
-| Dashboard | `/dashboard` | Implemented — time-of-day greeting; agents stat card; new-user setup checklist when there are no agents; recent sessions list with skeleton loaders and empty state; "New workspace" + "Use a template" quick-start buttons. |
+| Dashboard | `/dashboard` | Implemented — time-of-day greeting; agents stat card; new-user setup checklist when there are no agents; recent workflows list with skeleton loaders and empty state; "New workspace" + "Use a template" quick-start buttons. |
 | Library | `/library` | Implemented — agent definitions list and editor (no tabs). |
 | Workspaces | `/workspaces` | Stub — empty state placeholder. |
 | Settings | `/settings` | Coding agent — configured agent type and path, plus live connection status from `GET /health`. |

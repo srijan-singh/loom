@@ -77,6 +77,10 @@ class SessionBranchTest {
                             + " workflow_definition_id TEXT, status TEXT, started_at INTEGER,"
                             + " completed_at INTEGER)");
             st.executeUpdate(
+                    "CREATE TABLE workspace_knowledge (id TEXT PRIMARY KEY, workspace_id TEXT,"
+                            + " source_execution_id TEXT, title TEXT, content TEXT, tags TEXT,"
+                            + " created_at INTEGER)");
+            st.executeUpdate(
                     "INSERT INTO sessions (id, status, started_at) VALUES ('old', 'COMPLETED', 1)");
         }
 

@@ -12,7 +12,7 @@ A local-first desktop app for building and running workflows of AI agents: Flutt
 1. **Loom orchestrates; the coding agent executes.** No LLM calls, provider keys, tool loops, MCP client or skills inside Loom (DECISIONS D-009, D-010, D-011).
 2. **One seam to agents.** Engine code depends on `engine/agent/AgentBackend`. ACP SDK types stay in `AcpAgentBackend` and `AgentConnection`.
 3. **Logic lives in Java.** Flutter renders and manages the engine process.
-4. **Never lose agent work.** Commit a worktree's changes to a `loom/*` branch before removing it. If that fails, keep the directory.
+4. **Never lose agent work.** Commit a worktree's changes to a `loom/*` branch before removing it. If that fails, keep the directory. Deleting sessions loses unmerged branches only after the user confirms (D-017).
 5. **Local only.** The server binds `127.0.0.1` and every request needs `X-Loom-Token`.
 
 ## Layout
@@ -33,7 +33,7 @@ backend/loom/            Java engine. This is the Gradle root (none at the repo 
     domain/  event/  auth/
   src/main/resources/db/schema/initialSchema.sql
 frontend/lib/            main.dart, router/, services/, providers/, models/, ui/
-DECISIONS.md             decision log (next entry: D-017)
+DECISIONS.md             decision log (next entry: D-018)
 ```
 
 ## Commands
@@ -92,7 +92,7 @@ flutter run -d macos       # or linux, windows
 
 Session status: `CREATED` → `RUNNING` → `COMPLETED`, `PARTIAL` or `FAILED`.
 
-REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, `/{id}/knowledge`, `/{id}/knowledge/search?q=`, `/{id}/knowledge/{knowledgeId}`), `/templates` (plus `/{id}`, `/{id}/assemble`, `/{id}/apply`), `/sessions` (plus `/{id}/run`, `/cancel`, `/executions`, `/permissions/{requestId}/allow|deny`), `/health`. `/sessions/{id}/stop` duplicates `/cancel`; the app calls `/stop`.
+REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, `/{id}/knowledge`, `/{id}/knowledge/search?q=`, `/{id}/knowledge/{knowledgeId}`), `/templates` (plus `/{id}`, `/{id}/assemble`, `/{id}/apply`), `/sessions` (plus `PATCH /{id}` to rename, `POST /prune` with `{olderThanDays}` for retention, replying `{deleted, keptKnowledge, keptSessions, leftover}` (D-017), `/{id}/run`, `/cancel`, `/executions`, `/permissions/{requestId}/allow|deny`), `/health`. `/sessions/{id}/stop` duplicates `/cancel`; the app calls `/stop`.
 
 ## Contracts: change both sides together
 
@@ -100,6 +100,8 @@ REST resources: `/agents`, `/workflows`, `/workspaces` (plus `/{id}/workflows`, 
 - **Events** carry `eventType`, `sessionId`, `data` (which holds `nodeId`) and `timestampMs`. Null fields are omitted from events, but not from REST entities.
 - **Startup handshake:** Flutter parses the `LOOM_PORT=` and `LOOM_TOKEN=` lines.
 - **Schema:** edit `initialSchema.sql`. A change to an existing table also needs a new entry at the end of `DatabaseManager.MIGRATIONS` (never edit or reorder entries). Statements that depend on a newly added column (such as its index) must run after column setup on both fresh and existing databases; use a shared post-initialization step after `initSchema` and `migrate()` so fresh databases receive them too (they skip `DatabaseManager.MIGRATIONS`). The file is split on `;`, so keep semicolons out of comments.
+- **Session names and retention (D-017):** `name` is written only by `SessionRepository.rename`, never by `save` (the engine saves stale copies). `number` is set once by `saveNew`. Show `name` or `Session #number` through `sessionTitles`, not by counting. Retention lives in the app (`StorageService`); the engine only prunes on request and never deletes `RUNNING` sessions. Deleting a session keeps its knowledge (label in `workspace_knowledge.source_session_label`, shown with a delete notice on the Knowledge tab) and deletes its branches and worktrees. Every route that deletes sessions takes a `SessionCleanup.Plan` first (`SessionGit`, implemented by `RepoSessionGit` over `WorktreeManager` and wired through `LocalServer.withSessionGit` in `Main`). Unmerged work makes the delete 409 `unmerged` until `?discardUnmerged=true`; retention skips such sessions (`keptSessions`). Git is cleaned after the database commit, so a failure is reported as `leftover`.
+- **Sessions belong to their workflow (D-017):** the UI shows workflows, never bare sessions, so the dashboard lists workflows and sessions appear only under their workflow. A workflow belongs to one workspace (duplicate it to use it elsewhere; linking it to a second workspace is 409). `DELETE /workflows/{id}` deletes the workflow's sessions, answers 409 `conflict` while one runs or 409 `unmerged` (see above), and replies 200 `{deletedSessions, keptKnowledge, leftover}`. `DELETE /workspaces/{id}` also deletes the workspace's workflows and cleans git the same way. The app groups sessions by workflow (`groupByWorkflow`, `WorkflowGroups`) and deletes through `deleteWorkflow` and `deleteDiscarding`.
 - **Executions:** `agent_executions` has one row per (session, node), so a later supervisor round overwrites it. `output` holds the transcript; `report` holds the agent's reply text.
 - **Node ids** become parts of worktree paths and branch names. Keep them git-ref safe (no spaces).
 
@@ -126,7 +128,7 @@ Reproduced against the engine classes:
 - A node id with a space stops a worker's changes being committed or merged.
 - `POST /sessions` with an unknown workflow id stores null (the route replies with the bad id).
 - The supervisor prompt lists its own reports as worker reports and repeats worker output.
-- `GET /sessions` without `sort=recent` returns oldest first, and the dashboard shows the first five as recent.
+- `GET /sessions` without `sort=recent` returns oldest first (the app now always sends `sort=recent`).
 
 From reading the code (Flutter was not run):
 

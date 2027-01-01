@@ -32,7 +32,9 @@ import java.util.List;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.auth.TokenGenerator;
+import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
+import com.loom.engine.FakeSessionGit;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.AgentNodeExecutor;
@@ -62,6 +64,7 @@ class RoutesBVT {
 
     private static int port;
     private static LocalServer server;
+    private static final FakeSessionGit sessionGit = new FakeSessionGit();
     private static SSEManager sseManager;
     private static Path dbFile;
     private static HttpClient http;
@@ -127,6 +130,7 @@ class RoutesBVT {
                         workspaceRepo,
                         knowledgeRepo,
                         graphResolver);
+        server.withSessionGit(sessionGit);
         server.start(port);
 
         http = HttpClient.newHttpClient();
@@ -409,6 +413,147 @@ class RoutesBVT {
     }
 
     @Test
+    @Order(15)
+    @DisplayName("PATCH /sessions/{id} names a session; a blank name clears it; unknown id is 404")
+    void sessionRename() throws Exception {
+        HttpRequest.Builder req =
+                HttpRequest.newBuilder()
+                        .uri(URI.create("http://localhost:" + port + "/sessions/session-completed"))
+                        .header("Content-Type", "application/json")
+                        .header("X-Loom-Token", TOKEN);
+        HttpResponse<String> named =
+                http.send(
+                        req.method(
+                                        "PATCH",
+                                        HttpRequest.BodyPublishers.ofString(
+                                                "{\"name\":\" Baseline \"}"))
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, named.statusCode());
+        assertEquals("Baseline", MAPPER.readTree(named.body()).path("name").asText());
+        assertEquals(
+                "Baseline",
+                MAPPER.readTree(get("/sessions/session-completed").body())
+                        .path("session")
+                        .path("name")
+                        .asText());
+
+        HttpResponse<String> cleared =
+                http.send(
+                        req.method("PATCH", HttpRequest.BodyPublishers.ofString("{\"name\":\"\"}"))
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+        assertTrue(MAPPER.readTree(cleared.body()).path("name").isNull());
+
+        HttpResponse<String> missing =
+                http.send(
+                        HttpRequest.newBuilder()
+                                .uri(URI.create("http://localhost:" + port + "/sessions/nope"))
+                                .header("Content-Type", "application/json")
+                                .header("X-Loom-Token", TOKEN)
+                                .method("PATCH", HttpRequest.BodyPublishers.ofString("{}"))
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, missing.statusCode());
+    }
+
+    @Test
+    @Order(99) // fixture sessions are old, so pruning removes them; run last
+    @DisplayName("POST /sessions/prune deletes sessions older than the cutoff and keeps the rest")
+    void sessionPrune() throws Exception {
+        long day = 24L * 3600 * 1000;
+        long now = System.currentTimeMillis();
+        Session old = prunable(now - 20 * day, now - 15 * day);
+        Session recent = prunable(now - 3 * day, null);
+
+        assertEquals(400, post("/sessions/prune", "{\"olderThanDays\":0}").statusCode());
+        pruned(30);
+        assertTrue(sessionRepo.findById(old.getId()).isPresent());
+
+        // old finished 15 days ago, so a 14-day cutoff removes it; recent started 3 days ago
+        assertTrue(pruned(14) >= 1);
+        assertTrue(sessionRepo.findById(old.getId()).isEmpty());
+        assertTrue(sessionRepo.findById(recent.getId()).isPresent());
+    }
+
+    @Test
+    @Order(99)
+    @DisplayName("Prune deletes a merged session with its branch, and keeps one with unmerged work")
+    void sessionPruneKeepsUnmergedSessions() throws Exception {
+        long old = System.currentTimeMillis() - 40L * 24 * 3600 * 1000;
+        Session merged = prunable(old, old);
+        sessionGit.branch(merged.getId(), "loom/session-merged", false);
+        Session unmerged = prunable(old, old);
+        sessionGit.branch(unmerged.getId(), "loom/session-work", true);
+
+        JsonNode result = MAPPER.readTree(post("/sessions/prune", "{\"olderThanDays\":14}").body());
+
+        assertTrue(sessionRepo.findById(merged.getId()).isEmpty());
+        assertTrue(sessionGit.removed.contains("loom/session-merged"));
+        assertTrue(sessionRepo.findById(unmerged.getId()).isPresent());
+        assertFalse(sessionGit.removed.contains("loom/session-work"));
+        assertTrue(result.path("keptSessions").asInt() >= 1);
+        assertTrue(result.path("keptKnowledge").isInt());
+        assertTrue(result.path("leftover").isArray());
+        delete("/sessions/" + unmerged.getId() + "?discardUnmerged=true");
+    }
+
+    @Test
+    @Order(99)
+    @DisplayName("DELETE /sessions/{id} is 409 unmerged until the work is discarded")
+    void sessionDeleteNeedsDiscardForUnmergedWork() throws Exception {
+        Session s = prunable(System.currentTimeMillis(), null);
+        sessionGit.branch(s.getId(), "loom/session-lost", true);
+
+        HttpResponse<String> blocked = delete("/sessions/" + s.getId());
+        assertEquals(409, blocked.statusCode());
+        JsonNode body = MAPPER.readTree(blocked.body());
+        assertEquals("unmerged", body.path("status").asText());
+        assertEquals("loom/session-lost", body.path("branches").get(0).asText());
+        assertTrue(sessionRepo.findById(s.getId()).isPresent());
+
+        assertEquals(204, delete("/sessions/" + s.getId() + "?discardUnmerged=true").statusCode());
+        assertTrue(sessionRepo.findById(s.getId()).isEmpty());
+        assertTrue(sessionGit.removed.contains("loom/session-lost"));
+    }
+
+    @Test
+    @Order(99)
+    @DisplayName("Prune keeps a RUNNING session, and takes it once a restart has failed it")
+    void sessionPruneSkipsRunningUntilRestartFailsIt() throws Exception {
+        long old = System.currentTimeMillis() - 40L * 24 * 3600 * 1000;
+        Session s = prunable(old, null);
+        s.setStatus(SessionStatus.RUNNING);
+        sessionRepo.save(s);
+
+        pruned(14);
+        assertTrue(sessionRepo.findById(s.getId()).isPresent());
+
+        // What StartupReconciler does to a session the last engine left RUNNING.
+        s.setStatus(SessionStatus.FAILED);
+        s.setCompletedAt(old);
+        sessionRepo.save(s);
+        pruned(14);
+        assertTrue(sessionRepo.findById(s.getId()).isEmpty());
+    }
+
+    private Session prunable(long startedAt, Long completedAt) {
+        Session s = new Session();
+        s.setWorkspaceId("ws-research");
+        s.setWorkflowDefinitionId("wf-research-pipeline");
+        s.setStatus(SessionStatus.COMPLETED);
+        s.setStartedAt(startedAt);
+        s.setCompletedAt(completedAt);
+        sessionRepo.save(s);
+        return s;
+    }
+
+    private int pruned(int days) throws Exception {
+        String body = post("/sessions/prune", "{\"olderThanDays\":" + days + "}").body();
+        return MAPPER.readTree(body).path("deleted").asInt();
+    }
+
+    @Test
     @Order(14)
     @DisplayName("PUT /workspaces/{id} renames; DELETE removes the workspace with its sessions")
     void workspaceRenameAndDelete() throws Exception {
@@ -434,5 +579,58 @@ class RoutesBVT {
         assertEquals(404, delete("/workspaces/" + id).statusCode());
         assertEquals(404, put("/workspaces/" + id, "{\"name\":\"Resurrect\"}").statusCode());
         assertEquals(404, get("/workspaces/" + id).statusCode());
+    }
+
+    @Test
+    @Order(15)
+    @DisplayName("DELETE /workspaces/{id} removes its workflows, and is 409 on unmerged work")
+    void workspaceDeleteTakesItsWorkflowsAndGuardsUnmergedWork() throws Exception {
+        String ws =
+                MAPPER.readTree(post("/workspaces", "{\"name\":\"Temp2\"}").body())
+                        .path("id")
+                        .asText();
+        String wf =
+                MAPPER.readTree(
+                                post(
+                                                "/workflows",
+                                                "{\"name\":\"W\",\"type\":\"CHAIN\","
+                                                        + "\"nodes\":[{\"id\":\"s\",\"label\":\"S\","
+                                                        + "\"nodeType\":\"START\"},{\"id\":\"w\","
+                                                        + "\"label\":\"W\",\"nodeType\":\"WORKER\","
+                                                        + "\"agentDefinitionId\":\"agent-researcher\"},"
+                                                        + "{\"id\":\"e\",\"label\":\"E\","
+                                                        + "\"nodeType\":\"END\"}],"
+                                                        + "\"edges\":[{\"id\":\"e1\",\"fromNodeId\":\"s\","
+                                                        + "\"toNodeId\":\"w\",\"condition\":\"ALWAYS\"},"
+                                                        + "{\"id\":\"e2\",\"fromNodeId\":\"w\","
+                                                        + "\"toNodeId\":\"e\",\"condition\":\"ON_SUCCESS\"}]}")
+                                        .body())
+                        .path("id")
+                        .asText();
+        assertEquals(200, post("/workspaces/" + ws + "/workflows/" + wf, "{}").statusCode());
+        String sessionId =
+                MAPPER.readTree(
+                                post(
+                                                "/sessions",
+                                                "{\"workspaceId\":\""
+                                                        + ws
+                                                        + "\",\"workflowDefinitionId\":\""
+                                                        + wf
+                                                        + "\"}")
+                                        .body())
+                        .path("id")
+                        .asText();
+        sessionGit.branch(sessionId, "loom/session-ws-work", true);
+
+        HttpResponse<String> blocked = delete("/workspaces/" + ws);
+        assertEquals(409, blocked.statusCode());
+        assertEquals("unmerged", MAPPER.readTree(blocked.body()).path("status").asText());
+        assertEquals(200, get("/workspaces/" + ws).statusCode());
+        assertTrue(sessionRepo.findById(sessionId).isPresent());
+
+        assertEquals(204, delete("/workspaces/" + ws + "?discardUnmerged=true").statusCode());
+        assertEquals(404, get("/workspaces/" + ws).statusCode());
+        assertEquals(404, get("/workflows/" + wf).statusCode());
+        assertTrue(sessionRepo.findById(sessionId).isEmpty());
     }
 }

@@ -67,7 +67,10 @@ public class WorkflowRepository extends BaseRepository<WorkflowDefinition> {
         setMapper(this::map);
     }
 
-    /** Deletes the workflow; its sessions keep their record but no longer name it. */
+    /**
+     * Deletes the workflow and unlinks it from workspaces. Routes delete its sessions first; any
+     * session still left no longer names it.
+     */
     @Override
     public void delete(String id) {
         deleteAfter(
@@ -101,16 +104,33 @@ public class WorkflowRepository extends BaseRepository<WorkflowDefinition> {
         return db().queryList(FIND_BY_WORKSPACE, ps -> ps.setString(1, workspaceId), this::map);
     }
 
-    /** Links the workflow to the workspace; the unique pair makes repeats and races no-ops. */
+    /**
+     * Links the workflow to the workspace. A workflow belongs to one workspace (D-017), so this
+     * does nothing if it is linked to another; repeating a link is a no-op.
+     *
+     * @return {@code true} if the workflow is now linked to this workspace
+     */
     public boolean linkWorkspace(String workspaceId, String workflowDefinitionId) {
         db().update(
                         "INSERT OR IGNORE INTO workspace_workflows"
-                                + " (workspace_id, workflow_definition_id) VALUES (?, ?)",
+                                + " (workspace_id, workflow_definition_id)"
+                                + " SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM workspace_workflows"
+                                + " WHERE workflow_definition_id = ? AND workspace_id <> ?)",
                         ps -> {
                             ps.setString(1, workspaceId);
                             ps.setString(2, workflowDefinitionId);
+                            ps.setString(3, workflowDefinitionId);
+                            ps.setString(4, workspaceId);
                         });
-        return true;
+        return db().queryOne(
+                        "SELECT 1 FROM workspace_workflows"
+                                + " WHERE workspace_id = ? AND workflow_definition_id = ?",
+                        ps -> {
+                            ps.setString(1, workspaceId);
+                            ps.setString(2, workflowDefinitionId);
+                        },
+                        rs -> 1)
+                .isPresent();
     }
 
     private WorkflowDefinition map(java.sql.ResultSet rs) throws java.sql.SQLException {

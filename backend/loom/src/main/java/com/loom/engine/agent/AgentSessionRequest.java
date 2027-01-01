@@ -35,4 +35,7 @@ public class AgentSessionRequest {
 
     /** Model id to select on the agent, or {@code null} to keep the agent's default. */
     private String model;
+
+    /** Requests approved without asking; {@code null} means every request waits for the user. */
+    private ApprovalLevel autoApprove;
 }

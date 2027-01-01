@@ -37,6 +37,7 @@ import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
 import com.loom.domain.WorkflowDefinition;
 import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.ApprovalLevel;
 import com.loom.engine.executor.ChainExecutor;
 import com.loom.engine.executor.SupervisorExecutor;
 import com.loom.engine.graph.ExecutionPlan;
@@ -303,6 +304,13 @@ public class WorkflowEngine {
 
         // 4. Branch on plan type
         long timeoutSeconds = nodeTimeoutSeconds();
+        // Read now, so editing the workflow changes the policy of the next session only.
+        nodeRunner.setAutoApprove(
+                sessionId,
+                ApprovalLevel.parse(
+                        workflow.getMetadata() == null
+                                ? null
+                                : workflow.getMetadata().get("autoApprove")));
         try {
             if (plan instanceof SupervisorExecutionPlan sup) {
                 supervisorExecutor.run(session, sup, inputContext, timeoutSeconds);
@@ -310,6 +318,7 @@ public class WorkflowEngine {
                 chainExecutor.run(session, plan, inputContext, timeoutSeconds);
             }
         } finally {
+            nodeRunner.setAutoApprove(sessionId, null);
             // Normally the executor already closed it; if it died, the worktree is not left open.
             // Its branch holds the session's work, so it is recorded before anything else is lost.
             nodeRunner.endSession(sessionId).ifPresent(branch -> recordBranch(sessionId, branch));

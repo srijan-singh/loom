@@ -197,6 +197,15 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     );
   }
 
+  void _appendOutput(WorkflowEvent event, String text) {
+    final nodeId =
+        event.nodeId ?? event.data?['nodeId'] as String? ?? value.activeNodeId;
+    if (nodeId == null) return;
+    final updatedTokens = Map<String, List<String>>.from(value.nodeTokens);
+    updatedTokens[nodeId] = [...?updatedTokens[nodeId], text];
+    value = value.copyWith(nodeTokens: updatedTokens);
+  }
+
   void _onEvent(WorkflowEvent event) {
     // Sent on every (re)connection: events may have been missed meanwhile.
     if (event.type == WorkflowEventType.agentPermissionsSync) {
@@ -341,6 +350,25 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
           updatedTokens[nodeId] = list;
           value = value.copyWith(nodeTokens: updatedTokens);
         }
+        break;
+
+      // Every permission decision is part of the node's output, whether the
+      // operator or the workflow's auto-approve level made it.
+      case WorkflowEventType.agentPermissionRequest:
+        _appendOutput(
+          event,
+          '🔐 Permission requested: ${event.data?['description'] ?? ''}\n',
+        );
+        break;
+
+      case WorkflowEventType.agentPermissionResolved:
+        final decision = event.data?['decision'] as String? ?? '';
+        _appendOutput(
+          event,
+          decision == 'auto'
+              ? '🔓 Auto-approved: ${event.data?['description'] ?? ''}\n'
+              : 'Permission $decision\n',
+        );
         break;
 
       case WorkflowEventType.agentReportWritten:

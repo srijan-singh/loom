@@ -23,11 +23,12 @@ class PermissionRequestBanner extends StatelessWidget {
     final colors = LoomColors.of(context);
 
     return Container(
+      constraints: const BoxConstraints(maxHeight: 120),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: colors.warningTint,
         border: Border(
-          bottom: BorderSide(color: colors.warning.withValues(alpha: 0.3)),
+          top: BorderSide(color: colors.warning.withValues(alpha: 0.3)),
         ),
       ),
       child: Row(
@@ -35,15 +36,17 @@ class PermissionRequestBanner extends StatelessWidget {
           const Text('🔐', style: TextStyle(fontSize: 16)),
           const SizedBox(width: 10),
           Expanded(
-            child: Text.rich(
-              TextSpan(
-                style: TextStyle(fontSize: 13, color: colors.ink),
-                children: [
-                  TextSpan(
-                    text: request.description,
-                    style: const TextStyle(fontFamily: 'monospace'),
-                  ),
-                ],
+            child: SingleChildScrollView(
+              child: Text.rich(
+                TextSpan(
+                  style: TextStyle(fontSize: 13, color: colors.ink),
+                  children: [
+                    TextSpan(
+                      text: request.description,
+                      style: const TextStyle(fontFamily: 'monospace'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

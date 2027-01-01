@@ -43,6 +43,7 @@ import com.loom.domain.WorkflowNode;
 import com.loom.engine.SessionWorkspaces;
 import com.loom.engine.StateManager;
 import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.ApprovalLevel;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 import com.loom.transport.SSEManager;
@@ -176,6 +177,11 @@ public class NodeRunner {
     /** Whether the node is still running, e.g. a timed-out node that has not stopped. */
     public boolean isRunning(String sessionId, String nodeId) {
         return nodeExecutor.isRunning(sessionId, nodeId);
+    }
+
+    /** Sets what the session's agents may do without asking (see {@link ApprovalLevel}). */
+    public void setAutoApprove(String sessionId, ApprovalLevel level) {
+        nodeExecutor.setAutoApprove(sessionId, level);
     }
 
     /** Opens the session's own worktree (see {@link AgentNodeExecutor#beginSession}). */

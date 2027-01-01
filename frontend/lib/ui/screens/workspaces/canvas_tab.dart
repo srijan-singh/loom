@@ -24,6 +24,23 @@ import 'package:loom_ui/ui/screens/workspaces/canvas/permission_request_banner.d
 import 'package:loom_ui/ui/screens/workspaces/canvas/workflow_graph_painter.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
+/// What a workflow's agents may do without asking; keys are what the engine
+/// reads from the workflow's `metadata.autoApprove`.
+const _autoApproveLabels = {
+  'ask': 'Ask every time',
+  'read': 'Reads',
+  'write': 'Reads + edits',
+  'commands': 'Reads, edits + commands',
+};
+
+String _autoApproveLabel(Object? value) {
+  if (value is String) {
+    final key = value.trim().toLowerCase();
+    return _autoApproveLabels[key] ?? _autoApproveLabels['ask']!;
+  }
+  return _autoApproveLabels['ask']!;
+}
+
 class CanvasTab extends ConsumerStatefulWidget {
   final String? workspaceId;
 
@@ -522,6 +539,16 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     }
   }
 
+  /// Saves how much the workflow's agents may do without asking; the engine
+  /// reads it when a session starts, so it applies to the next session.
+  Future<void> _handleAutoApprove(
+    String workspaceId,
+    WorkflowDefinition workflow,
+    String level,
+  ) => _saveWorkflow(workspaceId, workflow, {
+    'metadata': {...?workflow.metadata, 'autoApprove': level},
+  }, 'Could not update auto-approve');
+
   @override
   Widget build(BuildContext context) {
     final workspaceId = widget.workspaceId;
@@ -667,6 +694,32 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                             ? null
                             : () => _handleUndo(workspaceId),
                       ),
+                      const SizedBox(width: 16),
+                      // MapEntry, not String: other menus here are
+                      // PopupMenuButton<String> and tests find them by type.
+                      PopupMenuButton<MapEntry<String, String>>(
+                        tooltip: 'What agents may do without asking',
+                        enabled: !busy && !canvasState.isRunning,
+                        onSelected: (level) => _handleAutoApprove(
+                          workspaceId,
+                          activeWorkflow,
+                          level.key,
+                        ),
+                        itemBuilder: (_) => [
+                          for (final e in _autoApproveLabels.entries)
+                            PopupMenuItem(value: e, child: Text(e.value)),
+                        ],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Auto-approve: ${_autoApproveLabel(activeWorkflow.metadata?['autoApprove'])}',
+                              style: TextStyle(fontSize: 12, color: colors.ink),
+                            ),
+                            const Icon(Icons.arrow_drop_down, size: 18),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -681,14 +734,6 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                   canvasState.sessionNumber,
                 ),
                 onStop: () => _handleStop(workspaceId),
-              ),
-
-            // Permission Request Banner
-            if (permission != null)
-              PermissionRequestBanner(
-                request: permission,
-                onAllow: () => _answerPermission(permission, true),
-                onDeny: () => _answerPermission(permission, false),
               ),
 
             // Completion, stop-requested or error banner
@@ -768,126 +813,154 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                               colors: colors,
                             ),
                     )
-                  : Stack(
-                      children: [
-                        // Pannable / Zoomable Graph Canvas
-                        Positioned.fill(
-                          child: InteractiveViewer(
-                            boundaryMargin: const EdgeInsets.all(600),
-                            minScale: 0.3,
-                            maxScale: 2.5,
-                            constrained: false,
-                            child: AnimatedBuilder(
-                              animation: _animController,
-                              builder: (context, _) {
-                                var maxRight = 0.0;
-                                var maxBottom = 0.0;
-                                for (final node in activeWorkflow.nodes) {
-                                  final right =
-                                      WorkflowGraphPainter.getPixelX(
-                                        node.positionX,
-                                      ) +
-                                      WorkflowGraphPainter.nodeWidth;
-                                  final bottom =
-                                      WorkflowGraphPainter.getPixelY(
-                                        node.positionY,
-                                      ) +
-                                      WorkflowGraphPainter.nodeHeight;
-                                  if (right > maxRight) maxRight = right;
-                                  if (bottom > maxBottom) maxBottom = bottom;
-                                }
-                                final canvasWidth = math.max(
-                                  1400.0,
-                                  maxRight + 60.0,
-                                );
-                                final canvasHeight = math.max(
-                                  900.0,
-                                  maxBottom + 80.0,
-                                );
-                                return SizedBox(
-                                  width: canvasWidth,
-                                  height: canvasHeight,
-                                  child: Stack(
-                                    children: [
-                                      // CustomPainter for edges
-                                      Positioned.fill(
-                                        child: CustomPaint(
-                                          painter: WorkflowGraphPainter(
-                                            nodes: activeWorkflow.nodes,
-                                            edges: activeWorkflow.edges,
-                                            nodeStatuses:
-                                                canvasState.nodeStatuses,
-                                            colors: colors,
-                                            animationProgress:
-                                                _animController.value,
+                  : LayoutBuilder(
+                      builder: (context, constraints) => Stack(
+                        children: [
+                          // Pannable / Zoomable Graph Canvas
+                          Positioned.fill(
+                            child: InteractiveViewer(
+                              boundaryMargin: const EdgeInsets.all(600),
+                              minScale: 0.3,
+                              maxScale: 2.5,
+                              constrained: false,
+                              child: AnimatedBuilder(
+                                animation: _animController,
+                                builder: (context, _) {
+                                  var maxRight = 0.0;
+                                  var maxBottom = 0.0;
+                                  for (final node in activeWorkflow.nodes) {
+                                    final right =
+                                        WorkflowGraphPainter.getPixelX(
+                                          node.positionX,
+                                        ) +
+                                        WorkflowGraphPainter.nodeWidth;
+                                    final bottom =
+                                        WorkflowGraphPainter.getPixelY(
+                                          node.positionY,
+                                        ) +
+                                        WorkflowGraphPainter.nodeHeight;
+                                    if (right > maxRight) maxRight = right;
+                                    if (bottom > maxBottom) maxBottom = bottom;
+                                  }
+                                  final canvasWidth = math.max(
+                                    1400.0,
+                                    maxRight + 60.0,
+                                  );
+                                  final canvasHeight = math.max(
+                                    900.0,
+                                    maxBottom + 80.0,
+                                  );
+                                  return SizedBox(
+                                    width: canvasWidth,
+                                    height: canvasHeight,
+                                    child: Stack(
+                                      children: [
+                                        // CustomPainter for edges
+                                        Positioned.fill(
+                                          child: CustomPaint(
+                                            painter: WorkflowGraphPainter(
+                                              nodes: activeWorkflow.nodes,
+                                              edges: activeWorkflow.edges,
+                                              nodeStatuses:
+                                                  canvasState.nodeStatuses,
+                                              colors: colors,
+                                              animationProgress:
+                                                  _animController.value,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      // Positioned Node Cards
-                                      for (final node in activeWorkflow.nodes)
-                                        Positioned(
-                                          left: WorkflowGraphPainter.getPixelX(
-                                            node.positionX,
+                                        // Positioned Node Cards
+                                        for (final node in activeWorkflow.nodes)
+                                          Positioned(
+                                            left: WorkflowGraphPainter.getPixelX(
+                                              node.positionX,
+                                            ),
+                                            top: WorkflowGraphPainter.getPixelY(
+                                              node.positionY,
+                                            ),
+                                            child: NodeWidget(
+                                              node: node,
+                                              status:
+                                                  canvasState.nodeStatuses[node
+                                                      .id] ??
+                                                  AgentExecutionStatus.waiting,
+                                              agentName:
+                                                  node.agentDefinitionId != null
+                                                  ? agentNames[node
+                                                        .agentDefinitionId]
+                                                  : null,
+                                              isSelected:
+                                                  canvasState.activeNodeId ==
+                                                  node.id,
+                                              onTap: () => canvasNotifier
+                                                  .selectNode(node.id),
+                                            ),
                                           ),
-                                          top: WorkflowGraphPainter.getPixelY(
-                                            node.positionY,
-                                          ),
-                                          child: NodeWidget(
-                                            node: node,
-                                            status:
-                                                canvasState.nodeStatuses[node
-                                                    .id] ??
-                                                AgentExecutionStatus.waiting,
-                                            agentName:
-                                                node.agentDefinitionId != null
-                                                ? agentNames[node
-                                                      .agentDefinitionId]
-                                                : null,
-                                            isSelected:
-                                                canvasState.activeNodeId ==
-                                                node.id,
-                                            onTap: () => canvasNotifier
-                                                .selectNode(node.id),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                );
-                              },
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ),
-                        ),
 
-                        // Live Output Panel (Slide up bottom panel)
-                        if (canvasState.activeNodeId != null)
+                          // Bottom panel: the agent's pending request, answered
+                          // live, above its output.
                           Positioned(
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            child: LiveOutputPanel(
-                              title:
-                                  activeWorkflow.nodes
-                                      .where(
-                                        (n) => n.id == canvasState.activeNodeId,
-                                      )
-                                      .firstOrNull
-                                      ?.label ??
-                                  canvasState.activeNodeId!,
-                              subtitle:
-                                  agentNames[activeWorkflow.nodes
-                                      .where(
-                                        (n) => n.id == canvasState.activeNodeId,
-                                      )
-                                      .firstOrNull
-                                      ?.agentDefinitionId],
-                              tokens:
-                                  canvasState.nodeTokens[canvasState
-                                      .activeNodeId!] ??
-                                  const [],
-                              onClose: () => canvasNotifier.selectNode(null),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight: constraints.maxHeight,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (permission != null)
+                                    PermissionRequestBanner(
+                                      request: permission,
+                                      onAllow: () =>
+                                          _answerPermission(permission, true),
+                                      onDeny: () =>
+                                          _answerPermission(permission, false),
+                                    ),
+                                  if (canvasState.activeNodeId != null)
+                                    Flexible(
+                                      child: LiveOutputPanel(
+                                        title:
+                                            activeWorkflow.nodes
+                                                .where(
+                                                  (n) =>
+                                                      n.id ==
+                                                      canvasState.activeNodeId,
+                                                )
+                                                .firstOrNull
+                                                ?.label ??
+                                            canvasState.activeNodeId!,
+                                        subtitle:
+                                            agentNames[activeWorkflow.nodes
+                                                .where(
+                                                  (n) =>
+                                                      n.id ==
+                                                      canvasState.activeNodeId,
+                                                )
+                                                .firstOrNull
+                                                ?.agentDefinitionId],
+                                        tokens:
+                                            canvasState.nodeTokens[canvasState
+                                                .activeNodeId!] ??
+                                            const [],
+                                        onClose: () =>
+                                            canvasNotifier.selectNode(null),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                      ],
+                        ],
+                      ),
                     ),
             ),
           ],

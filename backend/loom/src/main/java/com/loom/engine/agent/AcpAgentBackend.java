@@ -18,6 +18,10 @@ package com.loom.engine.agent;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -98,6 +102,15 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
 
     /** Sessions aborted while a prompt was running: they may no longer be granted anything. */
     private final Set<String> abortedSessions = ConcurrentHashMap.newKeySet();
+
+    /** Requests each ACP session may approve on its own; absent means every request waits. */
+    private final ConcurrentHashMap<String, ApprovalLevel> autoApprovals =
+            new ConcurrentHashMap<>();
+
+    /**
+     * The directory each auto-approving ACP session works in: what a write may not leave (D-019).
+     */
+    private final ConcurrentHashMap<String, Path> sessionRoots = new ConcurrentHashMap<>();
 
     /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> toolNames =
@@ -272,6 +285,10 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             if (request.getModel() != null && !request.getModel().isBlank()) {
                 selectModel(active, created, request.getModel().trim());
             }
+            if (request.getAutoApprove() != null) {
+                autoApprovals.put(created.sessionId(), request.getAutoApprove());
+                sessionRoots.put(created.sessionId(), Path.of(cwd));
+            }
             return created.sessionId();
         } catch (RuntimeException e) {
             throw new AgentBackendException("session/new failed: " + e.getMessage(), e);
@@ -324,6 +341,8 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             subscriber.onEvent(AgentBackendEvent.sessionEndError(String.valueOf(e.getMessage())));
         } finally {
             subscribers.remove(sessionId);
+            autoApprovals.remove(sessionId);
+            sessionRoots.remove(sessionId);
             toolNames.remove(sessionId);
             revokePermissionRequests(sessionId);
             abortedSessions.remove(sessionId);
@@ -401,6 +420,7 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             toolNames
                     .computeIfAbsent(sessionId, id -> new ConcurrentHashMap<>())
                     .put(String.valueOf(call.toolCallId()), name);
+            log.info("Agent action in ACP session {}: {} ({})", sessionId, name, call.kind());
             subscriber.onEvent(AgentBackendEvent.toolCall(name, toMap(call.rawInput())));
         } else if (update instanceof ToolCallUpdateNotification result
                 && (ToolCallStatus.COMPLETED.equals(result.status())
@@ -447,6 +467,37 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         if (subscriber == null || abortedSessions.contains(request.sessionId())) {
             return new RequestPermissionResponse(new PermissionCancelled());
         }
+        ApprovalLevel auto = autoApprovals.getOrDefault(request.sessionId(), ApprovalLevel.ASK);
+        ApprovalLevel needed = approvalNeeded(requestKind(request));
+        // A lasting grant would outlive this session's policy, so only "once" is approved here.
+        if (auto.covers(needed)
+                && (needed != ApprovalLevel.WRITE || writesStayInside(request))
+                && request.options() != null
+                && request.options().stream()
+                        .anyMatch(o -> PermissionOptionKind.ALLOW_ONCE.equals(o.kind()))) {
+            String title = request.toolCall().title();
+            log.info(
+                    "Auto-approved a {} request in ACP session {}: {}",
+                    needed,
+                    request.sessionId(),
+                    title);
+            subscriber.onEvent(
+                    AgentBackendEvent.permissionAutoApproved(
+                            UUID.randomUUID().toString(),
+                            (title == null ? "Agent action" : title)
+                                    + " ["
+                                    + needed.name().toLowerCase(Locale.ROOT)
+                                    + "]"));
+            if (abortedSessions.contains(request.sessionId())) {
+                return new RequestPermissionResponse(new PermissionCancelled());
+            }
+            return responseFor(PermissionDecision.ALLOW, request.options());
+        }
+        log.info(
+                "Asking the user: {} request in ACP session {} (auto-approve {})",
+                needed,
+                request.sessionId(),
+                auto);
         String requestId = UUID.randomUUID().toString();
         var decisionFuture = permissionStore.register(requestId);
         openPermissionRequests
@@ -487,6 +538,84 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                 open.remove(requestId);
             }
         }
+    }
+
+    /** The kind of tool a request is for. */
+    private AcpSchema.ToolKind requestKind(RequestPermissionRequest request) {
+        if (request.toolCall() == null) {
+            return null;
+        }
+        return request.toolCall().kind();
+    }
+
+    /**
+     * Whether every location a write request names lies inside the session's worktree. A request
+     * that names none, or one that cannot be resolved, is not known to stay inside: it asks.
+     */
+    private boolean writesStayInside(RequestPermissionRequest request) {
+        Path root = sessionRoots.get(request.sessionId());
+        List<AcpSchema.ToolCallLocation> locations =
+                request.toolCall() == null ? null : request.toolCall().locations();
+        if (root == null || locations == null || locations.isEmpty()) {
+            return false;
+        }
+        try {
+            Path realRoot = root.toRealPath();
+            for (AcpSchema.ToolCallLocation location : locations) {
+                if (location.path() == null
+                        || !resolveReal(realRoot.resolve(location.path())).startsWith(realRoot)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException | InvalidPathException e) {
+            return false;
+        }
+    }
+
+    /**
+     * {@code path} as the OS resolves it: components are walked in order, symlinks (dangling ones
+     * too) are followed where met, and {@code ..} applies to the already resolved parent.
+     */
+    private static Path resolveReal(Path path) throws IOException {
+        return resolveReal(path, 0);
+    }
+
+    private static Path resolveReal(Path path, int depth) throws IOException {
+        if (depth > 40) {
+            throw new IOException("Too many symbolic links: " + path);
+        }
+        Path current = path.getRoot();
+        for (Path name : path) {
+            String part = name.toString();
+            if (".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                Path parent = current.getParent();
+                current = parent == null ? current : parent;
+                continue;
+            }
+            Path next = current.resolve(part);
+            if (Files.isSymbolicLink(next)) {
+                next = resolveReal(current.resolve(Files.readSymbolicLink(next)), depth + 1);
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    /** The level a tool kind needs; {@code null} (never auto-approved) for kinds not known safe. */
+    private static ApprovalLevel approvalNeeded(AcpSchema.ToolKind kind) {
+        if (kind == null) {
+            return null;
+        }
+        return switch (kind) {
+            case READ, SEARCH, THINK -> ApprovalLevel.READ;
+            case EDIT, MOVE, DELETE -> ApprovalLevel.WRITE;
+            case EXECUTE, FETCH -> ApprovalLevel.COMMANDS;
+            default -> null;
+        };
     }
 
     /**

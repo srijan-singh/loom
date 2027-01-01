@@ -125,6 +125,9 @@ public class WorkflowRoutes {
                     if (body.getCreatedBy() != null) {
                         existing.setCreatedBy(body.getCreatedBy());
                     }
+                    if (body.getMetadata() != null) {
+                        existing.setMetadata(body.getMetadata());
+                    }
                     existing.setUpdatedAt(System.currentTimeMillis());
                     try {
                         graphResolver.resolve(existing);

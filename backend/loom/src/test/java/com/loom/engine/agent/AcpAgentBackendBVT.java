@@ -18,6 +18,7 @@ package com.loom.engine.agent;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.agentclientprotocol.sdk.client.transport.AgentParameters;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 
 @DisplayName("AcpAgentBackend BVT: real ACP subprocess over stdio")
 class AcpAgentBackendBVT {
@@ -145,6 +147,147 @@ class AcpAgentBackendBVT {
     }
 
     @Test
+    @DisplayName("a request within the auto-approve level is allowed without asking")
+    void autoApprovesWithinLevel() throws Exception {
+        backend = fakeAgent("permission-outcome");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.COMMANDS)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(session, "go", events::add);
+
+        assertEquals("selected:allow", tokens(events));
+        assertTrue(
+                events.stream()
+                        .noneMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST));
+        // The decision is still recorded, with what was approved.
+        AgentBackendEvent auto =
+                events.stream()
+                        .filter(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED)
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals("auto", auto.getPermissionDecision());
+        assertTrue(auto.getPermissionDescription().contains("[commands]"));
+    }
+
+    @Test
+    @DisplayName(
+            "a request that says 'other' is not auto-approved even if the tool call was announced")
+    void otherKindWaitsForUserEvenIfToolAnnounced() throws Exception {
+        backend = fakeAgent("permission-after-call");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.COMMANDS)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.getPermissionStore()
+                                .resolve(event.getRequestId(), PermissionDecision.ALLOW);
+                    }
+                });
+
+        assertEquals("selected:allow", tokens(events));
+        assertTrue(
+                events.stream()
+                        .anyMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST));
+    }
+
+    /** Runs a write request for {@code path} under write auto-approval; true if it was asked. */
+    private boolean writeIsAsked(String path, Path worktree) throws Exception {
+        backend = fakeAgent("permission-write:" + path);
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(worktree.toString())
+                                .autoApprove(ApprovalLevel.WRITE)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.getPermissionStore()
+                                .resolve(event.getRequestId(), PermissionDecision.DENY);
+                    }
+                });
+        boolean asked =
+                events.stream()
+                        .anyMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST);
+        assertEquals(asked ? "selected:reject" : "selected:allow", tokens(events));
+        backend.close();
+        return asked;
+    }
+
+    @Test
+    @DisplayName("a write inside the worktree is auto-approved; one outside it, or unknown, asks")
+    void writesAreBoundedByWorktree(@TempDir Path worktree) throws Exception {
+        assertFalse(writeIsAsked("src/a.txt", worktree));
+        assertFalse(writeIsAsked(worktree.resolve("new/b.txt").toString(), worktree));
+
+        assertTrue(writeIsAsked("/etc/passwd", worktree));
+        assertTrue(writeIsAsked("../outside.txt", worktree));
+        assertTrue(writeIsAsked("src/../../outside.txt", worktree));
+        assertTrue(writeIsAsked("", worktree)); // names no location: not known to stay inside
+        assertFalse(writeIsAsked("src/../x.txt", worktree));
+    }
+
+    @Test
+    @DisplayName("a symlink in the worktree does not lead a write out of it")
+    void writeThroughSymlinkAsks(@TempDir Path worktree, @TempDir Path elsewhere) throws Exception {
+        Files.createSymbolicLink(worktree.resolve("link"), elsewhere);
+
+        assertTrue(writeIsAsked("link/c.txt", worktree));
+        // ".." applies to the symlink's target directory, not to the worktree
+        assertTrue(writeIsAsked("link/../x.txt", worktree));
+    }
+
+    @Test
+    @DisplayName("a dangling symlink pointing outside the worktree does not take a write out of it")
+    void writeThroughDanglingSymlinkAsks(@TempDir Path worktree, @TempDir Path elsewhere)
+            throws Exception {
+        Files.createSymbolicLink(worktree.resolve("dangling"), elsewhere.resolve("missing.txt"));
+
+        assertTrue(writeIsAsked("dangling", worktree));
+    }
+
+    @Test
+    @DisplayName("a request beyond the auto-approve level still waits for the user")
+    void asksBeyondLevel() throws Exception {
+        backend = fakeAgent("permission-outcome");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.WRITE) // the fake asks to run a command
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.getPermissionStore()
+                                .resolve(event.getRequestId(), PermissionDecision.DENY);
+                    }
+                });
+
+        assertEquals("selected:reject", tokens(events));
+    }
+
+    @Test
     @DisplayName("an unanswered permission request is reported as expired and dropped")
     void permissionExpires() throws Exception {
         backend = fakeAgent("ask-permission", Duration.ofMillis(500));
@@ -194,6 +337,31 @@ class AcpAgentBackendBVT {
                         .findFirst()
                         .orElseThrow();
         assertEquals("cancelled", ended.getPermissionDecision());
+    }
+
+    @Test
+    @DisplayName("aborting during auto-approval delivers cancellation rather than allow")
+    void abortDuringAutoApproval() throws Exception {
+        backend = fakeAgent("permission-outcome");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.COMMANDS)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED
+                            && "auto".equals(event.getPermissionDecision())) {
+                        backend.abort(session);
+                    }
+                });
+
+        assertEquals("cancelled", tokens(events));
     }
 
     @Test

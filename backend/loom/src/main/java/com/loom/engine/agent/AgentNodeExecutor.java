@@ -122,12 +122,17 @@ public class AgentNodeExecutor {
     @SuppressWarnings("checkstyle:VisibilityModifier")
     long endSettleSeconds = 30;
 
+    /** Loom session id → requests its agents may approve without asking. */
+    private final ConcurrentHashMap<String, ApprovalLevel> autoApprovals =
+            new ConcurrentHashMap<>();
+
     /** "{sessionId}::{nodeId}" → backend session id while a node runs, so it can be aborted. */
     private final ConcurrentHashMap<String, String> activeBackendSessions =
             new ConcurrentHashMap<>();
 
-    /** "{sessionId}::{nodeId}" → number of permission requests the user has not answered yet. */
-    private final ConcurrentHashMap<String, Integer> pendingPermissions = new ConcurrentHashMap<>();
+    /** "{sessionId}::{nodeId}" → open permission request ids the user has not answered yet. */
+    private final ConcurrentHashMap<String, Set<String>> pendingPermissions =
+            new ConcurrentHashMap<>();
 
     /**
      * @param backend the coding-agent backend, or {@code null} when none is configured; nodes then
@@ -166,6 +171,15 @@ public class AgentNodeExecutor {
     public AgentNodeExecutor withRepoRoot(String root) {
         workspaces.setRepoRoot(root);
         return this;
+    }
+
+    /** Sets what the session's agents may do without asking; {@code null} clears it. */
+    public void setAutoApprove(String sessionId, ApprovalLevel level) {
+        if (level == null) {
+            autoApprovals.remove(sessionId);
+        } else {
+            autoApprovals.put(sessionId, level);
+        }
     }
 
     /**
@@ -308,7 +322,8 @@ public class AgentNodeExecutor {
      * budget does not run meanwhile: the wait is the user's, not the agent's.
      */
     public boolean isAwaitingPermission(String sessionId, String nodeId) {
-        return pendingPermissions.containsKey(key(sessionId, nodeId));
+        Set<String> open = pendingPermissions.get(key(sessionId, nodeId));
+        return open != null && !open.isEmpty();
     }
 
     /**
@@ -399,6 +414,9 @@ public class AgentNodeExecutor {
             execution.setBackendSessionId(null);
             execution.setWorktreePath(null);
         }
+        // A failure record must hold only this attempt's transcript, not the earlier one's. This
+        // also covers an earlier attempt that failed before it had a backend session or worktree.
+        execution.setOutput(null);
         execution.setSessionId(session.getId());
         execution.setNodeId(node.getId());
         execution.setAgentDefinitionId(agent.getId());
@@ -471,18 +489,25 @@ public class AgentNodeExecutor {
             StringBuilder output = new StringBuilder();
             StringBuilder transcript = new StringBuilder();
             AtomicReference<String> error = new AtomicReference<>();
-            backend.sendPrompt(
-                    backendSessionId,
-                    buildPrompt(agent, session, inputContext),
-                    event -> onEvent(event, session, node, output, transcript, error));
+            try {
+                backend.sendPrompt(
+                        backendSessionId,
+                        buildPrompt(agent, session, inputContext),
+                        event -> onEvent(event, session, node, output, transcript, error));
 
-            if (Thread.currentThread().isInterrupted()) {
-                throw new IllegalStateException("cancelled");
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("cancelled");
+                }
+                if (error.get() != null) {
+                    throw new IllegalStateException(error.get());
+                }
+                return new Result(output.toString(), transcript.toString());
+            } catch (RuntimeException e) {
+                if (transcript.length() > 0) {
+                    execution.setOutput(transcript.toString());
+                }
+                throw e;
             }
-            if (error.get() != null) {
-                throw new IllegalStateException(error.get());
-            }
-            return new Result(output.toString(), transcript.toString());
         } finally {
             activeBackendSessions.remove(activeKey);
             pendingPermissions.remove(activeKey);
@@ -510,6 +535,7 @@ public class AgentNodeExecutor {
                             .agentId(agent.getId())
                             .worktreePath(directory)
                             .model(agent.getModel())
+                            .autoApprove(autoApprovals.get(sessionId))
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);
@@ -602,15 +628,36 @@ public class AgentNodeExecutor {
                     transcript,
                     "[tool result] " + event.getToolName() + ": " + event.getToolResult());
         } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
-            pendingPermissions.merge(key(session.getId(), node.getId()), 1, Integer::sum);
+            appendLine(transcript, "[permission requested] " + event.getPermissionDescription());
+            if (event.getRequestId() != null) {
+                pendingPermissions
+                        .computeIfAbsent(
+                                key(session.getId(), node.getId()),
+                                k -> ConcurrentHashMap.newKeySet())
+                        .add(event.getRequestId());
+            }
         } else if (event.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED) {
-            pendingPermissions.computeIfPresent(
-                    key(session.getId(), node.getId()), (k, open) -> open > 1 ? open - 1 : null);
+            appendLine(
+                    transcript,
+                    "[permission "
+                            + event.getPermissionDecision()
+                            + "] "
+                            + (event.getPermissionDescription() == null
+                                    ? ""
+                                    : event.getPermissionDescription()));
+            if (event.getRequestId() != null) {
+                Set<String> open = pendingPermissions.get(key(session.getId(), node.getId()));
+                if (open != null) {
+                    open.remove(event.getRequestId());
+                }
+            }
         } else if (event.getType() == AgentBackendEvent.Type.SESSION_END_ERROR) {
-            error.set(
+            String msg =
                     event.getErrorMessage() != null
                             ? event.getErrorMessage()
-                            : "agent session ended with an error");
+                            : "agent session ended with an error";
+            error.set(msg);
+            appendLine(transcript, "[error] " + msg);
         }
         WorkflowEvent translated = eventTranslator.translate(event, node.getId(), session.getId());
         if (translated != null) {
@@ -657,7 +704,14 @@ public class AgentNodeExecutor {
 
     private void markExecutionFailed(AgentExecution execution, String reason) {
         execution.setStatus(AgentExecutionStatus.FAILED);
-        execution.setOutput(reason);
+        String existing = execution.getOutput();
+        if (existing != null && !existing.isBlank()) {
+            if (reason != null && !reason.isBlank() && !existing.contains(reason)) {
+                execution.setOutput(existing + (existing.endsWith("\n") ? "" : "\n") + reason);
+            }
+        } else {
+            execution.setOutput(reason);
+        }
         execution.setCompletedAt(System.currentTimeMillis());
         executionRepository.save(execution);
     }

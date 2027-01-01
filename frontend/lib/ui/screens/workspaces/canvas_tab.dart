@@ -41,6 +41,11 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
   /// resumes with it instead of creating another one.
   ({String workspaceId, WorkflowDefinition workflow})? _unlinked;
 
+  /// Copies created but not yet linked, by the id of the workflow copied, so
+  /// a retried Duplicate links the existing copy.
+  final Map<String, ({String workspaceId, WorkflowDefinition workflow})>
+  _unlinkedCopies = {};
+
   /// Graphs to return to with Undo, latest last, per workflow id.
   final Map<String, List<WorkflowGraph>> _undo = {};
 
@@ -381,6 +386,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     }
     try {
       _undo.remove(workflow.id);
+      _unlinkedCopies.removeWhere((_, u) => u.workflow.id == workflow.id);
       if (notifier.value.activeWorkflow?.id == workflow.id) {
         notifier.clearWorkflow();
       }
@@ -395,6 +401,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
           notifier.setWorkflow(remaining.first);
         }
       } catch (e) {
+        notifier.clearWorkflow();
         if (mounted) {
           _showMessage('Workflow deleted, but could not refresh list: $e');
         }
@@ -433,7 +440,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     final notifier = ref.read(canvasNotifierProvider(workspaceId));
     if (_isBusy(notifier)) return;
     final client = ref.read(apiClientProvider);
-    var pending = copyOf == null ? _unlinked : null;
+    var pending = copyOf == null ? _unlinked : _unlinkedCopies[copyOf.id];
     if (pending != null && pending.workspaceId != workspaceId) pending = null;
 
     Map<String, dynamic>? body;
@@ -474,19 +481,21 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
         );
         if (copyOf == null) {
           _unlinked = pending;
-          createdUnlinked = true;
+        } else {
+          _unlinkedCopies[copyOf.id] = pending;
         }
-      } else {
-        createdUnlinked = true;
       }
+      createdUnlinked = true;
       step = 'Linking the workflow to this workspace';
       await client.post(
         '/workspaces/$workspaceId/workflows/${pending.workflow.id}',
       );
       if (copyOf == null) {
         _unlinked = null;
-        createdUnlinked = false;
+      } else {
+        _unlinkedCopies.remove(copyOf.id);
       }
+      createdUnlinked = false;
       ref.invalidate(workspaceWorkflowsProvider(workspaceId));
       // Ignored by the notifier if a run began while this was pending.
       notifier.setWorkflow(pending.workflow);
@@ -495,8 +504,9 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
       _showMessage(
         !createdUnlinked
             ? '$step failed: $e'
-            : '$step failed: $e. The workflow was created; press New '
-                'Workflow to retry linking it.',
+            : '$step failed: $e. The workflow was created; press '
+                  '${copyOf == null ? 'New Workflow' : 'Duplicate'} to retry '
+                  'linking it.',
       );
     } finally {
       _isMutating = false;
@@ -534,10 +544,12 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
         final runBusy =
             canvasState.isRunning || canvasState.isStarting || _isMutating;
         // A worker without an agent cannot run.
-        final unassigned = activeWorkflow?.nodes.any((n) =>
-                n.nodeType == NodeType.worker &&
-                (n.agentDefinitionId == null ||
-                    n.agentDefinitionId!.isEmpty)) ??
+        final unassigned =
+            activeWorkflow?.nodes.any(
+              (n) =>
+                  n.nodeType == NodeType.worker &&
+                  (n.agentDefinitionId == null || n.agentDefinitionId!.isEmpty),
+            ) ??
             false;
         final permission = pendingPermissions
             .where((r) => r.sessionId == canvasState.activeSessionId)
@@ -592,58 +604,61 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                    LoomButton(
-                      label: 'Add Agent',
-                      compact: true,
-                      variant: LoomButtonVariant.secondary,
-                      icon: const Icon(
-                        Icons.person_add_alt_1_outlined,
-                        size: 14,
-                      ),
-                      onPressed: busy
-                          ? null
-                          : () => _handleAddAgent(workspaceId),
-                    ),
-                    const SizedBox(width: 6),
-                    LoomButton(
-                      label: 'Edit Agent',
-                      compact: true,
-                      variant: LoomButtonVariant.secondary,
-                      icon: const Icon(Icons.edit_outlined, size: 14),
-                      onPressed: busy || _selectedAgentNode(canvasState) == null
-                          ? null
-                          : () => _handleEditAgent(workspaceId),
-                    ),
-                    const SizedBox(width: 6),
-                    Tooltip(
-                      message: _selectedWorker(canvasState) != null
-                          ? 'Remove the selected agent'
-                          : 'Select an agent on the canvas to '
-                                'remove it',
-                      child: LoomButton(
-                        label: 'Remove Agent',
+                      LoomButton(
+                        label: 'Add Agent',
                         compact: true,
                         variant: LoomButtonVariant.secondary,
                         icon: const Icon(
-                          Icons.person_remove_outlined,
+                          Icons.person_add_alt_1_outlined,
                           size: 14,
                         ),
-                        onPressed: busy || _selectedWorker(canvasState) == null
+                        onPressed: busy
                             ? null
-                            : () => _handleRemoveAgent(workspaceId),
+                            : () => _handleAddAgent(workspaceId),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    LoomButton(
-                      label: 'Undo',
-                      compact: true,
-                      variant: LoomButtonVariant.secondary,
-                      icon: const Icon(Icons.undo_rounded, size: 14),
-                      onPressed:
-                          busy || (_undo[activeWorkflow.id] ?? const []).isEmpty
-                          ? null
-                          : () => _handleUndo(workspaceId),
-                    ),
+                      const SizedBox(width: 6),
+                      LoomButton(
+                        label: 'Edit Agent',
+                        compact: true,
+                        variant: LoomButtonVariant.secondary,
+                        icon: const Icon(Icons.edit_outlined, size: 14),
+                        onPressed:
+                            busy || _selectedAgentNode(canvasState) == null
+                            ? null
+                            : () => _handleEditAgent(workspaceId),
+                      ),
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: _selectedWorker(canvasState) != null
+                            ? 'Remove the selected agent'
+                            : 'Select an agent on the canvas to '
+                                  'remove it',
+                        child: LoomButton(
+                          label: 'Remove Agent',
+                          compact: true,
+                          variant: LoomButtonVariant.secondary,
+                          icon: const Icon(
+                            Icons.person_remove_outlined,
+                            size: 14,
+                          ),
+                          onPressed:
+                              busy || _selectedWorker(canvasState) == null
+                              ? null
+                              : () => _handleRemoveAgent(workspaceId),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      LoomButton(
+                        label: 'Undo',
+                        compact: true,
+                        variant: LoomButtonVariant.secondary,
+                        icon: const Icon(Icons.undo_rounded, size: 14),
+                        onPressed:
+                            busy ||
+                                (_undo[activeWorkflow.id] ?? const []).isEmpty
+                            ? null
+                            : () => _handleUndo(workspaceId),
+                      ),
                     ],
                   ),
                 ),
@@ -667,8 +682,10 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
             // Completion, stop-requested or error banner
             if (canvasState.bannerMessage != null)
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 color: canvasState.isErrorBanner
                     ? colors.dangerTint
                     : colors.successTint,
@@ -705,8 +722,10 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                             : colors.success,
                       ),
                       padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 24, minHeight: 24),
+                      constraints: const BoxConstraints(
+                        minWidth: 24,
+                        minHeight: 24,
+                      ),
                       onPressed: () => canvasNotifier.dismissBanner(),
                     ),
                   ],
@@ -732,7 +751,8 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                           : EmptyState(
                               icon: Icons.account_tree_rounded,
                               headline: 'No workflow',
-                              body: 'No workflow. Create one with New Workflow.',
+                              body:
+                                  'No workflow. Create one with New Workflow.',
                               colors: colors,
                             ),
                     )
@@ -794,28 +814,26 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                                       // Positioned Node Cards
                                       for (final node in activeWorkflow.nodes)
                                         Positioned(
-                                          left:
-                                              WorkflowGraphPainter.getPixelX(
+                                          left: WorkflowGraphPainter.getPixelX(
                                             node.positionX,
                                           ),
-                                          top:
-                                              WorkflowGraphPainter.getPixelY(
+                                          top: WorkflowGraphPainter.getPixelY(
                                             node.positionY,
                                           ),
                                           child: NodeWidget(
                                             node: node,
-                                            status: canvasState.nodeStatuses[
-                                                    node.id] ??
+                                            status:
+                                                canvasState.nodeStatuses[node
+                                                    .id] ??
                                                 AgentExecutionStatus.waiting,
-                                            agentName: node
-                                                        .agentDefinitionId !=
-                                                    null
-                                                ? agentNames[
-                                                    node.agentDefinitionId]
+                                            agentName:
+                                                node.agentDefinitionId != null
+                                                ? agentNames[node
+                                                      .agentDefinitionId]
                                                 : null,
                                             isSelected:
                                                 canvasState.activeNodeId ==
-                                                    node.id,
+                                                node.id,
                                             onTap: () => canvasNotifier
                                                 .selectNode(node.id),
                                           ),
@@ -835,19 +853,24 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                             right: 0,
                             bottom: 0,
                             child: LiveOutputPanel(
-                              title: activeWorkflow.nodes
-                                      .where((n) =>
-                                          n.id == canvasState.activeNodeId)
+                              title:
+                                  activeWorkflow.nodes
+                                      .where(
+                                        (n) => n.id == canvasState.activeNodeId,
+                                      )
                                       .firstOrNull
                                       ?.label ??
                                   canvasState.activeNodeId!,
-                              subtitle: agentNames[activeWorkflow.nodes
-                                  .where((n) =>
-                                      n.id == canvasState.activeNodeId)
-                                  .firstOrNull
-                                  ?.agentDefinitionId],
-                              tokens: canvasState.nodeTokens[
-                                      canvasState.activeNodeId!] ??
+                              subtitle:
+                                  agentNames[activeWorkflow.nodes
+                                      .where(
+                                        (n) => n.id == canvasState.activeNodeId,
+                                      )
+                                      .firstOrNull
+                                      ?.agentDefinitionId],
+                              tokens:
+                                  canvasState.nodeTokens[canvasState
+                                      .activeNodeId!] ??
                                   const [],
                               onClose: () => canvasNotifier.selectNode(null),
                             ),

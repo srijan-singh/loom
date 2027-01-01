@@ -32,4 +32,7 @@ public class AgentSessionRequest {
      * sequential (chain) nodes that share the main working directory.
      */
     private String worktreePath;
+
+    /** Model id to select on the agent, or {@code null} to keep the agent's default. */
+    private String model;
 }

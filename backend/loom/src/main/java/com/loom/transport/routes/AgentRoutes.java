@@ -75,6 +75,9 @@ public class AgentRoutes {
                     AgentDefinition created = new AgentDefinition();
                     created.setName(body.getName());
                     created.setRoleDescription(body.getRoleDescription());
+                    created.setGuardrails(body.getGuardrails());
+                    created.setModel(body.getModel());
+                    created.setSuggestedTools(body.getSuggestedTools());
                     created.setCreatedAt(now);
                     created.setUpdatedAt(now);
                     agentRepository.save(created);

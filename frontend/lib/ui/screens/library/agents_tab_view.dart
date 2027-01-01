@@ -76,6 +76,26 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
     }
   }
 
+  Future<void> _duplicate(AgentDefinition agent) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      // The copy joins the list; the editor the user has open stays as is.
+      await ref
+          .read(agentsProvider.notifier)
+          .createAgent(
+            agent.copyWith(
+              id: '',
+              name: 'Copy of ${agent.name}',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Duplicate failed: $e')));
+    }
+  }
+
   Future<void> _confirmDelete(BuildContext context, String id) async {
     final messenger = ScaffoldMessenger.of(context);
     final confirmed = await ConfirmDialog.show(
@@ -262,6 +282,7 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
                                     _onAgentTap(context, agent, isWide),
                                 onEdit: () =>
                                     _onAgentTap(context, agent, isWide),
+                                onDuplicate: () => _duplicate(agent),
                                 onDelete: () =>
                                     _confirmDelete(context, agent.id),
                               );

@@ -27,6 +27,9 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
     // column names
     private static final String COL_NAME = "name";
     private static final String COL_ROLE_DESCRIPTION = "role_description";
+    private static final String COL_GUARDRAILS = "guardrails";
+    private static final String COL_MODEL = "model";
+    private static final String COL_SUGGESTED_TOOLS = "suggested_tools";
     private static final String COL_CREATED_AT = "created_at";
     private static final String COL_UPDATED_AT = "updated_at";
 
@@ -34,7 +37,16 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
     private static final String TABLE = "agent_definitions";
 
     private static final String SAVE =
-            upsert(TABLE, COL_ID, COL_NAME, COL_ROLE_DESCRIPTION, COL_CREATED_AT, COL_UPDATED_AT);
+            upsert(
+                    TABLE,
+                    COL_ID,
+                    COL_NAME,
+                    COL_ROLE_DESCRIPTION,
+                    COL_GUARDRAILS,
+                    COL_MODEL,
+                    COL_SUGGESTED_TOOLS,
+                    COL_CREATED_AT,
+                    COL_UPDATED_AT);
 
     public AgentRepository(DatabaseManager db) {
         super(db, TABLE);
@@ -57,8 +69,11 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
                             ps.setString(1, agent.getId());
                             ps.setString(2, agent.getName());
                             ps.setString(3, agent.getRoleDescription());
-                            ps.setLong(4, agent.getCreatedAt());
-                            ps.setLong(5, agent.getUpdatedAt());
+                            ps.setString(4, agent.getGuardrails());
+                            ps.setString(5, agent.getModel());
+                            ps.setString(6, toJsonList(agent.getSuggestedTools()));
+                            ps.setLong(7, agent.getCreatedAt());
+                            ps.setLong(8, agent.getUpdatedAt());
                         });
     }
 
@@ -67,6 +82,9 @@ public class AgentRepository extends BaseRepository<AgentDefinition> {
         a.setId(rs.getString(COL_ID));
         a.setName(rs.getString(COL_NAME));
         a.setRoleDescription(rs.getString(COL_ROLE_DESCRIPTION));
+        a.setGuardrails(rs.getString(COL_GUARDRAILS));
+        a.setModel(rs.getString(COL_MODEL));
+        a.setSuggestedTools(fromJsonList(rs.getString(COL_SUGGESTED_TOOLS)));
         a.setCreatedAt(rs.getLong(COL_CREATED_AT));
         a.setUpdatedAt(rs.getLong(COL_UPDATED_AT));
         return a;

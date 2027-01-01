@@ -18,6 +18,7 @@ package com.loom.domain;
 
 import lombok.Data;
 
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -26,6 +27,16 @@ public class AgentDefinition {
     private String id;
     private String name;
     private String roleDescription;
+
+    /** Prompt-level limits and scope for the agent. Not enforced by Loom (D-018). */
+    private String guardrails;
+
+    /** Model id the coding agent should use, or null for the agent's own default. */
+    private String model;
+
+    /** Names of MCP servers, tools and skills the prompt suggests. Not enforced (D-018). */
+    private List<String> suggestedTools;
+
     private long createdAt;
     private long updatedAt;
 

@@ -204,12 +204,20 @@ class RoutesBVT {
     void agentCrud() throws Exception {
         // create
         HttpResponse<String> create =
-                post("/agents", "{\"name\":\"My Agent\",\"roleDescription\":\"A helpful agent\"}");
+                post(
+                        "/agents",
+                        "{\"name\":\"My Agent\",\"roleDescription\":\"A helpful agent\","
+                                + "\"guardrails\":\"No deletes\",\"model\":\"m/x\","
+                                + "\"suggestedTools\":[\"github\",\"review\"]}");
         assertEquals(201, create.statusCode());
         JsonNode created = MAPPER.readTree(create.body());
         String id = created.path("id").asText();
         assertFalse(id.isBlank());
         assertEquals("My Agent", created.path("name").asText());
+        JsonNode fetched = MAPPER.readTree(get("/agents/" + id).body());
+        assertEquals("No deletes", fetched.path("guardrails").asText());
+        assertEquals("m/x", fetched.path("model").asText());
+        assertEquals("review", fetched.path("suggestedTools").path(1).asText());
 
         // GET by id
         assertEquals(200, get("/agents/" + id).statusCode());

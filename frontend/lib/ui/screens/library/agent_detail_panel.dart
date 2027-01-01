@@ -1,3 +1,4 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loom_ui/models/agent_definition.dart';
@@ -26,6 +27,9 @@ class AgentDetailPanel extends ConsumerStatefulWidget {
 class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _roleCtrl;
+  late final TextEditingController _guardrailsCtrl;
+  late final TextEditingController _modelCtrl;
+  late Set<String> _suggested;
   String? _nameError;
   bool _saving = false;
 
@@ -38,6 +42,11 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
     _roleCtrl = TextEditingController(
       text: widget.agent?.roleDescription ?? '',
     );
+    _guardrailsCtrl = TextEditingController(
+      text: widget.agent?.guardrails ?? '',
+    );
+    _modelCtrl = TextEditingController(text: widget.agent?.model ?? '');
+    _suggested = {...?widget.agent?.suggestedTools};
   }
 
   @override
@@ -46,6 +55,9 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
     if (oldWidget.agent?.id != widget.agent?.id) {
       _nameCtrl.text = widget.agent?.name ?? '';
       _roleCtrl.text = widget.agent?.roleDescription ?? '';
+      _guardrailsCtrl.text = widget.agent?.guardrails ?? '';
+      _modelCtrl.text = widget.agent?.model ?? '';
+      _suggested = {...?widget.agent?.suggestedTools};
       _nameError = null;
     }
   }
@@ -54,7 +66,27 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
   void dispose() {
     _nameCtrl.dispose();
     _roleCtrl.dispose();
+    _guardrailsCtrl.dispose();
+    _modelCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _uploadPersona() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Markdown', extensions: ['md', 'markdown', 'txt']),
+      ],
+    );
+    if (file == null) return;
+    try {
+      final text = await file.readAsString();
+      if (mounted) setState(() => _roleCtrl.text = text);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not read file: $e')));
+      }
+    }
   }
 
   void _cancel() {
@@ -92,6 +124,9 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
                 id: '',
                 name: name,
                 roleDescription: _roleCtrl.text.trim(),
+                guardrails: _guardrailsCtrl.text.trim(),
+                model: _modelCtrl.text.trim(),
+                suggestedTools: _suggested.toList(),
                 createdAt: now,
                 updatedAt: now,
               ),
@@ -100,6 +135,9 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
         final updated = widget.agent!.copyWith(
           name: name,
           roleDescription: _roleCtrl.text.trim(),
+          guardrails: _guardrailsCtrl.text.trim(),
+          model: _modelCtrl.text.trim(),
+          suggestedTools: _suggested.toList(),
           updatedAt: now,
         );
         saved = await ref
@@ -225,12 +263,22 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
                   const SizedBox(height: LoomSpace.s16),
 
                   // Role (multiline)
-                  _label('Role Description', colors),
+                  Row(
+                    children: [
+                      Expanded(child: _label('Role Description', colors)),
+                      TextButton.icon(
+                        key: const ValueKey('agent-upload-btn'),
+                        onPressed: _uploadPersona,
+                        icon: const Icon(Icons.upload_file, size: 16),
+                        label: const Text('Upload Agent.md'),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: LoomSpace.s4),
                   TextField(
                     key: const ValueKey('agent-role-field'),
                     controller: _roleCtrl,
-                    maxLines: 3,
+                    maxLines: 8,
                     minLines: 2,
                     style: TextStyle(fontSize: 14, color: colors.ink),
                     decoration: InputDecoration(
@@ -256,6 +304,54 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
                         borderSide: BorderSide(color: colors.accent),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: LoomSpace.s16),
+
+                  // Guardrails
+                  _label('Guardrails', colors),
+                  const SizedBox(height: LoomSpace.s4),
+                  _textField(
+                    const ValueKey('agent-guardrails-field'),
+                    _guardrailsCtrl,
+                    'What the agent must not do, and the scope it stays within…',
+                    colors,
+                    maxLines: 6,
+                  ),
+                  const SizedBox(height: LoomSpace.s4),
+                  Text(
+                    'Added to the prompt. The coding agent is asked to follow '
+                    'it; Loom does not enforce it.',
+                    style: TextStyle(fontSize: 11, color: colors.ink3),
+                  ),
+                  const SizedBox(height: LoomSpace.s16),
+
+                  // Model
+                  _label('Model', colors),
+                  const SizedBox(height: LoomSpace.s4),
+                  _textField(
+                    const ValueKey('agent-model-field'),
+                    _modelCtrl,
+                    'Model id, e.g. anthropic/claude-sonnet-4 (blank = default)',
+                    colors,
+                    maxLines: 1,
+                  ),
+                  const SizedBox(height: LoomSpace.s4),
+                  Text(
+                    'Must be a model the coding agent offers. The run fails '
+                    'if it is refused.',
+                    style: TextStyle(fontSize: 11, color: colors.ink3),
+                  ),
+                  const SizedBox(height: LoomSpace.s16),
+
+                  // Suggested MCP servers, tools and skills
+                  _label('Suggested tools', colors),
+                  const SizedBox(height: LoomSpace.s4),
+                  _suggestions(colors),
+                  const SizedBox(height: LoomSpace.s4),
+                  Text(
+                    'Names the prompt asks the coding agent to prefer. Loom '
+                    'does not enforce them.',
+                    style: TextStyle(fontSize: 11, color: colors.ink3),
                   ),
                 ],
               ),
@@ -318,6 +414,91 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Chips for what the agent reports, plus any saved name it no longer reports.
+  Widget _suggestions(LoomColors colors) {
+    final caps = ref.watch(agentCapabilitiesProvider);
+    final live = caps.maybeWhen(
+      data: (c) => [
+        for (final s in c.mcpServers)
+          if (s.name.isNotEmpty) s.name,
+        for (final cmd in c.commands)
+          if (cmd.name.isNotEmpty) cmd.name,
+      ],
+      orElse: () => <String>[],
+    );
+    final names = {...live, ..._suggested}.toList();
+    return Wrap(
+      spacing: LoomSpace.s8,
+      runSpacing: LoomSpace.s8,
+      children: [
+        for (final n in names)
+          FilterChip(
+            key: ValueKey('agent-suggest-$n'),
+            label: Text(n, style: const TextStyle(fontSize: 12)),
+            selected: _suggested.contains(n),
+            onSelected: (on) =>
+                setState(() => on ? _suggested.add(n) : _suggested.remove(n)),
+          ),
+        if (caps.isLoading)
+          Text('Asking the agent…', style: TextStyle(color: colors.ink3)),
+        if (!caps.isLoading && caps.hasError)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Could not ask the agent what it offers.',
+                style: TextStyle(fontSize: 12, color: colors.danger),
+              ),
+              TextButton(
+                key: const ValueKey('agent-capabilities-retry'),
+                onPressed: () => ref.invalidate(agentCapabilitiesProvider),
+                child: const Text('Retry'),
+              ),
+            ],
+          )
+        else if (!caps.isLoading && live.isEmpty)
+          Text(
+            'The agent reported no MCP servers, tools or skills.',
+            style: TextStyle(fontSize: 12, color: colors.ink3),
+          ),
+      ],
+    );
+  }
+
+  Widget _textField(
+    Key key,
+    TextEditingController controller,
+    String hint,
+    LoomColors colors, {
+    required int maxLines,
+  }) {
+    OutlineInputBorder border(Color c) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(LoomRadius.control),
+      borderSide: BorderSide(color: c),
+    );
+    return TextField(
+      key: key,
+      controller: controller,
+      maxLines: maxLines,
+      minLines: maxLines == 1 ? 1 : 2,
+      style: TextStyle(fontSize: 14, color: colors.ink),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 13, color: colors.ink3),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: LoomSpace.s12,
+          vertical: LoomSpace.s12,
+        ),
+        isDense: true,
+        filled: true,
+        fillColor: colors.sunken,
+        border: border(colors.line),
+        enabledBorder: border(colors.line),
+        focusedBorder: border(colors.accent),
       ),
     );
   }

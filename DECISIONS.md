@@ -415,3 +415,25 @@ A workspace has workflows, and running a workflow gives a session. Users think a
 - Pruning runs only at app start or on a settings change. An engine run on its own, or an app left open for weeks, does not prune.
 - Numbers are not reused while newer sessions exist. If every session of a workspace is pruned, the next one is `#1` again.
 - Workspace knowledge outlives deleted sessions, and until the user deletes it agents still receive it.
+
+---
+
+## D-018 — Agent definitions carry a persona, guardrails and a model; MCP, tools and skills are only suggested
+
+**Status:** Accepted
+**Related:** D-009, D-010, D-011
+
+**Context**
+The Library agent editor only had a name and a role description. Users asked for an Agent.md persona, guardrails, a model choice, duplication, and a picker for MCP servers, tools and skills.
+
+**Decision**
+1. **Persona.** `roleDescription` is the persona. The editor can fill it from an uploaded `Agent.md` (file read in the app, no new API).
+2. **Guardrails.** `agent_definitions.guardrails` (free text: what the agent must not do and its scope) is added to the node prompt under `## Guardrails`. It is an instruction to the coding agent, not enforcement. The editor says so.
+3. **Model.** `agent_definitions.model` (a model id, blank = the agent's default) is passed in `AgentSessionRequest.model`. `AcpAgentBackend` selects it through the agent's own ACP `model` config option (`session/set_config_option`) after `session/new`. If the agent offers no such option, or refuses the value, session creation fails with that message rather than running on another model. Loom holds no credentials and calls no model (D-009, D-011).
+4. **Duplicate.** Client-side: the app creates a new agent from a copy ("Copy of <name>").
+5. **MCP servers, tools and skills are suggested, not selected.** The editor asks the connected agent what it has (`GET /agent/capabilities`, D-015) and shows the MCP servers and commands as chips. The chosen names are stored in `agent_definitions.suggested_tools` (JSON array) and added to the prompt as "Suggested tools ... prefer these if available. These are suggestions, not restrictions." Loom still does not store, model or enforce MCP servers, tools or skills (D-010, D-011): the list is a prompt hint, a saved name the agent no longer reports stays visible, and the chips are empty when the agent reports nothing (capabilities are OpenCode-only in V1, D-016). Enforcement would need ACP to let Loom pass `mcpServers` per session and restrict tools.
+
+**Consequences**
+- Schema: three new nullable columns and three migrations. Templates create agents with both empty.
+- The model field is free text; there is no list of the agent's models yet.
+- Guardrails can be ignored by the coding agent. Real limits are the permission prompts (D-009).

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:loom_ui/models/agent_capabilities.dart';
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/providers/library_providers.dart';
 import 'package:loom_ui/ui/components/agent_card.dart';
@@ -72,13 +73,22 @@ const _sampleAgent2 = AgentDefinition(
   updatedAt: 200,
 );
 
+const _caps = AgentCapabilities(
+  source: CapabilitySource.http,
+  mcpServers: [McpServerCapability(name: 'github', status: 'connected')],
+  commands: [CommandCapability(name: 'review')],
+);
+
 Widget _buildTabView({
   required _FakeAgentsNotifier agentsNotifier,
   void Function(AgentDefinition)? onSelectAgent,
   VoidCallback? onNewAgent,
 }) {
   return ProviderScope(
-    overrides: [agentsProvider.overrideWith(() => agentsNotifier)],
+    overrides: [
+      agentsProvider.overrideWith(() => agentsNotifier),
+      agentCapabilitiesProvider.overrideWith((ref) async => _caps),
+    ],
     child: MaterialApp(
       theme: LoomTheme.light,
       home: Scaffold(
@@ -99,7 +109,10 @@ Widget _buildDetailPanel({
   VoidCallback? onCancel,
 }) {
   return ProviderScope(
-    overrides: [agentsProvider.overrideWith(() => agentsNotifier)],
+    overrides: [
+      agentsProvider.overrideWith(() => agentsNotifier),
+      agentCapabilitiesProvider.overrideWith((ref) async => _caps),
+    ],
     child: MaterialApp(
       theme: LoomTheme.light,
       home: Scaffold(
@@ -260,6 +273,80 @@ void main() {
       // Callback received
       expect(savedAgent, isNotNull);
       expect(savedAgent!.name, 'Newly Created Agent');
+    });
+    testWidgets('Guardrails and model are saved with the agent', (
+      tester,
+    ) async {
+      final notifier = _FakeAgentsNotifier([]);
+
+      await tester.pumpWidget(_buildDetailPanel(agentsNotifier: notifier));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-name-field')),
+        'Guarded',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-guardrails-field')),
+        'Never delete files',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-model-field')),
+        ' a/b ',
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-save-btn')));
+      await tester.pumpAndSettle();
+
+      expect(notifier.createdCalls.single.guardrails, 'Never delete files');
+      expect(notifier.createdCalls.single.model, 'a/b');
+    });
+
+    testWidgets('Suggested tools come from the agent and are saved', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final notifier = _FakeAgentsNotifier([]);
+
+      await tester.pumpWidget(_buildDetailPanel(agentsNotifier: notifier));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-name-field')),
+        'Suggesting',
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-suggest-github')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('agent-save-btn')));
+      await tester.pumpAndSettle();
+
+      expect(notifier.createdCalls.single.suggestedTools, ['github']);
+    });
+
+    testWidgets('Duplicate creates a copy of the agent', (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final notifier = _FakeAgentsNotifier([
+        _sampleAgent1.copyWith(guardrails: 'g', model: 'm'),
+      ]);
+      await tester.pumpWidget(_buildTabView(agentsNotifier: notifier));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent-duplicate')));
+      await tester.pumpAndSettle();
+
+      final copy = notifier.createdCalls.single;
+      expect(copy.name, 'Copy of PR Review Bot');
+      expect(copy.roleDescription, _sampleAgent1.roleDescription);
+      expect(copy.guardrails, 'g');
+      expect(copy.model, 'm');
     });
 
     // ── Requirement 7 ───────────────────────────────────────────────────────

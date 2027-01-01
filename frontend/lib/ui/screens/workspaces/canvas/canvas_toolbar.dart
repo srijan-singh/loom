@@ -11,6 +11,9 @@ class CanvasToolbar extends StatelessWidget {
   final VoidCallback onStop;
   final VoidCallback onNewWorkflow;
   final VoidCallback? onLoadTemplate;
+  final VoidCallback? onRenameWorkflow;
+  final VoidCallback? onDeleteWorkflow;
+  final VoidCallback? onDuplicateWorkflow;
   final bool isRunning;
   final bool canRun;
 
@@ -25,6 +28,9 @@ class CanvasToolbar extends StatelessWidget {
     required this.onStop,
     required this.onNewWorkflow,
     this.onLoadTemplate,
+    this.onRenameWorkflow,
+    this.onDeleteWorkflow,
+    this.onDuplicateWorkflow,
     this.isRunning = false,
     this.canRun = true,
     this.canChangeWorkflow = true,
@@ -49,8 +55,10 @@ class CanvasToolbar extends StatelessWidget {
             Flexible(
               child: availableWorkflows.length > 1
                   ? DropdownButton<String>(
-                      value: availableWorkflows
-                              .any((w) => w.id == activeWorkflow!.id)
+                      value:
+                          availableWorkflows.any(
+                            (w) => w.id == activeWorkflow!.id,
+                          )
                           ? activeWorkflow!.id
                           : null,
                       hint: Text(activeWorkflow!.name),
@@ -65,12 +73,16 @@ class CanvasToolbar extends StatelessWidget {
                         for (final w in availableWorkflows)
                           DropdownMenuItem(
                             value: w.id,
-                            child: Text(w.name, overflow: TextOverflow.ellipsis),
+                            child: Text(
+                              w.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: canChangeWorkflow && onSelectWorkflow != null
                           ? (id) => onSelectWorkflow!(
-                              availableWorkflows.firstWhere((w) => w.id == id))
+                              availableWorkflows.firstWhere((w) => w.id == id),
+                            )
                           : null,
                     )
                   : Text(
@@ -82,6 +94,32 @@ class CanvasToolbar extends StatelessWidget {
                       ),
                     ),
             ),
+            if (onRenameWorkflow != null &&
+                onDuplicateWorkflow != null &&
+                onDeleteWorkflow != null)
+              PopupMenuButton<String>(
+                tooltip: 'Workflow',
+                enabled: canChangeWorkflow,
+                onSelected: (action) => switch (action) {
+                  'rename' => onRenameWorkflow!(),
+                  'duplicate' => onDuplicateWorkflow!(),
+                  _ => onDeleteWorkflow!(),
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'rename',
+                    child: Text('Rename workflow'),
+                  ),
+                  PopupMenuItem(
+                    value: 'duplicate',
+                    child: Text('Duplicate workflow'),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Delete workflow'),
+                  ),
+                ],
+              ),
             const SizedBox(width: 8),
           ],
           const Spacer(),

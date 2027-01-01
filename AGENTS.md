@@ -130,7 +130,6 @@ Reproduced against the engine classes:
 
 From reading the code (Flutter was not run):
 
-- `Session.fromJson` needs a non-null `workflowDefinitionId`, but deleting a workflow nulls it.
 - Dart reads `timestamp`; the engine sends `timestampMs`.
 - The canvas runs with an empty prompt, and "New Workflow" only builds a one-agent chain.
 - Nothing calls `saveRepoRoot`, so a Finder-launched app has no repo for agents.

@@ -18,7 +18,8 @@ SessionStatus _statusFromString(String? s) {
 class Session {
   final String id;
   final String workspaceId;
-  final String workflowDefinitionId;
+  /// Null once the workflow has been deleted.
+  final String? workflowDefinitionId;
   final SessionStatus status;
   final int startedAt;
   final int? completedAt;
@@ -41,7 +42,7 @@ class Session {
   factory Session.fromJson(Map<String, dynamic> json) => Session(
     id: json['id'] as String,
     workspaceId: json['workspaceId'] as String,
-    workflowDefinitionId: json['workflowDefinitionId'] as String,
+    workflowDefinitionId: json['workflowDefinitionId'] as String?,
     status: _statusFromString(json['status'] as String?),
     startedAt: (json['startedAt'] as num).toInt(),
     completedAt: json['completedAt'] != null

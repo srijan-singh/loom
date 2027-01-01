@@ -240,6 +240,7 @@ class AcpAgentBackendBVT {
         assertTrue(writeIsAsked("../outside.txt", worktree));
         assertTrue(writeIsAsked("src/../../outside.txt", worktree));
         assertTrue(writeIsAsked("", worktree)); // names no location: not known to stay inside
+        assertFalse(writeIsAsked("src/../x.txt", worktree));
     }
 
     @Test
@@ -248,6 +249,17 @@ class AcpAgentBackendBVT {
         Files.createSymbolicLink(worktree.resolve("link"), elsewhere);
 
         assertTrue(writeIsAsked("link/c.txt", worktree));
+        // ".." applies to the symlink's target directory, not to the worktree
+        assertTrue(writeIsAsked("link/../x.txt", worktree));
+    }
+
+    @Test
+    @DisplayName("a dangling symlink pointing outside the worktree does not take a write out of it")
+    void writeThroughDanglingSymlinkAsks(@TempDir Path worktree, @TempDir Path elsewhere)
+            throws Exception {
+        Files.createSymbolicLink(worktree.resolve("dangling"), elsewhere.resolve("missing.txt"));
+
+        assertTrue(writeIsAsked("dangling", worktree));
     }
 
     @Test

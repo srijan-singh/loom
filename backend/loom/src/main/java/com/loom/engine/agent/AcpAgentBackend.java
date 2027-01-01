@@ -573,17 +573,36 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         }
     }
 
-    /** {@code path} with symlinks resolved as far as it exists; the rest is only normalized. */
+    /**
+     * {@code path} as the OS resolves it: components are walked in order, symlinks (dangling ones
+     * too) are followed where met, and {@code ..} applies to the already resolved parent.
+     */
     private static Path resolveReal(Path path) throws IOException {
-        Path normalized = path.normalize();
-        Path existing = normalized;
-        while (existing != null && !Files.exists(existing)) {
-            existing = existing.getParent();
+        return resolveReal(path, 0);
+    }
+
+    private static Path resolveReal(Path path, int depth) throws IOException {
+        if (depth > 40) {
+            throw new IOException("Too many symbolic links: " + path);
         }
-        if (existing == null) {
-            return normalized;
+        Path current = path.getRoot();
+        for (Path name : path) {
+            String part = name.toString();
+            if (".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                Path parent = current.getParent();
+                current = parent == null ? current : parent;
+                continue;
+            }
+            Path next = current.resolve(part);
+            if (Files.isSymbolicLink(next)) {
+                next = resolveReal(current.resolve(Files.readSymbolicLink(next)), depth + 1);
+            }
+            current = next;
         }
-        return existing.toRealPath().resolve(existing.relativize(normalized)).normalize();
+        return current;
     }
 
     /** The level a tool kind needs; {@code null} (never auto-approved) for kinds not known safe. */

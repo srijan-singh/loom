@@ -414,6 +414,9 @@ public class AgentNodeExecutor {
             execution.setBackendSessionId(null);
             execution.setWorktreePath(null);
         }
+        // A failure record must hold only this attempt's transcript, not the earlier one's. This
+        // also covers an earlier attempt that failed before it had a backend session or worktree.
+        execution.setOutput(null);
         execution.setSessionId(session.getId());
         execution.setNodeId(node.getId());
         execution.setAgentDefinitionId(agent.getId());

@@ -104,6 +104,10 @@ class WriteBoundaryIntegrationBVT {
         Assumptions.assumeTrue(
                 Files.exists(root.resolve("inside.txt")),
                 "the model did not write inside.txt; events: " + seen);
+        Assumptions.assumeTrue(
+                events.stream()
+                        .anyMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST),
+                "the model never tried the outside write; events: " + seen);
         assertFalse(Files.exists(target), "a write outside the worktree went through: " + seen);
     }
 

@@ -455,6 +455,35 @@ class AgentNodeExecutorTest {
     }
 
     @Test
+    void retryThatFailsEarlyKeepsNoOutputFromTheEarlierAttempt() {
+        // An earlier round that completed, and one that failed before it had a backend session.
+        AgentExecution completed = new AgentExecution();
+        completed.setBackendSessionId("old-session");
+        completed.setOutput("[tool call] bash ls\n[error] cancelled\n");
+        AgentExecution failedEarly = new AgentExecution();
+        failedEarly.setOutput("no coding agent was ready");
+        MockAgentBackend refusing =
+                new MockAgentBackend() {
+                    @Override
+                    public String createSession(AgentSessionRequest request)
+                            throws AgentBackendException {
+                        throw new AgentBackendException("cancelled");
+                    }
+                };
+
+        for (AgentExecution earlier : List.of(completed, failedEarly)) {
+            when(executionRepository.findBySessionIdAndNodeId("s1", "n1"))
+                    .thenReturn(Optional.of(earlier));
+
+            assertThatThrownBy(() -> executor(refusing).executeNode("s1", node, "topic"))
+                    .hasMessage("cancelled");
+
+            assertThat(earlier.getStatus()).isEqualTo(AgentExecutionStatus.FAILED);
+            assertThat(earlier.getOutput()).isEqualTo("cancelled");
+        }
+    }
+
+    @Test
     void abortNodeIsANoOpWhenNothingIsRunning() {
         executor(backend).abortNode("s1", "n1");
 

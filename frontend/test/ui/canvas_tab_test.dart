@@ -466,6 +466,49 @@ void main() {
     expect(find.byType(PermissionRequestBanner), findsNothing);
   });
 
+  testWidgets('A very long permission request keeps Allow and Deny reachable',
+      (tester) async {
+    await tester.pumpWidget(_buildCanvas(sse: sse, api: api));
+    await tester.pumpAndSettle();
+    await _run(tester);
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'SESSION_STARTED',
+      'sessionId': 'sess-123',
+      'timestamp': 1000,
+    }));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    sse.controller.add(WorkflowEvent.fromJson({
+      'eventType': 'AGENT_PERMISSION_REQUEST',
+      'sessionId': 'sess-123',
+      'nodeId': 'worker',
+      'timestamp': 1005,
+      'data': {
+        'requestId': 'req-long',
+        'description': List.generate(400, (i) => 'line $i of a long command')
+            .join('\n'),
+      },
+    }));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final banner = tester.getRect(find.byType(PermissionRequestBanner));
+    final screen = tester.getRect(find.byType(CanvasTab));
+    expect(banner.height, lessThan(screen.height / 2));
+    final allow = tester.getRect(find.widgetWithText(LoomButton, 'Allow'));
+    final deny = tester.getRect(find.widgetWithText(LoomButton, 'Deny'));
+    expect(screen.contains(allow.center), isTrue);
+    expect(screen.contains(deny.center), isTrue);
+
+    await tester.tap(find.widgetWithText(LoomButton, 'Deny'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.permissionCalls, contains('sess-123/req-long/deny'));
+  });
+
   testWidgets('An auto-approved request is logged in the output, no banner',
       (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));

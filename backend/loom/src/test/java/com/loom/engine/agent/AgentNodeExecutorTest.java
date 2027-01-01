@@ -148,6 +148,37 @@ class AgentNodeExecutorTest {
     }
 
     @Test
+    void guardrailsJoinThePromptAndTheModelReachesTheSessionRequest() {
+        AgentDefinition agent = agentRepository.findById("a1").orElseThrow();
+        agent.setGuardrails("Never touch tests.");
+        agent.setModel("some/model");
+        agent.setSuggestedTools(List.of("github", "review"));
+        List<String> seen = new java.util.ArrayList<>();
+        MockAgentBackend capturing =
+                new MockAgentBackend() {
+                    @Override
+                    public String createSession(AgentSessionRequest request)
+                            throws AgentBackendException {
+                        seen.add(request.getModel());
+                        return super.createSession(request);
+                    }
+
+                    @Override
+                    public void sendPrompt(
+                            String sessionId, String prompt, AgentEventSubscriber subscriber) {
+                        seen.add(prompt);
+                        super.sendPrompt(sessionId, prompt, subscriber);
+                    }
+                };
+
+        executor(capturing).executeNode("s1", node, "topic");
+
+        assertThat(seen.get(0)).isEqualTo("some/model");
+        assertThat(seen.get(1)).startsWith("You research.\n\n## Guardrails\nNever touch tests.");
+        assertThat(seen.get(1)).contains("## Suggested tools").contains("github, review");
+    }
+
+    @Test
     void outputKeepsToolActivityWhileTheReportIsOnlyTheAgentsText() {
         backend.setEventSequence(
                 List.of(

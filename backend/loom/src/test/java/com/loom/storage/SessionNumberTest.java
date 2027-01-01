@@ -100,6 +100,10 @@ class SessionNumberTest {
                             + " source_execution_id TEXT, title TEXT, content TEXT, tags TEXT,"
                             + " created_at INTEGER)");
             st.executeUpdate(
+                    "CREATE TABLE agent_definitions (id TEXT PRIMARY KEY, name TEXT NOT NULL,"
+                            + " role_description TEXT, created_at INTEGER NOT NULL,"
+                            + " updated_at INTEGER NOT NULL)");
+            st.executeUpdate(
                     "INSERT INTO sessions (id, workspace_id, status, started_at) VALUES"
                             + " ('late', 'a', 'COMPLETED', 20), ('early', 'a', 'COMPLETED', 10),"
                             + " ('other', 'b', 'COMPLETED', 30)");

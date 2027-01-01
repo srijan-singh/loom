@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:loom_ui/models/agent_capabilities.dart';
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/services/api_client.dart';
 
@@ -37,3 +38,8 @@ final agentsProvider =
     AsyncNotifierProvider<AgentsNotifier, List<AgentDefinition>>(
       AgentsNotifier.new,
     );
+
+/// What the connected coding agent has installed, asked each time the editor opens.
+final agentCapabilitiesProvider = FutureProvider.autoDispose<AgentCapabilities>(
+  (ref) => ref.watch(apiClientProvider).getAgentCapabilities(),
+);

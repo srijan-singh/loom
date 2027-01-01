@@ -83,7 +83,10 @@ public class DatabaseManager {
                             + " FROM sessions)"
                             + " UPDATE sessions SET number = ranked.rn"
                             + " FROM ranked WHERE sessions.id = ranked.id",
-                    "ALTER TABLE workspace_knowledge ADD COLUMN source_session_label TEXT");
+                    "ALTER TABLE workspace_knowledge ADD COLUMN source_session_label TEXT",
+                    "ALTER TABLE agent_definitions ADD COLUMN guardrails TEXT",
+                    "ALTER TABLE agent_definitions ADD COLUMN model TEXT",
+                    "ALTER TABLE agent_definitions ADD COLUMN suggested_tools TEXT");
 
     private final String jdbcUrl;
 

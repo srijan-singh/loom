@@ -143,6 +143,9 @@ void main() {
         'id': 'a',
         'name': 'A',
         'roleDescription': '',
+        'guardrails': '',
+        'model': '',
+        'suggestedTools': [],
         'createdAt': 1,
         'updatedAt': 2,
       });

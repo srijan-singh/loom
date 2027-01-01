@@ -267,11 +267,38 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                         ? request.getWorktreePath()
                         : System.getProperty("user.dir");
         try {
-            String sessionId = active.newSession(new NewSessionRequest(cwd, List.of())).sessionId();
-            return sessionId;
+            AcpSchema.NewSessionResponse created =
+                    active.newSession(new NewSessionRequest(cwd, List.of()));
+            if (request.getModel() != null && !request.getModel().isBlank()) {
+                selectModel(active, created, request.getModel().trim());
+            }
+            return created.sessionId();
         } catch (RuntimeException e) {
             throw new AgentBackendException("session/new failed: " + e.getMessage(), e);
         }
+    }
+
+    /** Selects {@code model} through the agent's own "model" config option, or fails loudly. */
+    private static void selectModel(
+            AcpSyncClient active, AcpSchema.NewSessionResponse created, String model)
+            throws AgentBackendException {
+        List<AcpSchema.SessionConfigOption> options =
+                created.configOptions() == null ? List.of() : created.configOptions();
+        for (AcpSchema.SessionConfigOption option : options) {
+            if (option instanceof AcpSchema.SessionConfigSelect select
+                    && AcpSchema.SessionConfigOptionCategory.MODEL.equals(select.category())) {
+                try {
+                    active.setSessionConfigOption(
+                            AcpSchema.SetSessionConfigOptionRequest.select(
+                                    created.sessionId(), select.id(), model));
+                    return;
+                } catch (RuntimeException e) {
+                    throw new AgentBackendException(
+                            "The agent did not accept model '" + model + "': " + e.getMessage(), e);
+                }
+            }
+        }
+        throw new AgentBackendException("The agent does not let Loom choose a model");
     }
 
     @Override

@@ -509,6 +509,7 @@ public class AgentNodeExecutor {
                     AgentSessionRequest.builder()
                             .agentId(agent.getId())
                             .worktreePath(directory)
+                            .model(agent.getModel())
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);
@@ -520,6 +521,21 @@ public class AgentNodeExecutor {
         StringBuilder prompt = new StringBuilder();
         if (agent.getRoleDescription() != null) {
             prompt.append(agent.getRoleDescription());
+        }
+        if (agent.getGuardrails() != null && !agent.getGuardrails().isBlank()) {
+            if (prompt.length() > 0) {
+                prompt.append("\n\n");
+            }
+            prompt.append("## Guardrails\n").append(agent.getGuardrails());
+        }
+        if (agent.getSuggestedTools() != null && !agent.getSuggestedTools().isEmpty()) {
+            if (prompt.length() > 0) {
+                prompt.append("\n\n");
+            }
+            prompt.append("## Suggested tools\nIf they are available, prefer these MCP servers,")
+                    .append(" tools and skills: ")
+                    .append(String.join(", ", agent.getSuggestedTools()))
+                    .append(". These are suggestions, not restrictions.");
         }
         if (inputContext != null && !inputContext.isBlank()) {
             if (prompt.length() > 0) {

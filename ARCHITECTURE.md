@@ -422,6 +422,9 @@ agent_definitions
   id                TEXT PRIMARY KEY
   name              TEXT
   role_description  TEXT
+  guardrails        TEXT
+  suggested_tools   TEXT
+  model             TEXT
   created_at        INTEGER
   updated_at        INTEGER
 

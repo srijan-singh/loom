@@ -3,12 +3,13 @@ import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
 /// Agent list item: name (bold), role description (2-line truncated),
-/// and overflow menu [Edit, Delete].
+/// and overflow menu [Edit, Duplicate, Delete].
 class AgentCard extends StatelessWidget {
   final AgentDefinition agent;
   final bool isSelected;
   final VoidCallback onTap;
   final VoidCallback onEdit;
+  final VoidCallback? onDuplicate;
   final VoidCallback onDelete;
 
   const AgentCard({
@@ -17,6 +18,7 @@ class AgentCard extends StatelessWidget {
     this.isSelected = false,
     required this.onTap,
     required this.onEdit,
+    this.onDuplicate,
     required this.onDelete,
   });
 
@@ -69,6 +71,13 @@ class AgentCard extends StatelessWidget {
                   icon: Icons.edit_outlined,
                   onTap: onEdit,
                 ),
+                if (onDuplicate != null)
+                  _MenuItem(
+                    key: const ValueKey('agent-duplicate'),
+                    label: 'Duplicate',
+                    icon: Icons.copy_outlined,
+                    onTap: onDuplicate!,
+                  ),
                 _MenuItem(
                   key: const ValueKey('agent-delete'),
                   label: 'Delete',

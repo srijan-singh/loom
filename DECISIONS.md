@@ -451,10 +451,10 @@ Every agent permission request waited for the operator. Read-only steps interrup
 **Decision**
 1. The workflow's `metadata.autoApprove` is `ask` (default), `read`, `write` or `commands`. Each level includes the ones before it. The Canvas toolbar sets it with the workflow's other edits; the setting is saved through `PUT /workflows/{id}`, which now also merges `metadata`.
 2. `WorkflowEngine.run` reads it when a session starts, so an edit applies to the next session, not the running one. It reaches the agent in `AgentSessionRequest.autoApprove`.
-3. `AcpAgentBackend` maps the ACP tool kind of a request to a level: read, search, think → `read`; edit, move, delete → `write`; execute, fetch → `commands`. Other or missing kinds always ask. A request is auto-approved only if the agent offers an "allow once" option, so a lasting grant never outlives the policy.
+3. `AcpAgentBackend` maps the ACP tool kind of a request to a level: read, search, think → `read`; edit, move, delete → `write`; execute, fetch → `commands`. Other or missing kinds always ask. A request is auto-approved only if the agent offers an "allow once" option, so a lasting grant never outlives the policy. A `write` request is also auto-approved only if it names at least one location and every named location, with symlinks resolved, is inside the session's worktree; otherwise it asks.
 4. Requests that are not auto-approved work as before. The Canvas shows them, and the agent's output, in the bottom panel.
 5. Every agent action is recorded, whatever its kind. Tool calls and results were already in the node transcript (`agent_executions.output`) and the output panel. Permission requests and their outcome (`allow`, `deny`, `expired`, `cancelled`, or `auto` with what was approved and its level) are now in both too, and the engine logs each tool call with its ACP kind. An auto-approved request is one `AGENT_PERMISSION_RESOLVED` event with `decision: "auto"` and a `description`; it never appears as pending.
 
 **Consequences**
-- The kind is reported by the agent; Loom cannot check that an `edit` is not really a command. `write` is bounded by the session worktree, `commands` is not. The log is what lets the operator check afterwards.
+- The kind and the locations are reported by the agent; Loom cannot check that an `edit` is not really a command. `write` is bounded by the session worktree (enforced on the reported locations), `commands` is not. The log is what lets the operator check afterwards.
 - The policy is per workflow, not per agent or per node.

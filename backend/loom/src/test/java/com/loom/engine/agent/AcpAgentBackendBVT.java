@@ -18,6 +18,7 @@ package com.loom.engine.agent;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.agentclientprotocol.sdk.client.transport.AgentParameters;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 
 @DisplayName("AcpAgentBackend BVT: real ACP subprocess over stdio")
 class AcpAgentBackendBVT {
@@ -198,6 +200,54 @@ class AcpAgentBackendBVT {
         assertTrue(
                 events.stream()
                         .anyMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST));
+    }
+
+    /** Runs a write request for {@code path} under write auto-approval; true if it was asked. */
+    private boolean writeIsAsked(String path, Path worktree) throws Exception {
+        backend = fakeAgent("permission-write:" + path);
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(worktree.toString())
+                                .autoApprove(ApprovalLevel.WRITE)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.getPermissionStore()
+                                .resolve(event.getRequestId(), PermissionDecision.DENY);
+                    }
+                });
+        boolean asked =
+                events.stream()
+                        .anyMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST);
+        assertEquals(asked ? "selected:reject" : "selected:allow", tokens(events));
+        backend.close();
+        return asked;
+    }
+
+    @Test
+    @DisplayName("a write inside the worktree is auto-approved; one outside it, or unknown, asks")
+    void writesAreBoundedByWorktree(@TempDir Path worktree) throws Exception {
+        assertFalse(writeIsAsked("src/a.txt", worktree));
+        assertFalse(writeIsAsked(worktree.resolve("new/b.txt").toString(), worktree));
+
+        assertTrue(writeIsAsked("/etc/passwd", worktree));
+        assertTrue(writeIsAsked("../outside.txt", worktree));
+        assertTrue(writeIsAsked("src/../../outside.txt", worktree));
+        assertTrue(writeIsAsked("", worktree)); // names no location: not known to stay inside
+    }
+
+    @Test
+    @DisplayName("a symlink in the worktree does not lead a write out of it")
+    void writeThroughSymlinkAsks(@TempDir Path worktree, @TempDir Path elsewhere) throws Exception {
+        Files.createSymbolicLink(worktree.resolve("link"), elsewhere);
+
+        assertTrue(writeIsAsked("link/c.txt", worktree));
     }
 
     @Test

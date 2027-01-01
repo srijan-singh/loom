@@ -33,6 +33,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.RequestPermissionRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.TextContent;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCall;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallContentBlock;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallLocation;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallStatus;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdate;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdateNotification;
@@ -52,6 +53,8 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolKind;
  *       selected:<optionId>} or {@code cancelled}
  *   <li>{@code permission-after-call} announces a tool call of kind execute, then asks for
  *       permission for it as kind other (as OpenCode does for access outside the worktree)
+ *   <li>{@code permission-write:<path>} asks to edit {@code <path>} (no location when empty) and
+ *       answers the raw outcome like {@code permission-outcome}
  *   <li>{@code deny-required} asks for permission and fails the turn if it is approved
  *   <li>{@code tool} runs one tool call whose completion update omits the tool name and rawOutput
  *   <li>{@code exit-on-prompt} dies as soon as a prompt arrives
@@ -63,12 +66,25 @@ public final class FakeAcpAgent {
 
     public static void main(String[] args) {
         String mode = args.length > 0 ? args[0] : "echo";
+        String writePath = mode.startsWith("permission-write:") ? mode.substring(17) : null;
         AcpAgent.sync(new StdioAcpAgentTransport())
                 .initializeHandler(req -> InitializeResponse.ok())
                 .newSessionHandler(
                         req -> new NewSessionResponse(UUID.randomUUID().toString(), null, null))
                 .promptHandler(
                         (req, ctx) -> {
+                            if (writePath != null) {
+                                ctx.sendMessage(
+                                        outcome(
+                                                ctx,
+                                                ToolKind.EDIT,
+                                                writePath.isEmpty()
+                                                        ? null
+                                                        : List.of(
+                                                                new ToolCallLocation(
+                                                                        writePath, null))));
+                                return PromptResponse.endTurn();
+                            }
                             switch (mode) {
                                 case "silent" -> {}
                                 case "blank" -> ctx.sendMessage("  \n");
@@ -100,6 +116,11 @@ public final class FakeAcpAgent {
     }
 
     private static String outcome(SyncPromptContext ctx, ToolKind kind) {
+        return outcome(ctx, kind, null);
+    }
+
+    private static String outcome(
+            SyncPromptContext ctx, ToolKind kind, List<ToolCallLocation> locations) {
         var response =
                 ctx.client()
                         .requestPermission(
@@ -108,8 +129,14 @@ public final class FakeAcpAgent {
                                         new ToolCallUpdate(
                                                 "perm-1",
                                                 "run a tool",
+                                                null,
                                                 kind,
-                                                ToolCallStatus.PENDING),
+                                                ToolCallStatus.PENDING,
+                                                null,
+                                                locations,
+                                                null,
+                                                null,
+                                                null),
                                         List.of(
                                                 new PermissionOption(
                                                         "allow",

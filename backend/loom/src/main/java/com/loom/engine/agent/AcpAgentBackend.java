@@ -18,6 +18,10 @@ package com.loom.engine.agent;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -102,6 +106,11 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     /** Requests each ACP session may approve on its own; absent means every request waits. */
     private final ConcurrentHashMap<String, ApprovalLevel> autoApprovals =
             new ConcurrentHashMap<>();
+
+    /**
+     * The directory each auto-approving ACP session works in: what a write may not leave (D-019).
+     */
+    private final ConcurrentHashMap<String, Path> sessionRoots = new ConcurrentHashMap<>();
 
     /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> toolNames =
@@ -278,6 +287,7 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             }
             if (request.getAutoApprove() != null) {
                 autoApprovals.put(created.sessionId(), request.getAutoApprove());
+                sessionRoots.put(created.sessionId(), Path.of(cwd));
             }
             return created.sessionId();
         } catch (RuntimeException e) {
@@ -332,6 +342,7 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         } finally {
             subscribers.remove(sessionId);
             autoApprovals.remove(sessionId);
+            sessionRoots.remove(sessionId);
             toolNames.remove(sessionId);
             revokePermissionRequests(sessionId);
             abortedSessions.remove(sessionId);
@@ -460,6 +471,7 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         ApprovalLevel needed = approvalNeeded(requestKind(request));
         // A lasting grant would outlive this session's policy, so only "once" is approved here.
         if (auto.covers(needed)
+                && (needed != ApprovalLevel.WRITE || writesStayInside(request))
                 && request.options() != null
                 && request.options().stream()
                         .anyMatch(o -> PermissionOptionKind.ALLOW_ONCE.equals(o.kind()))) {
@@ -534,6 +546,44 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             return null;
         }
         return request.toolCall().kind();
+    }
+
+    /**
+     * Whether every location a write request names lies inside the session's worktree. A request
+     * that names none, or one that cannot be resolved, is not known to stay inside: it asks.
+     */
+    private boolean writesStayInside(RequestPermissionRequest request) {
+        Path root = sessionRoots.get(request.sessionId());
+        List<AcpSchema.ToolCallLocation> locations =
+                request.toolCall() == null ? null : request.toolCall().locations();
+        if (root == null || locations == null || locations.isEmpty()) {
+            return false;
+        }
+        try {
+            Path realRoot = root.toRealPath();
+            for (AcpSchema.ToolCallLocation location : locations) {
+                if (location.path() == null
+                        || !resolveReal(realRoot.resolve(location.path())).startsWith(realRoot)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException | InvalidPathException e) {
+            return false;
+        }
+    }
+
+    /** {@code path} with symlinks resolved as far as it exists; the rest is only normalized. */
+    private static Path resolveReal(Path path) throws IOException {
+        Path normalized = path.normalize();
+        Path existing = normalized;
+        while (existing != null && !Files.exists(existing)) {
+            existing = existing.getParent();
+        }
+        if (existing == null) {
+            return normalized;
+        }
+        return existing.toRealPath().resolve(existing.relativize(normalized)).normalize();
     }
 
     /** The level a tool kind needs; {@code null} (never auto-approved) for kinds not known safe. */

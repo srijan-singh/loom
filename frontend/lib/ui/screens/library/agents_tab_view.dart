@@ -80,7 +80,8 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
     final messenger = ScaffoldMessenger.of(context);
     final now = DateTime.now().millisecondsSinceEpoch;
     try {
-      final copy = await ref
+      // The copy joins the list; the editor the user has open stays as is.
+      await ref
           .read(agentsProvider.notifier)
           .createAgent(
             agent.copyWith(
@@ -90,12 +91,6 @@ class _AgentsTabViewState extends ConsumerState<AgentsTabView> {
               updatedAt: now,
             ),
           );
-      if (mounted) {
-        setState(() {
-          _selectedAgentId = copy.id;
-          _isCreatingNew = false;
-        });
-      }
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Duplicate failed: $e')));
     }

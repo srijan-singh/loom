@@ -153,7 +153,7 @@ class AgentNodeExecutorTest {
         agent.setGuardrails("Never touch tests.");
         agent.setModel("some/model");
         agent.setSuggestedTools(List.of("github", "review"));
-        List<String> seen = new java.util.ArrayList<>();
+        List<String> seen = new ArrayList<>();
         MockAgentBackend capturing =
                 new MockAgentBackend() {
                     @Override

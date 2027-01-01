@@ -445,7 +445,22 @@ class _AgentDetailPanelState extends ConsumerState<AgentDetailPanel> {
           ),
         if (caps.isLoading)
           Text('Asking the agent…', style: TextStyle(color: colors.ink3)),
-        if (!caps.isLoading && live.isEmpty)
+        if (!caps.isLoading && caps.hasError)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Could not ask the agent what it offers.',
+                style: TextStyle(fontSize: 12, color: colors.danger),
+              ),
+              TextButton(
+                key: const ValueKey('agent-capabilities-retry'),
+                onPressed: () => ref.invalidate(agentCapabilitiesProvider),
+                child: const Text('Retry'),
+              ),
+            ],
+          )
+        else if (!caps.isLoading && live.isEmpty)
           Text(
             'The agent reported no MCP servers, tools or skills.',
             style: TextStyle(fontSize: 12, color: colors.ink3),

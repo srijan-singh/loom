@@ -33,8 +33,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.loom.domain.AgentExecutionStatus;
 import com.loom.domain.EdgeCondition;
@@ -914,5 +918,45 @@ class WorkflowEngineTest {
                         anyBoolean());
         assertThat(ctx.getValue()).contains("output of a").contains("output of b");
         assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+    }
+
+    @Test
+    void sessionCreationWaitsForWorkflowDeletionAndSeesItGone() throws Exception {
+        AtomicBoolean deleted = new AtomicBoolean();
+        when(sessionRepository.findByWorkflowId("wf")).thenReturn(List.of());
+        when(workflowRepository.findById("wf"))
+                .thenAnswer(
+                        inv ->
+                                deleted.get()
+                                        ? Optional.empty()
+                                        : Optional.of(chainWorkflow("wf", List.of(), List.of())));
+        CountDownLatch snapshotTaken = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        CompletableFuture<Boolean> deletion =
+                CompletableFuture.supplyAsync(
+                        () ->
+                                engine.tryDeleteWorkflow(
+                                        "wf",
+                                        () -> {
+                                            snapshotTaken.countDown();
+                                            try {
+                                                release.await(5, TimeUnit.SECONDS);
+                                            } catch (InterruptedException e) {
+                                                Thread.currentThread().interrupt();
+                                            }
+                                            deleted.set(true);
+                                        }));
+        assertThat(snapshotTaken.await(5, TimeUnit.SECONDS)).isTrue();
+
+        CompletableFuture<Optional<Session>> creation =
+                CompletableFuture.supplyAsync(() -> engine.createSession("ws", "wf"));
+        Thread.sleep(200);
+        assertThat(creation).isNotDone();
+
+        release.countDown();
+        assertThat(deletion.get(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(creation.get(5, TimeUnit.SECONDS)).isEmpty();
+        verify(sessionRepository, never()).saveNew(any(Session.class));
     }
 }

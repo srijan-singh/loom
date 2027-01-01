@@ -369,34 +369,42 @@ public class SessionRoutes {
         int[] keptKnowledge = {0};
         int[] keptSessions = {0};
         List<SessionCleanup.Plan> plans = new ArrayList<>();
-        for (Session snapshot : sessionRepository.findAll()) {
-            workflowEngine.tryDeleteSession(
-                    snapshot.getId(),
-                    () -> {
-                        Optional<Session> current = sessionRepository.findById(snapshot.getId());
-                        if (current.isEmpty()) {
-                            return;
-                        }
-                        Session s = current.get();
-                        long last =
-                                s.getCompletedAt() != null ? s.getCompletedAt() : s.getStartedAt();
-                        if (last >= cutoff || s.getStatus() == SessionStatus.RUNNING) {
-                            return;
-                        }
-                        SessionCleanup.Plan plan = cleanup.plan(List.of(s));
-                        if (!plan.unmerged().isEmpty()) {
-                            keptSessions[0]++;
-                            return;
-                        }
-                        keptKnowledge[0] += sessionRepository.countKnowledge(s.getId());
-                        sessionRepository.delete(s.getId());
-                        plans.add(plan);
-                        deleted[0]++;
-                    });
-        }
         List<String> leftover = new ArrayList<>();
-        for (SessionCleanup.Plan plan : plans) {
-            leftover.addAll(plan.remove());
+        try {
+            for (Session snapshot : sessionRepository.findAll()) {
+                workflowEngine.tryDeleteSession(
+                        snapshot.getId(),
+                        () -> {
+                            Optional<Session> current =
+                                    sessionRepository.findById(snapshot.getId());
+                            if (current.isEmpty()) {
+                                return;
+                            }
+                            Session s = current.get();
+                            long last =
+                                    s.getCompletedAt() != null
+                                            ? s.getCompletedAt()
+                                            : s.getStartedAt();
+                            if (last >= cutoff || s.getStatus() == SessionStatus.RUNNING) {
+                                return;
+                            }
+                            SessionCleanup.Plan plan = cleanup.plan(List.of(s));
+                            if (!plan.unmerged().isEmpty()) {
+                                keptSessions[0]++;
+                                return;
+                            }
+                            keptKnowledge[0] += sessionRepository.countKnowledge(s.getId());
+                            sessionRepository.delete(s.getId());
+                            plans.add(plan);
+                            deleted[0]++;
+                        });
+            }
+        } finally {
+            // Sessions already deleted from the database must have their git cleaned, even if
+            // a later candidate failed.
+            for (SessionCleanup.Plan plan : plans) {
+                leftover.addAll(plan.remove());
+            }
         }
         ctx.json(
                 Map.of(

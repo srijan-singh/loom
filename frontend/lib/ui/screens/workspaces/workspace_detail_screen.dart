@@ -52,6 +52,9 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
   @override
   void initState() {
     super.initState();
+    // Keep the canvas notifier alive while the workspace loads, so the
+    // preferred workflow is still there when CanvasTab mounts.
+    ref.listenManual(canvasNotifierProvider(widget.workspaceId), (_, _) {});
     if (widget.initialWorkflowId != null) {
       ref
           .read(canvasNotifierProvider(widget.workspaceId))

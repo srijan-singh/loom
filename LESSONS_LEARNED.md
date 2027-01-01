@@ -32,6 +32,26 @@ One sentence. The thing to remember next time.
 
 <!-- Add new entries below, newest first -->
 
+## LL-006 — Show users workflows, not sessions
+
+**Date:** 2027-01-01
+**Area:** Decision
+**Related:** D-017
+
+**What happened**
+The dashboard listed the most recent sessions. It showed ids, and its "View all" link did nothing. Fixing that first meant naming and numbering sessions, a Sessions page and retention, and treating session deletion as its own feature. Only then did it become clear that deleting a workflow left its sessions behind with nothing to belong to.
+
+**Why it happened**
+A session is the thing the engine records for each run, so it was the first thing put on screen. Users think in a simpler model: a workspace has workflows, and running a workflow gives a session. A session on its own, without its workflow, is counter-intuitive.
+
+**What changed**
+D-017 now treats the workflow as the unit. The dashboard lists workflows, sessions appear only under their workflow, and deleting a workflow deletes its sessions with their git branches and worktrees (unmerged work only after the user agrees). What was first planned as separate decisions for sessions (names, numbers, retention) and for workflows is one decision.
+
+**Takeaway**
+Build the UI on the user's model (workspace, workflow, run), not the engine's records, and let ownership drive deletion.
+
+---
+
 ## LL-005 — Build the execution loop yourself only until a mature runtime exists; then delegate
 
 **Date:** 2026-12-14

@@ -99,6 +99,8 @@ class StartupReconcilerTest {
         assertThat(execution.getOutput()).contains("acp-1").contains("branch loom/saved");
         assertThat(worktrees.calls).containsExactly("preserve", "cleanup");
         assertThat(session.getStatus()).isEqualTo(SessionStatus.FAILED);
+        // Retention (POST /sessions/prune) skips RUNNING sessions and dates the rest by this.
+        assertThat(session.getCompletedAt()).isNotNull();
         verify(executions).save(execution);
         verify(sessions).save(session);
     }

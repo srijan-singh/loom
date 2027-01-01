@@ -16,23 +16,41 @@
  */
 package com.loom.transport.routes;
 
+import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
+import com.loom.domain.Session;
 import com.loom.domain.WorkflowDefinition;
+import com.loom.engine.SessionCleanup;
+import com.loom.engine.WorkflowEngine;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.engine.graph.InvalidWorkflowException;
+import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkflowRepository;
 
 public class WorkflowRoutes {
 
     private final WorkflowRepository workflowRepository;
     private final GraphResolver graphResolver;
+    private final SessionRepository sessionRepository;
+    private final WorkflowEngine workflowEngine;
+    private final SessionCleanup cleanup;
 
-    public WorkflowRoutes(WorkflowRepository workflowRepository, GraphResolver graphResolver) {
+    public WorkflowRoutes(
+            WorkflowRepository workflowRepository,
+            GraphResolver graphResolver,
+            SessionRepository sessionRepository,
+            WorkflowEngine workflowEngine,
+            SessionCleanup cleanup) {
         this.workflowRepository = workflowRepository;
         this.graphResolver = graphResolver;
+        this.sessionRepository = sessionRepository;
+        this.workflowEngine = workflowEngine;
+        this.cleanup = cleanup;
     }
 
     public void register(JavalinDefaultRoutingApi router) {
@@ -118,17 +136,66 @@ public class WorkflowRoutes {
                     ctx.status(200).json(existing);
                 });
 
-        // DELETE /workflows/{id} — delete or 404
-        router.delete(
-                "/workflows/{id}",
-                ctx -> {
-                    String id = ctx.pathParam("id");
-                    if (workflowRepository.findById(id).isEmpty()) {
-                        ctx.status(404).json(RouteHelper.notFound());
-                        return;
-                    }
-                    workflowRepository.delete(id);
-                    ctx.status(204);
-                });
+        router.delete("/workflows/{id}", this::delete);
+    }
+
+    /** What a workflow delete found and did, filled in under the engine's lock. */
+    private static final class Removal {
+        private int sessions;
+        private int knowledge;
+        private SessionCleanup.Plan plan;
+        private boolean done;
+    }
+
+    /**
+     * {@code DELETE /workflows/{id}}: deletes the workflow with its sessions, executions, worktrees
+     * and branches (D-017), all or nothing. 404; 409 {@code conflict} while one of its sessions
+     * runs; 409 {@code unmerged} (with the {@code branches}) if git does not consider their work
+     * merged, unless {@code ?discardUnmerged=true}. Replies {@code deletedSessions}, {@code
+     * keptKnowledge} (reports stay in workspace knowledge) and {@code leftover} (what git could not
+     * remove).
+     */
+    private void delete(Context ctx) {
+        String id = ctx.pathParam("id");
+        if (workflowRepository.findById(id).isEmpty()) {
+            ctx.status(404).json(RouteHelper.notFound());
+            return;
+        }
+        boolean discard = "true".equals(ctx.queryParam("discardUnmerged"));
+        Removal removal = new Removal();
+        boolean idle =
+                workflowEngine.tryDeleteWorkflow(
+                        id,
+                        () -> {
+                            List<Session> sessions = sessionRepository.findByWorkflowId(id);
+                            removal.plan = cleanup.plan(sessions);
+                            if (!removal.plan.unmerged().isEmpty() && !discard) {
+                                return;
+                            }
+                            sessionRepository.inTransaction(
+                                    () -> {
+                                        for (Session s : sessions) {
+                                            removal.knowledge +=
+                                                    sessionRepository.countKnowledge(s.getId());
+                                            sessionRepository.delete(s.getId());
+                                        }
+                                        workflowRepository.delete(id);
+                                    });
+                            removal.sessions = sessions.size();
+                            removal.done = true;
+                        });
+        if (!idle) {
+            ctx.status(409).json(Map.of("status", "conflict", "workflowId", id));
+            return;
+        }
+        if (!removal.done) {
+            ctx.status(409).json(Map.of("status", "unmerged", "branches", removal.plan.unmerged()));
+            return;
+        }
+        ctx.json(
+                Map.of(
+                        "deletedSessions", removal.sessions,
+                        "keptKnowledge", removal.knowledge,
+                        "leftover", removal.plan.remove()));
     }
 }

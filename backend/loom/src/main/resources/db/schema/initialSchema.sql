@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     status                 TEXT,
     started_at             INTEGER,
     completed_at           INTEGER,
-    branch                 TEXT
+    branch                 TEXT,
+    name                   TEXT,
+    number                 INTEGER
 );
 
 -- Agent Executions table
@@ -69,5 +71,6 @@ CREATE TABLE IF NOT EXISTS workspace_knowledge (
     title                TEXT,
     content              TEXT,
     tags                 TEXT,
-    created_at           INTEGER
+    created_at           INTEGER,
+    source_session_label TEXT
 );

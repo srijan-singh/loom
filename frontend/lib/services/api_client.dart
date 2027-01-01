@@ -127,9 +127,12 @@ class ApiClient {
 
   Future<void> deleteAgent(String id) => delete('/agents/$id').then((_) {});
 
-  /// Returns [limit] most-recent sessions.
-  Future<List<dynamic>> getRecentSessions({int limit = 5}) =>
-      get('/sessions').then((d) => (d as List<dynamic>).take(limit).toList());
+  /// Deletes finished sessions last active more than [days] days ago. Returns
+  /// `deleted`, `keptKnowledge`, `keptSessions` and `leftover` (see the
+  /// engine's prune route).
+  Future<Map<String, dynamic>> pruneSessions(int days) =>
+      post('/sessions/prune', data: {'olderThanDays': days})
+          .then((d) => d as Map<String, dynamic>);
 
   /// Answers a pending agent permission request. Throws a [DioException]
   /// (404 when the request is no longer pending).

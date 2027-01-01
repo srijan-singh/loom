@@ -303,7 +303,7 @@ The workspace detail screen has a Delete action. Deleting a single session keeps
 **Consequences**
 - Deletion is the one place audit history is destroyed, and only on an explicit, confirmed user action.
 - Workflow definitions are shared and are not deleted, only unlinked.
-- Git worktrees and branches created for the deleted sessions are not cleaned up, same as deleting a single session.
+- Superseded by D-017: the branches and worktrees of deleted sessions are now removed, and unmerged work blocks the delete until the user agrees to lose it.
 
 ---
 
@@ -381,3 +381,37 @@ D-009 chose ACP because it is an open, versioned protocol with an official Java 
 - V1 is OpenCode-only. Claude Code and Codex stay deferred (D-015 already noted they were unverified).
 - An OpenCode upgrade can only degrade capability discovery to the CLI probe, not break runs. A real-server test (`OpencodeCapabilityClientIntegrationBVT`, gated on `LOOM_INTEGRATION_OPENCODE`) shows a break first.
 - Each engine run spawns a second, short-lived OpenCode process with a port and a password.
+
+---
+
+## D-017 — Sessions belong to their workflow
+
+**Status:** Accepted
+**Related:** D-004, D-007, D-013
+
+**Context**
+A workspace has workflows, and running a workflow gives a session. Users think at the workflow level. The dashboard listed bare sessions by id, its "View all" link did nothing, a deleted workflow left its sessions behind, and history grew without limit. "Session #N" was computed by counting in the app, so it would renumber after any delete.
+
+**Decision**
+1. **The workflow is the unit.** The dashboard lists recent workflows (last run first), not sessions. "View all" opens the Workflows page, where each workflow has its sessions listed under it as history. Sessions whose workflow was deleted earlier (`workflow_definition_id` null) appear under "Deleted workflow" and are removed by retention.
+2. **A workflow belongs to one workspace, and deleting it deletes its sessions.** Duplicating a workflow into another workspace makes an independent copy with a new id (the canvas and template apply already did). `POST /workspaces/{id}/workflows/{workflowId}` answers 409 for a workflow linked to another workspace, and sessions are bound to their workspace. `DELETE /workflows/{id}` removes the workflow with its sessions and executions. It answers 409 `conflict` while any of them is running (`WorkflowEngine.tryDeleteWorkflow` also stops new runs being admitted during the delete) and replies 200 with `{deletedSessions, keptKnowledge, leftover}`. Deleting a workspace deletes its workflows, sessions and knowledge (D-013). Workflows that were already shared by several workspaces are not split.
+3. **Names and stable numbers.** `sessions.name` (nullable) is the user's name, set by `PATCH /sessions/{id}` (blank clears it) through its own `UPDATE`, not `SessionRepository.save`, because the engine saves whole `Session` objects it loaded earlier and would undo a rename made during a run. `sessions.number` is assigned by the engine when the session is created (`SessionRepository.saveNew`, next number in the workspace) and never changes. The app shows `name` or `Session #number` wherever a session is named. A migration numbers existing rows by start time.
+4. **Retention.** `POST /sessions/prune {olderThanDays}` deletes sessions whose last activity (`completed_at`, else `started_at`) is older than the cutoff. `RUNNING` or engine-active sessions are never deleted. `StartupReconciler` fails a session the last engine left `RUNNING` and sets `completed_at` at startup, so it is pruned `N` days after the restart. The choice (off, 7, 14 or 30 days) is an app preference in `StorageService`. The app prunes when the setting changes (after a confirmation) and when the engine becomes reachable. The engine has no schedule or settings table.
+5. **Git: all or nothing.** Every route that deletes sessions (one session, retention, a workflow, a workspace) takes a `SessionCleanup.Plan` before touching the database. The plan finds the session's whole footprint in the engine's repo: `loom/session-<id>`, any stray `loom/session-<id>-head-<ms>`, the node-preserve branches `loom/<executionId>-<nodeId>-<attempt>-<ms>`, the worktree directories and the `.branch` marker. It also finds which of those branches git does not consider merged into HEAD. Unmerged work may be the only copy of what the agents did (rule 4), so it blocks the delete: 409 `{"status":"unmerged","branches":[...]}` and nothing is deleted. The user confirms losing it and the app retries with `?discardUnmerged=true`; only then is it removed (`git branch -D`). Retention never discards: a session with unmerged work is skipped and counted in `keptSessions`, and the prune reply is `{deleted, keptKnowledge, keptSessions, leftover}`. The database rows go in one transaction, so they are deleted or not at all. `LocalServer.withSessionGit` binds the plan to the engine's repo root (`RepoSessionGit`). This replaces D-013's "branches are not cleaned up".
+6. **Knowledge.** Knowledge is workspace-level (D-007, D-013) and feeds agent prompts, so it is not deleted with a session. Deleting a session stores its label in `workspace_knowledge.source_session_label` and clears `source_execution_id`. The Knowledge tab shows "<label> (deleted)" on those reports with a notice and a "Delete them" button (confirmed, one `DELETE /workspaces/{id}/knowledge/{knowledgeId}` per report). Delete and prune summaries also tell the user.
+
+**Alternatives**
+- **Keep sessions and only unlink them on workflow delete** (the old behaviour). Leaves history nobody can reach from a workflow. Rejected.
+- **Show recent sessions on the dashboard.** Technically accurate but the user has to work out which workflow each belongs to. Rejected (LL-006).
+- **Delete unmerged branches silently.** Would destroy the only copy of agent work. Rejected; the user confirms it (item 5).
+- **Keep unmerged branches and delete the session anyway.** Leaves git state that nothing in the app points at. Rejected.
+- **Retention setting in the engine.** Survives without the app but needs a settings table and a scheduler for one value. Rejected for now.
+- **Keep computing the number in the app.** No schema change, but numbers shift after any delete. Rejected.
+
+**Consequences**
+- Git cannot take part in the database transaction, so git is cleaned after the commit. If a worktree or branch cannot be removed, the rows are already gone and the item is returned as `leftover` for the user to remove by hand. "No leftovers" holds when git cooperates.
+- Only the engine's current repo is cleaned. Work left in another repo by an earlier `LOOM_REPO_ROOT` stays there.
+- Rule 4 now has one exception: work the user has been shown and has agreed to discard.
+- Pruning runs only at app start or on a settings change. An engine run on its own, or an app left open for weeks, does not prune.
+- Numbers are not reused while newer sessions exist. If every session of a workspace is pruned, the next one is `#1` again.
+- Workspace knowledge outlives deleted sessions, and until the user deletes it agents still receive it.

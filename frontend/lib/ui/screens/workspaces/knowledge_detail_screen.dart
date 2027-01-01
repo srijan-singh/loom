@@ -27,7 +27,7 @@ class KnowledgeDetailScreen extends ConsumerWidget {
         ?.where((k) => k.id == knowledgeId)
         .firstOrNull;
     final agentNames = ref.watch(agentNamesProvider);
-    final numbers = sessionNumbers(
+    final titles = sessionTitles(
       ref.watch(workspaceSessionsProvider(workspaceId)).value ?? const [],
     );
 
@@ -102,7 +102,7 @@ class KnowledgeDetailScreen extends ConsumerWidget {
                         Divider(color: colors.line),
                         Text(
                           [
-                            ?knowledgeByline(entry, agentNames, numbers),
+                            ?knowledgeByline(entry, agentNames, titles),
                             formatTimestamp(entry.createdAt),
                           ].join(' · '),
                           style: TextStyle(fontSize: 12.5, color: colors.ink3),

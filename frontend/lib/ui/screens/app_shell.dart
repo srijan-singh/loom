@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/router/router.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/permission_prompt.dart';
@@ -27,6 +28,21 @@ class AppShell extends ConsumerWidget {
     final colors = LoomColors.of(context);
     final location = GoRouterState.of(context).uri.path;
     final engineAsync = ref.watch(engineStateProvider);
+
+    // Apply the session retention setting whenever the engine comes up.
+    ref.listen(engineStateProvider, (prev, next) {
+      if (prev?.value != EngineState.running &&
+          next.value == EngineState.running) {
+        final messenger = ScaffoldMessenger.of(context);
+        pruneOldSessions(
+          ProviderScope.containerOf(context, listen: false),
+        ).then((outcome) {
+          if (outcome.summary != null) {
+            messenger.showSnackBar(SnackBar(content: Text(outcome.summary!)));
+          }
+        });
+      }
+    });
 
     return Scaffold(
       backgroundColor: colors.bg,

@@ -9,6 +9,9 @@ class WorkspaceKnowledge {
   final String? agentDefinitionId;
   final String? sessionId;
 
+  /// What the session that wrote it was called, once that session was deleted.
+  final String? removedSession;
+
   const WorkspaceKnowledge({
     required this.id,
     required this.workspaceId,
@@ -17,6 +20,7 @@ class WorkspaceKnowledge {
     required this.createdAt,
     this.agentDefinitionId,
     this.sessionId,
+    this.removedSession,
   });
 
   factory WorkspaceKnowledge.fromJson(Map<String, dynamic> json) =>
@@ -28,5 +32,6 @@ class WorkspaceKnowledge {
         createdAt: (json['createdAt'] as num).toInt(),
         agentDefinitionId: json['agentDefinitionId'] as String?,
         sessionId: json['sessionId'] as String?,
+        removedSession: json['removedSession'] as String?,
       );
 }

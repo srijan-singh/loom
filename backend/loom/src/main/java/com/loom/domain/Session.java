@@ -33,6 +33,12 @@ public class Session {
     /** Git branch holding the work the session's agents did; {@code null} when there is none. */
     private String branch;
 
+    /** Position among the workspace's sessions, counted from 1 in creation order; never reused. */
+    private Integer number;
+
+    /** Name the user gave the session; {@code null} until renamed. */
+    private String name;
+
     public Session() {
         this.id = UUID.randomUUID().toString();
     }

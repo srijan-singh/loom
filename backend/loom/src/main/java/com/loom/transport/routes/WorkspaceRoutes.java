@@ -29,6 +29,7 @@ import com.loom.domain.AgentExecution;
 import com.loom.domain.Session;
 import com.loom.domain.Workspace;
 import com.loom.domain.WorkspaceKnowledge;
+import com.loom.engine.SessionCleanup;
 import com.loom.engine.WorkflowEngine;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.SessionRepository;
@@ -70,7 +71,7 @@ public class WorkspaceRoutes {
 
     /**
      * A knowledge entry plus the agent and session that wrote it; both null when that execution is
-     * gone.
+     * gone, in which case {@code removedSession} names the deleted session, if it was one.
      */
     record KnowledgeView(
             String id,
@@ -81,7 +82,8 @@ public class WorkspaceRoutes {
             List<String> tags,
             long createdAt,
             String agentDefinitionId,
-            String sessionId) {
+            String sessionId,
+            String removedSession) {
 
         static KnowledgeView of(WorkspaceKnowledge k, AgentExecution source) {
             return new KnowledgeView(
@@ -93,7 +95,8 @@ public class WorkspaceRoutes {
                     k.getTags(),
                     k.getCreatedAt(),
                     source == null ? null : source.getAgentDefinitionId(),
-                    source == null ? null : source.getSessionId());
+                    source == null ? null : source.getSessionId(),
+                    k.getSourceSessionLabel());
         }
     }
 
@@ -103,6 +106,7 @@ public class WorkspaceRoutes {
     private final WorkspaceKnowledgeRepository knowledgeRepository;
     private final WorkflowRepository workflowRepository;
     private final WorkflowEngine workflowEngine;
+    private final SessionCleanup cleanup;
 
     public WorkspaceRoutes(
             WorkspaceRepository workspaceRepository,
@@ -110,7 +114,9 @@ public class WorkspaceRoutes {
             AgentExecutionRepository executionRepository,
             WorkspaceKnowledgeRepository knowledgeRepository,
             WorkflowRepository workflowRepository,
-            WorkflowEngine workflowEngine) {
+            WorkflowEngine workflowEngine,
+            SessionCleanup cleanup) {
+        this.cleanup = cleanup;
         this.workspaceRepository = workspaceRepository;
         this.sessionRepository = sessionRepository;
         this.executionRepository = executionRepository;
@@ -189,8 +195,10 @@ public class WorkspaceRoutes {
                     ctx.json(existing);
                 });
 
-        // DELETE /workspaces/{id} — removes the workspace with its sessions and knowledge;
-        // 409 while one of its sessions is running
+        // DELETE /workspaces/{id} — removes the workspace with its workflows, sessions, knowledge,
+        // worktrees and branches (D-017), all or nothing. 409 "conflict" while a session runs;
+        // 409 "unmerged" (with the branches) if git does not consider their work merged, unless
+        // ?discardUnmerged=true.
         router.delete(
                 "/workspaces/{id}",
                 ctx -> {
@@ -199,14 +207,29 @@ public class WorkspaceRoutes {
                         ctx.status(404).json(RouteHelper.notFound());
                         return;
                     }
-                    boolean deleted =
+                    boolean discard = "true".equals(ctx.queryParam("discardUnmerged"));
+                    SessionCleanup.Plan[] plan = new SessionCleanup.Plan[1];
+                    boolean[] done = {false};
+                    boolean idle =
                             workflowEngine.tryDeleteWorkspace(
-                                    id, () -> workspaceRepository.delete(id));
-                    if (!deleted) {
+                                    id,
+                                    () -> {
+                                        plan[0] =
+                                                cleanup.plan(
+                                                        sessionRepository.findByWorkspaceId(id));
+                                        if (plan[0].unmerged().isEmpty() || discard) {
+                                            workspaceRepository.delete(id);
+                                            done[0] = true;
+                                        }
+                                    });
+                    if (!idle) {
                         ctx.status(409).json(Map.of("status", "conflict", "workspaceId", id));
-                        return;
+                    } else if (!done[0]) {
+                        ctx.status(409)
+                                .json(Map.of("status", "unmerged", "branches", plan[0].unmerged()));
+                    } else {
+                        ctx.json(Map.of("leftover", plan[0].remove()));
                     }
-                    ctx.status(204);
                 });
 
         // GET /workspaces/{id}/knowledge — reports written in this workspace, newest first. Each
@@ -300,7 +323,14 @@ public class WorkspaceRoutes {
                                 .json(RouteHelper.error("workflow not found: " + workflowId));
                         return;
                     }
-                    workflowRepository.linkWorkspace(workspaceId, workflowId);
+                    if (!workflowRepository.linkWorkspace(workspaceId, workflowId)) {
+                        ctx.status(409)
+                                .json(
+                                        RouteHelper.error(
+                                                "workflow belongs to another workspace; "
+                                                        + "duplicate it instead"));
+                        return;
+                    }
                     ctx.status(200)
                             .json(
                                     Map.of(

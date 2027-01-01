@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 import 'package:loom_ui/models/agent_definition.dart';
 import 'package:loom_ui/models/agent_execution.dart';
 import 'package:loom_ui/models/session.dart';
+import 'package:loom_ui/models/workflow_definition.dart'
+    show WorkflowDefinition;
 import 'package:loom_ui/models/workspace.dart';
 import 'package:loom_ui/models/workspace_knowledge.dart';
 import 'package:loom_ui/providers/library_providers.dart';
@@ -21,6 +23,7 @@ import 'package:loom_ui/ui/screens/workspaces/knowledge_detail_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces/workspace_detail_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces/knowledge_tab.dart';
 import 'package:loom_ui/ui/screens/workspaces/sessions_tab.dart';
+import 'package:loom_ui/ui/screens/sessions_screen.dart';
 import 'package:loom_ui/ui/screens/workspaces_screen.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 import 'package:loom_ui/utils/format.dart';
@@ -199,6 +202,19 @@ class _FakeApi extends ApiClient {
     calls.add('DELETE $path');
     if (deleteError != null) throw deleteError!;
     return null;
+  }
+}
+
+/// Answers the first DELETE with [error], later ones with an empty result.
+class _UnmergedApi extends _FakeApi {
+  final DioException error;
+  _UnmergedApi(this.error);
+
+  @override
+  Future<dynamic> delete(String path) async {
+    calls.add('DELETE $path');
+    if (calls.length == 1) throw error;
+    return {'deletedSessions': 1};
   }
 }
 
@@ -554,6 +570,37 @@ void main() {
       expect(find.text('AI Trends'), findsNothing);
     });
 
+    testWidgets('offers to delete reports of removed sessions', (tester) async {
+      final api = _FakeApi();
+      await tester.pumpWidget(
+        _app(
+          const KnowledgeTab(workspaceId: _ws),
+          overrides: [apiClientProvider.overrideWithValue(api)],
+          knowledge: [
+            ..._knowledge,
+            WorkspaceKnowledge(
+              id: 'k-3',
+              workspaceId: _ws,
+              title: 'Old finding',
+              content: 'x',
+              createdAt: _now,
+              removedSession: 'Session #1',
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Session #1 (deleted)'), findsOneWidget);
+      await tester.tap(find.text('Delete them'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(api.calls, ['DELETE /workspaces/$_ws/knowledge/k-3']);
+    });
+
     testWidgets('shows the empty state', (tester) async {
       await tester.pumpWidget(
         _app(const KnowledgeTab(workspaceId: _ws), knowledge: []),
@@ -581,18 +628,24 @@ void main() {
     expect(find.textContaining('Researcher · Session #1'), findsOneWidget);
   });
 
-  testWidgets('KnowledgeDetailScreen shows Report not found for missing entry', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _app(const KnowledgeDetailScreen(workspaceId: _ws, knowledgeId: 'k-missing')),
-    );
-    await tester.pump();
-    await tester.pump();
+  testWidgets(
+    'KnowledgeDetailScreen shows Report not found for missing entry',
+    (tester) async {
+      await tester.pumpWidget(
+        _app(
+          const KnowledgeDetailScreen(
+            workspaceId: _ws,
+            knowledgeId: 'k-missing',
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
 
-    expect(find.text('Report not found'), findsOneWidget);
-    expect(find.text('It may have been removed.'), findsOneWidget);
-  });
+      expect(find.text('Report not found'), findsOneWidget);
+      expect(find.text('It may have been removed.'), findsOneWidget);
+    },
+  );
 
   testWidgets('KnowledgeDetailScreen shows load error with Retry on error', (
     tester,
@@ -628,5 +681,185 @@ void main() {
 
     expect(find.text('Researcher'), findsOneWidget);
     expect(find.text('—'), findsOneWidget);
+  });
+
+  test('sessionTitles numbers each workspace separately; a name wins', () {
+    Session s(String id, String ws, int at, {String? name}) => Session(
+      id: id,
+      workspaceId: ws,
+      workflowDefinitionId: 'wf',
+      status: SessionStatus.completed,
+      startedAt: at,
+      name: name,
+    );
+    final titles = sessionTitles([
+      s('b2', 'b', 4),
+      s('a2', 'a', 3, name: 'Baseline'),
+      s('b1', 'b', 2),
+      s('a1', 'a', 1),
+    ]);
+    expect(titles, {
+      'a1': 'Session #1',
+      'a2': 'Baseline',
+      'b1': 'Session #1',
+      'b2': 'Session #2',
+    });
+  });
+
+  test('a session keeps its number when older sessions are gone', () {
+    Session s(String id, int at, int? number) => Session(
+      id: id,
+      workspaceId: 'a',
+      workflowDefinitionId: 'wf',
+      status: SessionStatus.completed,
+      startedAt: at,
+      number: number,
+    );
+    final sessions = [s('x', 3, 3), s('y', 2, 2)]; // #1 was pruned
+    expect(sessionTitles(sessions), {'x': 'Session #3', 'y': 'Session #2'});
+    expect(nextSessionNumber(sessions), 4);
+  });
+
+  test('knowledgeByline uses the renamed session', () {
+    final entry = WorkspaceKnowledge(
+      id: 'k',
+      workspaceId: _ws,
+      title: 't',
+      content: 'c',
+      createdAt: 1,
+      agentDefinitionId: 'ag-1',
+      sessionId: 's-done',
+    );
+    expect(
+      knowledgeByline(entry, {'ag-1': 'Researcher'}, {'s-done': 'Baseline'}),
+      'Researcher · Baseline',
+    );
+  });
+
+  test(
+    'groupByWorkflow puts the workflow run last first, newest session first',
+    () {
+      Session s(String id, String? wf, int at) => Session(
+        id: id,
+        workspaceId: _ws,
+        workflowDefinitionId: wf,
+        status: SessionStatus.completed,
+        startedAt: at,
+      );
+      final groups = groupByWorkflow([
+        s('a1', 'a', 1),
+        s('b2', 'b', 2),
+        s('a3', 'a', 3),
+        s('x4', null, 0),
+      ]);
+      expect(groups.map((g) => g.workflowId), ['a', 'b', null]);
+      expect(groups.first.sessions.map((e) => e.id), ['a3', 'a1']);
+    },
+  );
+
+  testWidgets(
+    'WorkflowGroups lists sessions under their workflow and deletes it',
+    (tester) async {
+      final api = _FakeApi();
+      // Short status words: the test font is wider than SessionRow's column.
+      final sessions = [
+        _sessions.first,
+        Session(
+          id: 's-failed',
+          workspaceId: _ws,
+          workflowDefinitionId: 'wf',
+          status: SessionStatus.failed,
+          startedAt: _now - 5000,
+        ),
+      ];
+      await tester.pumpWidget(
+        _app(
+          WorkflowGroups(sessions: sessions),
+          overrides: [
+            apiClientProvider.overrideWithValue(api),
+            allWorkflowsProvider.overrideWith(
+              (_) async => const [
+                WorkflowDefinition(id: 'wf', name: 'Pipeline'),
+              ],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pipeline · 2 sessions'), findsOneWidget);
+      expect(find.text('Session #2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Delete workflow'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(api.calls, ['DELETE /workflows/wf']);
+      expect(find.text('Deleted Pipeline.'), findsOneWidget);
+    },
+  );
+
+  group('deleteDiscarding', () {
+    final unmerged = DioException(
+      requestOptions: RequestOptions(path: '/workflows/wf'),
+      response: Response(
+        requestOptions: RequestOptions(path: '/workflows/wf'),
+        statusCode: 409,
+        data: {
+          'status': 'unmerged',
+          'branches': ['loom/session-a'],
+        },
+      ),
+    );
+
+    test('retries with discardUnmerged once the user agrees', () async {
+      final api = _UnmergedApi(unmerged);
+      List<String>? asked;
+      await deleteDiscarding(api, '/workflows/wf', (b) async {
+        asked = b;
+        return true;
+      });
+      expect(asked, ['loom/session-a']);
+      expect(api.calls, [
+        'DELETE /workflows/wf',
+        'DELETE /workflows/wf?discardUnmerged=true',
+      ]);
+    });
+
+    test('deletes nothing more when the user declines', () async {
+      final api = _UnmergedApi(unmerged);
+      await expectLater(
+        deleteDiscarding(api, '/workflows/wf', (_) async => false),
+        throwsA(isA<UnmergedWork>()),
+      );
+      expect(api.calls, ['DELETE /workflows/wf']);
+    });
+  });
+
+  test('pruneSummary reports sessions kept for unmerged work', () {
+    expect(
+      pruneSummary({
+        'deleted': 1,
+        'keptKnowledge': 0,
+        'keptSessions': 2,
+        'leftover': ['x'],
+      }),
+      'Deleted 1 old session. 2 sessions were kept because of unmerged git '
+      'work. Git could not remove 1 item (worktrees or branches); remove it '
+      'by hand.',
+    );
+  });
+
+  test('knowledgeByline marks a deleted session', () {
+    final entry = WorkspaceKnowledge(
+      id: 'k',
+      workspaceId: _ws,
+      title: 't',
+      content: 'c',
+      createdAt: 1,
+      removedSession: 'Session #2',
+    );
+    expect(knowledgeByline(entry, {}, {}), 'Session #2 (deleted)');
   });
 }

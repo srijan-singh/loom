@@ -20,6 +20,8 @@ import io.javalin.Javalin;
 import io.javalin.http.UnauthorizedResponse;
 import lombok.extern.slf4j.Slf4j;
 
+import com.loom.engine.SessionCleanup;
+import com.loom.engine.SessionGit;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.AgentBackend;
 import com.loom.engine.agent.AgentConnection;
@@ -40,6 +42,7 @@ import com.loom.transport.routes.WorkflowRoutes;
 import com.loom.transport.routes.WorkspaceRoutes;
 
 @Slf4j
+@SuppressWarnings("checkstyle:ClassDataAbstractionCoupling") // wires every route class
 public class LocalServer {
 
     private static final String EVENTS_ENDPOINT = "/events";
@@ -70,6 +73,7 @@ public class LocalServer {
     private final GraphResolver graphResolver;
     private AgentConnection agentConnection;
     private AgentBackend agentBackend;
+    private SessionGit sessionGit;
     private Javalin app;
 
     public LocalServer(
@@ -113,13 +117,30 @@ public class LocalServer {
         return this;
     }
 
+    /**
+     * Sets the repository whose worktrees and branches go when sessions are deleted. Optional;
+     * without it sessions have no git footprint. Call before {@link #start}.
+     */
+    public LocalServer withSessionGit(SessionGit git) {
+        this.sessionGit = git;
+        return this;
+    }
+
     public void start(int port) {
         AgentBackend effectiveBackend =
                 agentBackend != null
                         ? agentBackend
                         : agentConnection == null ? null : agentConnection.backend();
         AgentRoutes agentRoutes = new AgentRoutes(agentRepository, effectiveBackend);
-        WorkflowRoutes workflowRoutes = new WorkflowRoutes(workflowRepository, graphResolver);
+        SessionCleanup cleanup = new SessionCleanup(executionRepository);
+        cleanup.withGit(sessionGit);
+        WorkflowRoutes workflowRoutes =
+                new WorkflowRoutes(
+                        workflowRepository,
+                        graphResolver,
+                        sessionRepository,
+                        workflowEngine,
+                        cleanup);
         // Permission decisions must resolve the same store the agent backend blocks on. A
         // connection that failed before its backend was built has no store.
         PermissionStore backendStore =
@@ -132,7 +153,8 @@ public class LocalServer {
                         workflowEngine,
                         executionRepository,
                         permissionStore,
-                        sseManager);
+                        sseManager,
+                        cleanup);
         WorkspaceRoutes workspaceRoutes =
                 new WorkspaceRoutes(
                         workspaceRepository,
@@ -140,7 +162,8 @@ public class LocalServer {
                         executionRepository,
                         knowledgeRepository,
                         workflowRepository,
-                        workflowEngine);
+                        workflowEngine,
+                        cleanup);
         TemplateLoader templateLoader = new TemplateLoader();
         TemplateRoutes templateRoutes =
                 new TemplateRoutes(

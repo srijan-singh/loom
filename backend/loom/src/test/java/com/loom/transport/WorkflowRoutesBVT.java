@@ -26,11 +26,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.auth.TokenGenerator;
+import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
+import com.loom.engine.FakeSessionGit;
 import com.loom.engine.StateManager;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.AgentNodeExecutor;
@@ -87,6 +92,7 @@ class WorkflowRoutesBVT {
 
     private static int port;
     private static LocalServer server;
+    private static final FakeSessionGit sessionGit = new FakeSessionGit();
     private static Path dbFile;
     private static HttpClient http;
     private static SessionRepository sessionRepo;
@@ -148,6 +154,7 @@ class WorkflowRoutesBVT {
                         workspaceRepo,
                         knowledgeRepo,
                         graphResolver);
+        server.withSessionGit(sessionGit);
         server.start(port);
 
         http = HttpClient.newHttpClient();
@@ -288,18 +295,130 @@ class WorkflowRoutesBVT {
 
     @Test
     @Order(8)
-    @DisplayName("DELETE /workflows/{id} returns 204; subsequent GET returns 404")
-    void workflowDeleteReturns204ThenNotFound() throws Exception {
+    @DisplayName("DELETE /workflows/{id} returns 200; subsequent GET returns 404")
+    void workflowDeleteReturns200ThenNotFound() throws Exception {
         // create
         HttpResponse<String> createRes = post("/workflows", VALID_CHAIN);
         assertEquals(201, createRes.statusCode());
         String id = MAPPER.readTree(createRes.body()).path("id").asText();
 
         // delete
-        assertEquals(204, delete("/workflows/" + id).statusCode());
+        HttpResponse<String> deleted = delete("/workflows/" + id);
+        assertEquals(200, deleted.statusCode());
+        assertEquals(0, MAPPER.readTree(deleted.body()).path("deletedSessions").asInt());
 
         // 404 after delete
         assertEquals(404, get("/workflows/" + id).statusCode());
+        assertEquals(404, delete("/workflows/" + id).statusCode());
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("DELETE /workflows/{id} is all or nothing: 409 if running or unmerged")
+    void workflowDeleteTakesItsSessions() throws Exception {
+        String id = MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
+        Session running = sessionOf(id, SessionStatus.RUNNING, null, false);
+        Session merged = sessionOf(id, SessionStatus.COMPLETED, "loom/session-merged", false);
+        Session unmerged = sessionOf(id, SessionStatus.FAILED, "loom/session-work", true);
+
+        assertEquals(409, delete("/workflows/" + id).statusCode());
+        assertEquals(200, get("/workflows/" + id).statusCode());
+        assertTrue(sessionRepo.findById(merged.getId()).isPresent());
+
+        running.setStatus(SessionStatus.FAILED);
+        sessionRepo.save(running);
+        HttpResponse<String> blocked = delete("/workflows/" + id);
+        assertEquals(409, blocked.statusCode());
+        JsonNode body = MAPPER.readTree(blocked.body());
+        assertEquals("unmerged", body.path("status").asText());
+        assertEquals("loom/session-work", body.path("branches").get(0).asText());
+        assertEquals(200, get("/workflows/" + id).statusCode());
+        assertTrue(sessionRepo.findById(merged.getId()).isPresent());
+        assertFalse(sessionGit.removed.contains("loom/session-merged"));
+
+        JsonNode result =
+                MAPPER.readTree(delete("/workflows/" + id + "?discardUnmerged=true").body());
+
+        assertEquals(3, result.path("deletedSessions").asInt());
+        assertTrue(result.path("leftover").isArray());
+        assertTrue(sessionGit.removed.contains("loom/session-merged"));
+        assertTrue(sessionGit.removed.contains("loom/session-work"));
+        assertEquals(404, get("/workflows/" + id).statusCode());
+        for (Session s : new Session[] {running, merged, unmerged}) {
+            assertTrue(sessionRepo.findById(s.getId()).isEmpty());
+        }
+    }
+
+    @Test
+    @Order(9)
+    @DisplayName(
+            "DELETE /workflows/{id} serializes with POST /sessions so no CREATED session is stranded")
+    void workflowDeleteSerializesWithSessionCreation() throws Exception {
+        String id = MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
+        sessionOf(id, SessionStatus.COMPLETED, "loom/session-snap", false);
+
+        CountDownLatch enteredPlan = new CountDownLatch(1);
+        CountDownLatch allowProceed = new CountDownLatch(1);
+        sessionGit.onBranches =
+                () -> {
+                    enteredPlan.countDown();
+                    try {
+                        allowProceed.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                };
+        try {
+            CompletableFuture<HttpResponse<String>> deleteFuture =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return delete("/workflows/" + id);
+                                } catch (Exception e) {
+                                    throw new RuntimeException(e);
+                                }
+                            });
+            assertTrue(enteredPlan.await(5, TimeUnit.SECONDS));
+
+            CompletableFuture<HttpResponse<String>> createFuture =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return post(
+                                            "/sessions",
+                                            "{\"workspaceId\":\"ws-research\","
+                                                    + "\"workflowDefinitionId\":\""
+                                                    + id
+                                                    + "\"}");
+                                } catch (Exception e) {
+                                    throw new RuntimeException(e);
+                                }
+                            });
+            Thread.sleep(50);
+            allowProceed.countDown();
+
+            HttpResponse<String> deleteRes = deleteFuture.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> createRes = createFuture.get(5, TimeUnit.SECONDS);
+            assertEquals(200, deleteRes.statusCode());
+            assertEquals(404, createRes.statusCode());
+            assertTrue(sessionRepo.findByWorkflowId(id).isEmpty());
+        } finally {
+            sessionGit.onBranches = null;
+        }
+    }
+
+    private Session sessionOf(
+            String workflowId, SessionStatus status, String branch, boolean isUnmerged) {
+        Session s = new Session();
+        s.setWorkspaceId("ws-research");
+        s.setWorkflowDefinitionId(workflowId);
+        s.setStatus(status);
+        s.setStartedAt(System.currentTimeMillis());
+        sessionRepo.save(s);
+        if (branch != null) {
+            sessionGit.branch(s.getId(), branch, isUnmerged);
+        }
+        return s;
     }
 
     // ── SessionRoutes enrichment ──────────────────────────────────────────────
@@ -456,6 +575,14 @@ class WorkflowRoutesBVT {
         assertEquals(
                 200, post("/workspaces/" + wsId + "/workflows/" + fixtureWfId, "{}").statusCode());
         assertEquals(1, countLinks(wsId, fixtureWfId));
+
+        // A workflow belongs to one workspace: another one cannot take it, only a copy (D-017)
+        String other =
+                MAPPER.readTree(post("/workspaces", "{\"name\":\"Other\"}").body())
+                        .path("id")
+                        .asText();
+        assertEquals(409, post("/workspaces/" + other + "/workflows/" + wfId, "{}").statusCode());
+        assertEquals(0, countLinks(other, wfId));
     }
 
     private int countLinks(String wsId, String wfId) throws Exception {

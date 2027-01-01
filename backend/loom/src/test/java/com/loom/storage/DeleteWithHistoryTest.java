@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import com.loom.domain.Session;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
 import com.loom.storage.repository.SessionRepository;
@@ -71,6 +72,30 @@ class DeleteWithHistoryTest {
         assertTrue(sessions.findById(SESSION_ID).isEmpty());
         assertTrue(executions.findById(EXEC_ID).isEmpty());
         assertNull(knowledge.findById(KNOWLEDGE_ID).orElseThrow().getSourceExecutionId());
+    }
+
+    @Test
+    void knowledgeRemembersWhichSessionWroteItAfterTheSessionIsDeleted() {
+        sessions.rename(SESSION_ID, "Baseline");
+
+        sessions.delete(SESSION_ID);
+
+        assertEquals(
+                "Baseline", knowledge.findById(KNOWLEDGE_ID).orElseThrow().getSourceSessionLabel());
+    }
+
+    @Test
+    void anUnnamedSessionIsRememberedByItsNumber() {
+        Session s = sessions.findById(SESSION_ID).orElseThrow();
+        s.setNumber(7);
+        sessions.save(s);
+
+        assertEquals(1, sessions.countKnowledge(SESSION_ID));
+        sessions.delete(SESSION_ID);
+
+        assertEquals(
+                "Session #7",
+                knowledge.findById(KNOWLEDGE_ID).orElseThrow().getSourceSessionLabel());
     }
 
     @Test

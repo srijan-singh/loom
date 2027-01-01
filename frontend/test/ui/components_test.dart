@@ -192,7 +192,7 @@ void main() {
 
       await tester.pumpWidget(
         _wrapWithTheme(
-          SessionRow(session: session, workflowName: 'PR Review Workflow'),
+          SessionRow(session: session, title: 'PR Review Workflow'),
         ),
       );
 
@@ -213,7 +213,7 @@ void main() {
 
       await tester.pumpWidget(
         _wrapWithTheme(
-          SessionRow(session: session, workflowName: 'PR Review Workflow'),
+          SessionRow(session: session, title: 'PR Review Workflow'),
         ),
       );
 
@@ -231,7 +231,7 @@ void main() {
 
       await tester.pumpWidget(
         _wrapWithTheme(
-          SessionRow(session: session, workflowName: 'PR Review Workflow'),
+          SessionRow(session: session, title: 'PR Review Workflow'),
         ),
       );
 

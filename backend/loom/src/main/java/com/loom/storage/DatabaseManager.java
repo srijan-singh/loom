@@ -75,7 +75,15 @@ public class DatabaseManager {
                             + " (SELECT MIN(rowid) FROM workspace_workflows"
                             + " GROUP BY workspace_id, workflow_definition_id)",
                     "CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_workflows_pair"
-                            + " ON workspace_workflows (workspace_id, workflow_definition_id)");
+                            + " ON workspace_workflows (workspace_id, workflow_definition_id)",
+                    "ALTER TABLE sessions ADD COLUMN name TEXT",
+                    "ALTER TABLE sessions ADD COLUMN number INTEGER",
+                    "WITH ranked AS (SELECT id, ROW_NUMBER() OVER"
+                            + " (PARTITION BY workspace_id ORDER BY started_at, id) AS rn"
+                            + " FROM sessions)"
+                            + " UPDATE sessions SET number = ranked.rn"
+                            + " FROM ranked WHERE sessions.id = ranked.id",
+                    "ALTER TABLE workspace_knowledge ADD COLUMN source_session_label TEXT");
 
     private final String jdbcUrl;
 

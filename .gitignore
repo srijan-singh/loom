@@ -41,4 +41,4 @@ bin/
 frontend/macos/Runner/Resources/loom-engine.jar
 
 # Dev Tseting
-test/
+/test/

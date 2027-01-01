@@ -103,10 +103,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
     private final ConcurrentHashMap<String, ApprovalLevel> autoApprovals =
             new ConcurrentHashMap<>();
 
-    /** Tool kinds by session, then tool call id: a permission request may only say "other". */
-    private final ConcurrentHashMap<String, ConcurrentHashMap<String, AcpSchema.ToolKind>>
-            toolKinds = new ConcurrentHashMap<>();
-
     /** Tool names by session, then tool call id: ACP updates after the first may omit the name. */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> toolNames =
             new ConcurrentHashMap<>();
@@ -337,7 +333,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             subscribers.remove(sessionId);
             autoApprovals.remove(sessionId);
             toolNames.remove(sessionId);
-            toolKinds.remove(sessionId);
             revokePermissionRequests(sessionId);
             abortedSessions.remove(sessionId);
         }
@@ -414,11 +409,6 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             toolNames
                     .computeIfAbsent(sessionId, id -> new ConcurrentHashMap<>())
                     .put(String.valueOf(call.toolCallId()), name);
-            if (call.kind() != null) {
-                toolKinds
-                        .computeIfAbsent(sessionId, id -> new ConcurrentHashMap<>())
-                        .put(String.valueOf(call.toolCallId()), call.kind());
-            }
             log.info("Agent action in ACP session {}: {} ({})", sessionId, name, call.kind());
             subscriber.onEvent(AgentBackendEvent.toolCall(name, toMap(call.rawInput())));
         } else if (update instanceof ToolCallUpdateNotification result
@@ -486,6 +476,9 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
                                     + " ["
                                     + needed.name().toLowerCase(Locale.ROOT)
                                     + "]"));
+            if (abortedSessions.contains(request.sessionId())) {
+                return new RequestPermissionResponse(new PermissionCancelled());
+            }
             return responseFor(PermissionDecision.ALLOW, request.options());
         }
         log.info(
@@ -535,23 +528,12 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
         }
     }
 
-    /**
-     * The kind of tool a request is for. OpenCode sends {@code other} on a request that is not the
-     * tool call itself (such as access outside the worktree), so the kind the tool call announced
-     * is used then.
-     */
+    /** The kind of tool a request is for. */
     private AcpSchema.ToolKind requestKind(RequestPermissionRequest request) {
         if (request.toolCall() == null) {
             return null;
         }
-        AcpSchema.ToolKind kind = request.toolCall().kind();
-        Map<String, AcpSchema.ToolKind> known = toolKinds.get(request.sessionId());
-        if ((kind == null || kind == AcpSchema.ToolKind.OTHER) && known != null) {
-            AcpSchema.ToolKind announced =
-                    known.get(String.valueOf(request.toolCall().toolCallId()));
-            return announced != null ? announced : kind;
-        }
-        return kind;
+        return request.toolCall().kind();
     }
 
     /** The level a tool kind needs; {@code null} (never auto-approved) for kinds not known safe. */

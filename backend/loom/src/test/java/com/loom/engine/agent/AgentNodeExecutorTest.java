@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.loom.domain.AgentDefinition;
 import com.loom.domain.AgentExecution;
@@ -212,7 +213,59 @@ class AgentNodeExecutorTest {
         verify(executionRepository, atLeastOnce()).save(saved.capture());
         AgentExecution last = saved.getAllValues().get(saved.getAllValues().size() - 1);
         assertThat(last.getStatus()).isEqualTo(AgentExecutionStatus.FAILED);
-        assertThat(last.getOutput()).isEqualTo("model unavailable");
+        assertThat(last.getOutput()).isEqualTo("[error] model unavailable\n");
+    }
+
+    @Test
+    void failurePreservesTranscriptAndPermissionHistoryInOutput() {
+        backend.setEventSequence(
+                List.of(
+                        AgentBackendEvent.token("Starting..."),
+                        AgentBackendEvent.permissionRequest("req-1", "edit file.txt"),
+                        AgentBackendEvent.permissionResolved("req-1", "allow"),
+                        AgentBackendEvent.sessionEndError("agent crashed")));
+
+        assertThatThrownBy(() -> executor(backend).executeNode("s1", node, "topic"))
+                .hasMessage("agent crashed");
+
+        ArgumentCaptor<AgentExecution> saved = ArgumentCaptor.forClass(AgentExecution.class);
+        verify(executionRepository, atLeastOnce()).save(saved.capture());
+        AgentExecution last = saved.getAllValues().get(saved.getAllValues().size() - 1);
+        assertThat(last.getStatus()).isEqualTo(AgentExecutionStatus.FAILED);
+        assertThat(last.getOutput())
+                .isEqualTo(
+                        "Starting...\n"
+                                + "[permission requested] edit file.txt\n"
+                                + "[permission allow] \n"
+                                + "[error] agent crashed\n");
+    }
+
+    @Test
+    void permissionTrackingTracksOpenRequestsById() {
+        List<Boolean> awaitingDuringRun = new ArrayList<>();
+        AtomicReference<AgentNodeExecutor> executorRef = new AtomicReference<>();
+        MockAgentBackend mock =
+                new MockAgentBackend() {
+                    @Override
+                    public void sendPrompt(
+                            String sessionId, String prompt, AgentEventSubscriber subscriber) {
+                        subscriber.onEvent(
+                                AgentBackendEvent.permissionRequest("req-1", "edit file.txt"));
+                        awaitingDuringRun.add(executorRef.get().isAwaitingPermission("s1", "n1"));
+                        subscriber.onEvent(
+                                AgentBackendEvent.permissionResolved("req-unknown", "deny"));
+                        awaitingDuringRun.add(executorRef.get().isAwaitingPermission("s1", "n1"));
+                        subscriber.onEvent(AgentBackendEvent.permissionResolved("req-1", "allow"));
+                        awaitingDuringRun.add(executorRef.get().isAwaitingPermission("s1", "n1"));
+                        subscriber.onEvent(AgentBackendEvent.sessionEndSuccess());
+                    }
+                };
+
+        AgentNodeExecutor executor = executor(mock);
+        executorRef.set(executor);
+        executor.executeNode("s1", node, "topic");
+
+        assertThat(awaitingDuringRun).containsExactly(true, true, false);
     }
 
     @Test

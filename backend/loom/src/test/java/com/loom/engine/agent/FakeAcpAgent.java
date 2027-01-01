@@ -17,6 +17,7 @@
 package com.loom.engine.agent;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.agentclientprotocol.sdk.agent.AcpAgent;
@@ -134,7 +135,7 @@ public final class FakeAcpAgent {
                         ToolCallStatus.PENDING,
                         null,
                         null,
-                        java.util.Map.of("command", "ls"),
+                        Map.of("command", "ls"),
                         null,
                         null));
     }
@@ -150,7 +151,7 @@ public final class FakeAcpAgent {
                         ToolCallStatus.IN_PROGRESS,
                         null,
                         null,
-                        java.util.Map.of("command", "ls"),
+                        Map.of("command", "ls"),
                         null,
                         null));
         ctx.sendSessionUpdate(

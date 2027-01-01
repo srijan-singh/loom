@@ -172,8 +172,9 @@ class AcpAgentBackendBVT {
     }
 
     @Test
-    @DisplayName("a request that says 'other' takes the kind its tool call announced")
-    void usesAnnouncedKindWhenRequestSaysOther() throws Exception {
+    @DisplayName(
+            "a request that says 'other' is not auto-approved even if the tool call was announced")
+    void otherKindWaitsForUserEvenIfToolAnnounced() throws Exception {
         backend = fakeAgent("permission-after-call");
         String session =
                 backend.createSession(
@@ -182,9 +183,21 @@ class AcpAgentBackendBVT {
                                 .autoApprove(ApprovalLevel.COMMANDS)
                                 .build());
         List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
-        backend.sendPrompt(session, "go", events::add);
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST) {
+                        backend.getPermissionStore()
+                                .resolve(event.getRequestId(), PermissionDecision.ALLOW);
+                    }
+                });
 
         assertEquals("selected:allow", tokens(events));
+        assertTrue(
+                events.stream()
+                        .anyMatch(e -> e.getType() == AgentBackendEvent.Type.PERMISSION_REQUEST));
     }
 
     @Test
@@ -262,6 +275,31 @@ class AcpAgentBackendBVT {
                         .findFirst()
                         .orElseThrow();
         assertEquals("cancelled", ended.getPermissionDecision());
+    }
+
+    @Test
+    @DisplayName("aborting during auto-approval delivers cancellation rather than allow")
+    void abortDuringAutoApproval() throws Exception {
+        backend = fakeAgent("permission-outcome");
+        String session =
+                backend.createSession(
+                        AgentSessionRequest.builder()
+                                .worktreePath(System.getProperty("java.io.tmpdir"))
+                                .autoApprove(ApprovalLevel.COMMANDS)
+                                .build());
+        List<AgentBackendEvent> events = new CopyOnWriteArrayList<>();
+        backend.sendPrompt(
+                session,
+                "go",
+                event -> {
+                    events.add(event);
+                    if (event.getType() == AgentBackendEvent.Type.PERMISSION_RESOLVED
+                            && "auto".equals(event.getPermissionDecision())) {
+                        backend.abort(session);
+                    }
+                });
+
+        assertEquals("cancelled", tokens(events));
     }
 
     @Test

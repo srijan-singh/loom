@@ -396,6 +396,31 @@ public class WorkflowEngine {
         return tryDelete(() -> sessionRepository.findByWorkflowId(workflowId), deleteAction);
     }
 
+    /** Like {@link #tryDeleteWorkspace}, for a single session. */
+    public boolean tryDeleteSession(String sessionId, Runnable deleteAction) {
+        return tryDelete(
+                () -> sessionRepository.findById(sessionId).stream().toList(), deleteAction);
+    }
+
+    /**
+     * Creates a new session for {@code workflowDefinitionId} inside {@code workspaceId}, serialized
+     * against workflow and workspace deletion. Returns empty if the workflow does not exist.
+     */
+    public Optional<Session> createSession(String workspaceId, String workflowDefinitionId) {
+        synchronized (activeSessions) {
+            if (workflowRepository.findById(workflowDefinitionId).isEmpty()) {
+                return Optional.empty();
+            }
+            Session session = new Session();
+            session.setWorkspaceId(workspaceId);
+            session.setWorkflowDefinitionId(workflowDefinitionId);
+            session.setStatus(SessionStatus.CREATED);
+            session.setStartedAt(System.currentTimeMillis());
+            sessionRepository.saveNew(session);
+            return Optional.of(session);
+        }
+    }
+
     private boolean tryDelete(Supplier<List<Session>> sessions, Runnable deleteAction) {
         synchronized (activeSessions) {
             boolean running =

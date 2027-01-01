@@ -248,11 +248,15 @@ Map<String, String> sessionTitles(List<Session> sessions) {
   for (final s in sessions) {
     (byWorkspace[s.workspaceId] ??= []).add(s);
   }
-  return {
-    for (final group in byWorkspace.values)
-      for (final e in sessionNumbers(group).entries)
-        e.key: sessionTitle(group.firstWhere((s) => s.id == e.key), e.value),
-  };
+  final titles = <String, String>{};
+  for (final group in byWorkspace.values) {
+    group.sort((a, b) => a.startedAt.compareTo(b.startedAt));
+    for (var i = 0; i < group.length; i++) {
+      final s = group[i];
+      titles[s.id] = sessionTitle(s, s.number ?? i + 1);
+    }
+  }
+  return titles;
 }
 
 /// [sessionTitle] of the session with [id] in [sessions], or "Session #N" from
@@ -273,34 +277,38 @@ Future<void> renameSession(
   container.invalidate(workspaceSessionsProvider(s.workspaceId));
 }
 
+/// Outcome of [pruneOldSessions]: [summary] when there is something to report,
+/// and [failed] when the `/sessions/prune` request failed.
+typedef PruneOutcome = ({String? summary, bool failed});
+
 /// Deletes sessions past the retention setting (if any) and reloads the lists.
-/// Returns what to tell the user, or null when nothing was deleted. Failures
-/// are ignored: the engine prunes again the next time the app starts.
-Future<String?> pruneOldSessions(ProviderContainer container) async {
+Future<PruneOutcome> pruneOldSessions(ProviderContainer container) async {
   final days = container
       .read(storageServiceProvider)
       .loadSessionRetentionDays();
-  if (days == null) return null;
+  if (days == null) return (summary: null, failed: false);
   try {
     final result = await container.read(apiClientProvider).pruneSessions(days);
+    return (summary: pruneSummary(result), failed: false);
+  } on DioException {
+    return (summary: null, failed: true);
+  } finally {
     container.invalidate(allSessionsProvider);
     container.invalidate(workspaceSessionsProvider);
     container.invalidate(workspaceKnowledgeProvider);
-    return pruneSummary(result);
-  } on DioException {
-    return null;
   }
 }
 
-/// What a prune result means for the user; null when nothing was deleted.
+/// What a prune result means for the user; null when nothing happened.
 String? pruneSummary(Map<String, dynamic> result) {
   final deleted = (result['deleted'] as num?)?.toInt() ?? 0;
-  if (deleted == 0) return null;
   final knowledge = (result['keptKnowledge'] as num?)?.toInt() ?? 0;
   final sessions = (result['keptSessions'] as num?)?.toInt() ?? 0;
   final leftover = (result['leftover'] as List?)?.length ?? 0;
+  if (deleted == 0 && sessions == 0 && leftover == 0) return null;
   return [
-    'Deleted $deleted old ${deleted == 1 ? 'session' : 'sessions'}.',
+    if (deleted > 0)
+      'Deleted $deleted old ${deleted == 1 ? 'session' : 'sessions'}.',
     if (knowledge > 0)
       '$knowledge ${knowledge == 1 ? 'report was' : 'reports were'} kept in '
           'workspace knowledge; review them in each workspace.',

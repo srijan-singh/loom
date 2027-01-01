@@ -63,15 +63,19 @@ class _ExecutionStatusBarState extends State<ExecutionStatusBar>
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            'Running ${widget.title}',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: colors.accentInk,
+          Expanded(
+            child: Text(
+              'Running ${widget.title}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: colors.accentInk,
+              ),
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           LoomButton(
             label: 'Stop',
             compact: true,

@@ -152,13 +152,14 @@ public class SessionRoutes {
                         ctx.status(400).json(RouteHelper.error("workflowDefinitionId is required"));
                         return;
                     }
-                    Session session = new Session();
-                    session.setWorkspaceId(body.workspaceId);
-                    session.setWorkflowDefinitionId(body.workflowDefinitionId);
-                    session.setStatus(SessionStatus.CREATED);
-                    session.setStartedAt(System.currentTimeMillis());
-                    sessionRepository.saveNew(session);
-                    ctx.status(201).json(session);
+                    Optional<Session> created =
+                            workflowEngine.createSession(
+                                    body.workspaceId, body.workflowDefinitionId);
+                    if (created.isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    ctx.status(201).json(created.get());
                 });
 
         router.post("/sessions/prune", this::prune);
@@ -310,29 +311,45 @@ public class SessionRoutes {
     }
 
     /**
-     * {@code DELETE /sessions/{id}}: 404, 409 while running, else 204. Deletes the session with its
-     * worktrees and branches, or nothing: 409 {@code unmerged} (with the {@code branches}) if git
-     * does not consider them merged, unless {@code ?discardUnmerged=true}.
+     * {@code DELETE /sessions/{id}}: 404, 409 while running, else 200 with {@code leftover}.
+     * Deletes the session with its worktrees and branches, or nothing: 409 {@code unmerged} (with
+     * the {@code branches}) if git does not consider them merged, unless {@code
+     * ?discardUnmerged=true}.
      */
     private void delete(Context ctx) {
         String id = ctx.pathParam("id");
-        Optional<Session> found = sessionRepository.findById(id);
-        if (found.isEmpty()) {
-            ctx.status(404).json(RouteHelper.notFound());
-            return;
-        }
-        if (found.get().getStatus() == SessionStatus.RUNNING || workflowEngine.isActive(id)) {
+        boolean discard = "true".equals(ctx.queryParam("discardUnmerged"));
+        SessionCleanup.Plan[] plan = new SessionCleanup.Plan[1];
+        boolean[] found = {false};
+        boolean[] done = {false};
+        boolean idle =
+                workflowEngine.tryDeleteSession(
+                        id,
+                        () -> {
+                            Optional<Session> current = sessionRepository.findById(id);
+                            if (current.isEmpty()) {
+                                return;
+                            }
+                            found[0] = true;
+                            plan[0] = cleanup.plan(List.of(current.get()));
+                            if (plan[0].unmerged().isEmpty() || discard) {
+                                sessionRepository.delete(id);
+                                done[0] = true;
+                            }
+                        });
+        if (!idle) {
             ctx.status(409).json(Map.of("status", "conflict", "sessionId", id));
             return;
         }
-        SessionCleanup.Plan plan = cleanup.plan(List.of(found.get()));
-        if (!plan.unmerged().isEmpty() && !"true".equals(ctx.queryParam("discardUnmerged"))) {
-            ctx.status(409).json(Map.of("status", "unmerged", "branches", plan.unmerged()));
+        if (!found[0]) {
+            ctx.status(404).json(RouteHelper.notFound());
             return;
         }
-        sessionRepository.delete(id);
-        plan.remove();
-        ctx.status(204);
+        if (!done[0]) {
+            ctx.status(409).json(Map.of("status", "unmerged", "branches", plan[0].unmerged()));
+            return;
+        }
+        ctx.json(Map.of("leftover", plan[0].remove()));
     }
 
     /**
@@ -348,31 +365,44 @@ public class SessionRoutes {
             return;
         }
         long cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(body.olderThanDays);
-        int deleted = 0;
-        int keptKnowledge = 0;
-        int keptSessions = 0;
+        int[] deleted = {0};
+        int[] keptKnowledge = {0};
+        int[] keptSessions = {0};
+        List<SessionCleanup.Plan> plans = new ArrayList<>();
+        for (Session snapshot : sessionRepository.findAll()) {
+            workflowEngine.tryDeleteSession(
+                    snapshot.getId(),
+                    () -> {
+                        Optional<Session> current = sessionRepository.findById(snapshot.getId());
+                        if (current.isEmpty()) {
+                            return;
+                        }
+                        Session s = current.get();
+                        long last =
+                                s.getCompletedAt() != null ? s.getCompletedAt() : s.getStartedAt();
+                        if (last >= cutoff || s.getStatus() == SessionStatus.RUNNING) {
+                            return;
+                        }
+                        SessionCleanup.Plan plan = cleanup.plan(List.of(s));
+                        if (!plan.unmerged().isEmpty()) {
+                            keptSessions[0]++;
+                            return;
+                        }
+                        keptKnowledge[0] += sessionRepository.countKnowledge(s.getId());
+                        sessionRepository.delete(s.getId());
+                        plans.add(plan);
+                        deleted[0]++;
+                    });
+        }
         List<String> leftover = new ArrayList<>();
-        for (Session s : sessionRepository.findAll()) {
-            long last = s.getCompletedAt() != null ? s.getCompletedAt() : s.getStartedAt();
-            if (last < cutoff
-                    && s.getStatus() != SessionStatus.RUNNING
-                    && !workflowEngine.isActive(s.getId())) {
-                SessionCleanup.Plan plan = cleanup.plan(List.of(s));
-                if (!plan.unmerged().isEmpty()) {
-                    keptSessions++;
-                    continue;
-                }
-                keptKnowledge += sessionRepository.countKnowledge(s.getId());
-                sessionRepository.delete(s.getId());
-                leftover.addAll(plan.remove());
-                deleted++;
-            }
+        for (SessionCleanup.Plan plan : plans) {
+            leftover.addAll(plan.remove());
         }
         ctx.json(
                 Map.of(
-                        "deleted", deleted,
-                        "keptKnowledge", keptKnowledge,
-                        "keptSessions", keptSessions,
+                        "deleted", deleted[0],
+                        "keptKnowledge", keptKnowledge[0],
+                        "keptSessions", keptSessions[0],
                         "leftover", leftover));
     }
 

@@ -29,6 +29,7 @@ public class FakeSessionGit implements SessionGit {
 
     private final Set<String> unmerged = new HashSet<>();
     public final List<String> removed = new ArrayList<>();
+    public volatile Runnable onBranches;
 
     /** Gives a session a branch; {@code isUnmerged} says whether it holds unmerged work. */
     public void branch(String sessionId, String branch, boolean isUnmerged) {
@@ -40,6 +41,10 @@ public class FakeSessionGit implements SessionGit {
 
     @Override
     public List<String> branches(String sessionId, List<String> executionIds) {
+        Runnable hook = onBranches;
+        if (hook != null) {
+            hook.run();
+        }
         return owned.stream()
                 .filter(o -> o.startsWith(sessionId + ":"))
                 .map(o -> o.substring(sessionId.length() + 1))

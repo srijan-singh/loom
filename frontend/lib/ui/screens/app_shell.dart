@@ -36,9 +36,9 @@ class AppShell extends ConsumerWidget {
         final messenger = ScaffoldMessenger.of(context);
         pruneOldSessions(
           ProviderScope.containerOf(context, listen: false),
-        ).then((message) {
-          if (message != null) {
-            messenger.showSnackBar(SnackBar(content: Text(message)));
+        ).then((outcome) {
+          if (outcome.summary != null) {
+            messenger.showSnackBar(SnackBar(content: Text(outcome.summary!)));
           }
         });
       }

@@ -78,10 +78,11 @@ public class DatabaseManager {
                             + " ON workspace_workflows (workspace_id, workflow_definition_id)",
                     "ALTER TABLE sessions ADD COLUMN name TEXT",
                     "ALTER TABLE sessions ADD COLUMN number INTEGER",
-                    "UPDATE sessions SET number = (SELECT COUNT(*) FROM sessions s2"
-                            + " WHERE s2.workspace_id = sessions.workspace_id"
-                            + " AND (s2.started_at < sessions.started_at"
-                            + " OR (s2.started_at = sessions.started_at AND s2.id <= sessions.id)))",
+                    "WITH ranked AS (SELECT id, ROW_NUMBER() OVER"
+                            + " (PARTITION BY workspace_id ORDER BY started_at, id) AS rn"
+                            + " FROM sessions)"
+                            + " UPDATE sessions SET number = ranked.rn"
+                            + " FROM ranked WHERE sessions.id = ranked.id",
                     "ALTER TABLE workspace_knowledge ADD COLUMN source_session_label TEXT");
 
     private final String jdbcUrl;

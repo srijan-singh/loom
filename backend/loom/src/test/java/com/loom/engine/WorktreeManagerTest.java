@@ -96,4 +96,35 @@ class WorktreeManagerTest {
         assertThat(manager.sessionBranches(path, "s10", List.of()))
                 .containsExactly("loom/session-s10");
     }
+
+    @Test
+    void removeSessionKeepsDirtyWorktreeAndRepoSessionGitPreservesItFirst(@TempDir Path tmp)
+            throws Exception {
+        Path repo = Files.createDirectory(tmp.resolve("repo"));
+        git(repo, "init");
+        git(
+                repo,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init");
+        WorktreeManager manager = new WorktreeManager(tmp.resolve("wt").toString());
+        String worktree = manager.create("n1", "e1", repo.toString());
+        Files.writeString(Path.of(worktree).resolve("unsaved.txt"), "important");
+
+        // Direct removal without preservation must not force-remove unsaved work.
+        List<String> left = manager.removeSession(repo.toString(), "s1", List.of("e1"), List.of());
+        assertThat(left).containsExactly(worktree);
+        assertThat(Files.exists(Path.of(worktree))).isTrue();
+
+        // Pre-delete flow via RepoSessionGit preserves the work and reports the unmerged branch.
+        RepoSessionGit sessionGit = new RepoSessionGit(manager, repo.toString());
+        List<String> branches = sessionGit.branches("s1", List.of("e1"));
+        assertThat(branches).hasSize(1);
+        assertThat(sessionGit.unmerged(branches)).containsExactlyElementsOf(branches);
+    }
 }

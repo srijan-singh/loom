@@ -35,6 +35,7 @@ public class RepoSessionGit implements SessionGit {
     @Override
     public List<String> branches(String sessionId, List<String> executionIds) {
         try {
+            worktrees.preserveSession(sessionId, executionIds);
             return worktrees.sessionBranches(repoRoot, sessionId, executionIds);
         } catch (WorktreeException e) {
             throw new IllegalStateException(e.getMessage(), e);

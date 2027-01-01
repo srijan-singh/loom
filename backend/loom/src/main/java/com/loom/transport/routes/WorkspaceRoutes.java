@@ -228,8 +228,7 @@ public class WorkspaceRoutes {
                         ctx.status(409)
                                 .json(Map.of("status", "unmerged", "branches", plan[0].unmerged()));
                     } else {
-                        plan[0].remove();
-                        ctx.status(204);
+                        ctx.json(Map.of("leftover", plan[0].remove()));
                     }
                 });
 

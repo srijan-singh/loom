@@ -16,12 +16,19 @@ import 'package:loom_ui/ui/theme/loom_theme.dart';
 class SessionRows extends ConsumerWidget {
   final List<Session> shown;
   final List<Session> all;
+  final Map<String, String>? titles;
 
-  const SessionRows({required this.shown, required this.all, super.key});
+  const SessionRows({
+    required this.shown,
+    required this.all,
+    this.titles,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final titles = sessionTitles(all);
+    if (shown.isEmpty) return const SizedBox.shrink();
+    final resolvedTitles = titles ?? sessionTitles(all);
     final workspaces = {
       for (final w in ref.watch(workspacesProvider).value ?? const [])
         w.id: w.name,
@@ -32,12 +39,13 @@ class SessionRows extends ConsumerWidget {
           SessionRow(
             key: ValueKey(s.id),
             session: s,
-            title: titles[s.id]!,
+            title: resolvedTitles[s.id]!,
             workspaceName: workspaces[s.workspaceId],
             onTap: () => context.go(
               '${Routes.workspaces}/${s.workspaceId}?tab=sessions',
             ),
-            onRename: () => promptRenameSession(context, s, titles[s.id]!),
+            onRename: () =>
+                promptRenameSession(context, s, resolvedTitles[s.id]!),
           ),
       ],
     );
@@ -113,6 +121,7 @@ class WorkflowGroups extends ConsumerWidget {
     final groups = groupByWorkflow(
       sessions,
     ).take(maxWorkflows ?? sessions.length);
+    final titles = maxSessions == 0 ? null : sessionTitles(sessions);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -123,9 +132,14 @@ class WorkflowGroups extends ConsumerWidget {
               children: [
                 Expanded(
                   child: InkWell(
-                    onTap: () => context.go(
-                      '${Routes.workspaces}/${g.sessions.first.workspaceId}',
-                    ),
+                    onTap: () {
+                      final wsId = g.sessions.first.workspaceId;
+                      final target = g.workflowId == null
+                          ? '${Routes.workspaces}/$wsId?tab=sessions'
+                          : '${Routes.workspaces}/$wsId'
+                                '?workflowId=${Uri.encodeComponent(g.workflowId!)}';
+                      context.go(target);
+                    },
                     child: Text(
                       '${_name(g, names)} · ${g.sessions.length} '
                       '${g.sessions.length == 1 ? 'session' : 'sessions'}',
@@ -148,10 +162,12 @@ class WorkflowGroups extends ConsumerWidget {
               ],
             ),
           ),
-          SessionRows(
-            shown: g.sessions.take(maxSessions ?? g.sessions.length).toList(),
-            all: sessions,
-          ),
+          if (maxSessions != 0)
+            SessionRows(
+              shown: g.sessions.take(maxSessions ?? g.sessions.length).toList(),
+              all: sessions,
+              titles: titles,
+            ),
         ],
       ],
     );

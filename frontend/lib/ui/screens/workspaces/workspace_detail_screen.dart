@@ -8,6 +8,7 @@ import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/ui/components/confirm_dialog.dart';
 import 'package:loom_ui/ui/components/empty_state.dart';
 import 'package:loom_ui/ui/components/rename_dialog.dart';
+import 'package:loom_ui/providers/canvas_providers.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas_tab.dart';
 import 'package:loom_ui/ui/screens/workspaces/knowledge_tab.dart';
 import 'package:loom_ui/ui/screens/workspaces/sessions_tab.dart';
@@ -23,9 +24,13 @@ class WorkspaceDetailScreen extends ConsumerStatefulWidget {
   /// Tab shown first: 0 Canvas, 1 Sessions, 2 Knowledge.
   final int initialTab;
 
+  /// Workflow to select on the canvas when opening from a workflow link.
+  final String? initialWorkflowId;
+
   const WorkspaceDetailScreen({
     required this.workspaceId,
     this.initialTab = 0,
+    this.initialWorkflowId,
     super.key,
   });
 
@@ -43,6 +48,27 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
     vsync: this,
     initialIndex: widget.initialTab,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialWorkflowId != null) {
+      ref
+          .read(canvasNotifierProvider(widget.workspaceId))
+          .preferWorkflow(widget.initialWorkflowId!);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkspaceDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialWorkflowId != null &&
+        widget.initialWorkflowId != oldWidget.initialWorkflowId) {
+      ref
+          .read(canvasNotifierProvider(widget.workspaceId))
+          .preferWorkflow(widget.initialWorkflowId!);
+    }
+  }
 
   @override
   void dispose() {
@@ -84,7 +110,7 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
     final container = ProviderScope.containerOf(context, listen: false);
     final workspaceId = widget.workspaceId;
     try {
-      await deleteDiscarding(
+      final result = await deleteDiscarding(
         container.read(apiClientProvider),
         '/workspaces/$workspaceId',
         (branches) async =>
@@ -93,7 +119,18 @@ class _WorkspaceDetailScreenState extends ConsumerState<WorkspaceDetailScreen>
       container.invalidate(workspacesProvider);
       container.invalidate(allWorkflowsProvider);
       container.invalidate(allSessionsProvider);
-      if (mounted) context.go(Routes.workspaces);
+      final leftover = result is Map && result['leftover'] is List
+          ? [for (final item in result['leftover'] as List) item.toString()]
+          : const <String>[];
+      if (mounted) {
+        if (leftover.isNotEmpty) {
+          _toast(
+            'Deleted "$name", but git could not remove: ${leftover.join(', ')}. '
+            'Remove them manually.',
+          );
+        }
+        context.go(Routes.workspaces);
+      }
     } on UnmergedWork {
       if (mounted) _toast('$name was kept: its git work is not merged.');
     } on DioException catch (e) {

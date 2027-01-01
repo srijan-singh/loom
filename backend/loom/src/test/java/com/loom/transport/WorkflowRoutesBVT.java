@@ -26,6 +26,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -343,6 +346,64 @@ class WorkflowRoutesBVT {
         assertEquals(404, get("/workflows/" + id).statusCode());
         for (Session s : new Session[] {running, merged, unmerged}) {
             assertTrue(sessionRepo.findById(s.getId()).isEmpty());
+        }
+    }
+
+    @Test
+    @Order(9)
+    @DisplayName(
+            "DELETE /workflows/{id} serializes with POST /sessions so no CREATED session is stranded")
+    void workflowDeleteSerializesWithSessionCreation() throws Exception {
+        String id = MAPPER.readTree(post("/workflows", VALID_CHAIN).body()).path("id").asText();
+        sessionOf(id, SessionStatus.COMPLETED, "loom/session-snap", false);
+
+        CountDownLatch enteredPlan = new CountDownLatch(1);
+        CountDownLatch allowProceed = new CountDownLatch(1);
+        sessionGit.onBranches =
+                () -> {
+                    enteredPlan.countDown();
+                    try {
+                        allowProceed.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                };
+        try {
+            CompletableFuture<HttpResponse<String>> deleteFuture =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return delete("/workflows/" + id);
+                                } catch (Exception e) {
+                                    throw new RuntimeException(e);
+                                }
+                            });
+            assertTrue(enteredPlan.await(5, TimeUnit.SECONDS));
+
+            CompletableFuture<HttpResponse<String>> createFuture =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return post(
+                                            "/sessions",
+                                            "{\"workspaceId\":\"ws-research\","
+                                                    + "\"workflowDefinitionId\":\""
+                                                    + id
+                                                    + "\"}");
+                                } catch (Exception e) {
+                                    throw new RuntimeException(e);
+                                }
+                            });
+            Thread.sleep(50);
+            allowProceed.countDown();
+
+            HttpResponse<String> deleteRes = deleteFuture.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> createRes = createFuture.get(5, TimeUnit.SECONDS);
+            assertEquals(200, deleteRes.statusCode());
+            assertEquals(404, createRes.statusCode());
+            assertTrue(sessionRepo.findByWorkflowId(id).isEmpty());
+        } finally {
+            sessionGit.onBranches = null;
         }
     }
 

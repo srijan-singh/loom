@@ -80,9 +80,13 @@ class ConfirmDialog extends StatelessWidget {
               ),
             ),
             const SizedBox(height: LoomSpace.s8),
-            Text(
-              message,
-              style: TextStyle(fontSize: 14, color: colors.ink2),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Text(
+                  message,
+                  style: TextStyle(fontSize: 14, color: colors.ink2),
+                ),
+              ),
             ),
             const SizedBox(height: LoomSpace.s24),
             Row(

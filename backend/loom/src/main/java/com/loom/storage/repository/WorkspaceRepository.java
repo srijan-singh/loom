@@ -98,8 +98,13 @@ public class WorkspaceRepository extends BaseRepository<Workspace> {
                             "DELETE FROM workspace_workflows WHERE workspace_id = ?");
                     for (String workflowId : workflowIds) {
                         db().update(
-                                        "DELETE FROM workflow_definitions WHERE id = ?",
-                                        ps -> ps.setString(1, workflowId));
+                                        "DELETE FROM workflow_definitions WHERE id = ?"
+                                                + " AND NOT EXISTS (SELECT 1 FROM workspace_workflows"
+                                                + " WHERE workflow_definition_id = ?)",
+                                        ps -> {
+                                            ps.setString(1, workflowId);
+                                            ps.setString(2, workflowId);
+                                        });
                     }
                 });
     }

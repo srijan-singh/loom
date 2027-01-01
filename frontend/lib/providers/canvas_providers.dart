@@ -118,22 +118,44 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     ref.listen<AsyncValue<List<WorkflowDefinition>>>(
       workspaceWorkflowsProvider(workspaceId),
       (prev, next) {
-        if (value.activeWorkflow == null &&
-            next.value != null &&
-            next.value!.isNotEmpty) {
-          final wf = next.value!.first;
-          value = value.copyWith(
-            activeWorkflow: () => wf,
-            nodeStatuses: {
-              for (final node in wf.nodes)
-                node.id: AgentExecutionStatus.waiting,
-            },
-          );
+        final list = next.value;
+        if (list != null && list.isNotEmpty) {
+          final preferred = _preferredWorkflowId == null
+              ? null
+              : list.where((w) => w.id == _preferredWorkflowId).firstOrNull;
+          if (preferred != null && !isWorkflowBusy) {
+            _preferredWorkflowId = null;
+            setWorkflow(preferred);
+          } else if (value.activeWorkflow == null) {
+            final wf = list.first;
+            value = value.copyWith(
+              activeWorkflow: () => wf,
+              nodeStatuses: {
+                for (final node in wf.nodes)
+                  node.id: AgentExecutionStatus.waiting,
+              },
+            );
+          }
         }
         _restoreRunning();
       },
       fireImmediately: true,
     );
+  }
+
+  String? _preferredWorkflowId;
+
+  /// Requests that [workflowId] be selected on the canvas once workflows load
+  /// (or immediately if already loaded), unless a run is currently busy.
+  void preferWorkflow(String workflowId) {
+    _preferredWorkflowId = workflowId;
+    final list = ref.read(workspaceWorkflowsProvider(workspaceId)).value;
+    if (list == null) return;
+    final match = list.where((w) => w.id == workflowId).firstOrNull;
+    if (match != null && !isWorkflowBusy) {
+      _preferredWorkflowId = null;
+      setWorkflow(match);
+    }
   }
 
   /// Adopts the workspace's running session, with its workflow, when the

@@ -512,7 +512,9 @@ class RoutesBVT {
         assertEquals("loom/session-lost", body.path("branches").get(0).asText());
         assertTrue(sessionRepo.findById(s.getId()).isPresent());
 
-        assertEquals(204, delete("/sessions/" + s.getId() + "?discardUnmerged=true").statusCode());
+        HttpResponse<String> discarded = delete("/sessions/" + s.getId() + "?discardUnmerged=true");
+        assertEquals(200, discarded.statusCode());
+        assertTrue(MAPPER.readTree(discarded.body()).path("leftover").isArray());
         assertTrue(sessionRepo.findById(s.getId()).isEmpty());
         assertTrue(sessionGit.removed.contains("loom/session-lost"));
     }
@@ -573,7 +575,9 @@ class RoutesBVT {
         assertEquals(400, put("/workspaces/" + id, "{\"name\":\" \"}").statusCode());
         assertEquals(404, put("/workspaces/nope", "{\"name\":\"X\"}").statusCode());
 
-        assertEquals(204, delete("/workspaces/" + id).statusCode());
+        HttpResponse<String> deleted = delete("/workspaces/" + id);
+        assertEquals(200, deleted.statusCode());
+        assertTrue(MAPPER.readTree(deleted.body()).path("leftover").isArray());
         assertEquals(404, get("/workspaces/" + id).statusCode());
         assertEquals(0, MAPPER.readTree(get("/sessions?workspaceId=" + id).body()).size());
         assertEquals(404, delete("/workspaces/" + id).statusCode());
@@ -628,7 +632,9 @@ class RoutesBVT {
         assertEquals(200, get("/workspaces/" + ws).statusCode());
         assertTrue(sessionRepo.findById(sessionId).isPresent());
 
-        assertEquals(204, delete("/workspaces/" + ws + "?discardUnmerged=true").statusCode());
+        HttpResponse<String> discarded = delete("/workspaces/" + ws + "?discardUnmerged=true");
+        assertEquals(200, discarded.statusCode());
+        assertTrue(MAPPER.readTree(discarded.body()).path("leftover").isArray());
         assertEquals(404, get("/workspaces/" + ws).statusCode());
         assertEquals(404, get("/workflows/" + wf).statusCode());
         assertTrue(sessionRepo.findById(sessionId).isEmpty());

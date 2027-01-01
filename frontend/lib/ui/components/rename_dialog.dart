@@ -11,7 +11,13 @@ import 'package:loom_ui/ui/theme/loom_theme.dart';
 class RenameDialog extends StatefulWidget {
   final String title;
   final String initial;
-  const RenameDialog({required this.title, required this.initial, super.key});
+  final bool allowEmpty;
+  const RenameDialog({
+    required this.title,
+    required this.initial,
+    this.allowEmpty = false,
+    super.key,
+  });
 
   @override
   State<RenameDialog> createState() => _RenameDialogState();
@@ -29,7 +35,7 @@ class _RenameDialogState extends State<RenameDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = LoomColors.of(context);
-    final valid = _name.text.trim().isNotEmpty;
+    final valid = widget.allowEmpty || _name.text.trim().isNotEmpty;
 
     return Dialog(
       backgroundColor: colors.surface,
@@ -97,7 +103,11 @@ Future<void> promptRenameSession(
   final container = ProviderScope.containerOf(context, listen: false);
   final name = await showDialog<String>(
     context: context,
-    builder: (_) => RenameDialog(title: 'Rename session', initial: title),
+    builder: (_) => RenameDialog(
+      title: 'Rename session',
+      initial: title,
+      allowEmpty: true,
+    ),
   );
   if (name == null || name == title) return;
   try {

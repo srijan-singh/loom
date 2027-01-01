@@ -421,12 +421,49 @@ public class WorktreeManager {
             throws WorktreeException {
         String own = "loom/session-" + sessionId;
         List<String> prefixes = new ArrayList<>();
-        prefixes.add(own + "-head-");
+        prefixes.add(own + "-");
         executionIds.forEach(id -> prefixes.add("loom/" + id + "-"));
         return git(Paths.get(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/loom/")
                 .lines()
                 .filter(b -> b.equals(own) || prefixes.stream().anyMatch(b::startsWith))
                 .toList();
+    }
+
+    /**
+     * Preserves any uncommitted or unreferenced work in the session's existing worktrees onto
+     * {@code loom/*} branches so pre-delete checks see it and removal does not discard it.
+     */
+    public void preserveSession(String sessionId, List<String> executionIds)
+            throws WorktreeException {
+        try {
+            for (Path dir : sessionWorktreeDirs(sessionId, executionIds)) {
+                preserve(dir.toString());
+            }
+        } catch (IOException e) {
+            throw new WorktreeException(
+                    "Could not inspect worktrees for session " + sessionId + ": " + e.getMessage(),
+                    e);
+        }
+    }
+
+    private List<Path> sessionWorktreeDirs(String sessionId, List<String> executionIds)
+            throws IOException {
+        if (!Files.isDirectory(worktreeRoot)) {
+            return List.of();
+        }
+        String own = "session-" + sessionId;
+        try (Stream<Path> entries = Files.list(worktreeRoot)) {
+            return entries.filter(
+                            dir -> {
+                                String name = dir.getFileName().toString();
+                                boolean mine =
+                                        name.equals(own)
+                                                || executionIds.stream()
+                                                        .anyMatch(id -> name.startsWith(id + "-"));
+                                return mine && Files.isDirectory(dir);
+                            })
+                    .toList();
+        }
     }
 
     /** Those of {@code branches} that git does not consider merged into the repository's HEAD. */
@@ -454,18 +491,9 @@ public class WorktreeManager {
         List<String> left = new ArrayList<>();
         String own = "session-" + sessionId;
         try {
-            if (Files.isDirectory(worktreeRoot)) {
-                try (Stream<Path> entries = Files.list(worktreeRoot)) {
-                    for (Path dir : entries.toList()) {
-                        String name = dir.getFileName().toString();
-                        boolean mine =
-                                name.equals(own)
-                                        || executionIds.stream()
-                                                .anyMatch(id -> name.startsWith(id + "-"));
-                        if (mine && Files.isDirectory(dir) && !cleanup(dir.toString())) {
-                            left.add(dir.toString());
-                        }
-                    }
+            for (Path dir : sessionWorktreeDirs(sessionId, executionIds)) {
+                if (!removeCleanWorktree(dir.toString())) {
+                    left.add(dir.toString());
                 }
             }
             Files.deleteIfExists(branchMarker(worktreeRoot.resolve(own)));
@@ -565,9 +593,21 @@ public class WorktreeManager {
      * @return {@code true} if the worktree is gone; {@code false} if it was kept (details logged)
      */
     public boolean cleanup(String worktreePath) {
+        return removeWorktree(worktreePath, true);
+    }
+
+    private boolean removeCleanWorktree(String worktreePath) {
+        return removeWorktree(worktreePath, false);
+    }
+
+    private boolean removeWorktree(String worktreePath, boolean force) {
         try {
             Path dir = owned(worktreePath);
-            git(mainWorktree(dir), "worktree", "remove", "--force", dir.toString());
+            if (force) {
+                git(mainWorktree(dir), "worktree", "remove", "--force", dir.toString());
+            } else {
+                git(mainWorktree(dir), "worktree", "remove", dir.toString());
+            }
             log.info("WorktreeManager: removed worktree at {}", dir);
             return true;
         } catch (WorktreeException e) {

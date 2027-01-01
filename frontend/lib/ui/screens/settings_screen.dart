@@ -157,6 +157,7 @@ class _RetentionSettingState extends ConsumerState<_RetentionSetting> {
   late int? _days = ref.read(storageServiceProvider).loadSessionRetentionDays();
 
   Future<void> _change(int? days) async {
+    final previous = _days;
     if (days != null) {
       final ok = await ConfirmDialog.show(
         context,
@@ -168,14 +169,42 @@ class _RetentionSettingState extends ConsumerState<_RetentionSetting> {
       );
       if (!ok || !mounted) return;
     }
-    setState(() => _days = days);
-    await ref.read(storageServiceProvider).saveSessionRetentionDays(days);
-    if (!mounted) return;
+    final storage = ref.read(storageServiceProvider);
     final messenger = ScaffoldMessenger.of(context);
-    final message = await pruneOldSessions(
+    var saved = false;
+    try {
+      saved = await storage.saveSessionRetentionDays(days);
+    } catch (_) {
+      saved = false;
+    }
+    if (!saved) {
+      if (mounted) {
+        setState(() => _days = previous);
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Could not save the retention setting.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _days = days);
+    final outcome = await pruneOldSessions(
       ProviderScope.containerOf(context, listen: false),
     );
-    if (message != null) messenger.showSnackBar(SnackBar(content: Text(message)));
+    if (!mounted) return;
+    if (outcome.failed) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Retention policy saved, but the immediate prune did not complete.',
+          ),
+        ),
+      );
+    } else if (outcome.summary != null) {
+      messenger.showSnackBar(SnackBar(content: Text(outcome.summary!)));
+    }
   }
 
   @override

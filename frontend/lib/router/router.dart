@@ -109,6 +109,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 'knowledge' => 2,
                 _ => 0,
               },
+              initialWorkflowId: state.uri.queryParameters['workflowId'],
             ),
           ),
           GoRoute(

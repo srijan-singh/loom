@@ -182,6 +182,51 @@ void main() {
     );
   });
 
+  test('editAgent sets the input format of an agent that follows another', () {
+    final two = withGraph(_chain(), addAgent(_chain(), 'a2'));
+    expect(canSetContract(two, 'agent-1'), isFalse); // follows Start
+    expect(canSetContract(two, 'agent-2'), isTrue);
+    expect(canSetContract(_supervisor(), 'agent-1'), isFalse);
+
+    final g = editAgent(
+      two,
+      'agent-2',
+      label: 'B',
+      agentId: 'a2',
+      contract: ' JSON with key x ',
+      verifyContract: true,
+    );
+    final wf = two.copyWith(nodes: g.nodes, edges: g.edges);
+    const format = (contract: 'JSON with key x', verify: true);
+
+    expect(inputContract(wf, 'agent-2'), format);
+    // Editing the name alone leaves the contract as it is.
+    final renamed = editAgent(wf, 'agent-2', label: 'C', agentId: 'a2');
+    expect(
+      inputContract(
+        wf.copyWith(nodes: renamed.nodes, edges: renamed.edges),
+        'agent-2',
+      ),
+      format,
+    );
+    // A blank format clears it and the check with it.
+    final cleared = editAgent(
+      wf,
+      'agent-2',
+      label: 'B',
+      agentId: 'a2',
+      contract: ' ',
+      verifyContract: true,
+    );
+    expect(
+      inputContract(
+        wf.copyWith(nodes: cleared.nodes, edges: cleared.edges),
+        'agent-2',
+      ),
+      (contract: '', verify: false),
+    );
+  });
+
   test('graphProblem rejects a chain that cannot reach End on success', () {
     final two = withGraph(_chain(), addAgent(_chain(), 'a2'));
     final failureOnly = editAgent(

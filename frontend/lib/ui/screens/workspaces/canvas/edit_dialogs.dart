@@ -14,15 +14,27 @@ Future<String?> promptName(
   builder: (_) => _EditDialog(title: title, label: initial, agents: null),
 );
 
-/// Edits a node's name and agent, and (when [runWhen] is not null) when it
-/// runs. Returns null if cancelled.
-Future<({String label, String agentId, EdgeCondition? runWhen})?> editAgentNode(
+/// What the agent dialog returns. [contract] is null when it was not offered.
+typedef AgentEdit = ({
+  String label,
+  String agentId,
+  EdgeCondition? runWhen,
+  String? contract,
+  bool verifyContract,
+});
+
+/// Edits a node's name and agent, (when [runWhen] is not null) when it runs
+/// and (when [contract] is not null) the format its input comes in.
+/// Returns null if cancelled.
+Future<AgentEdit?> editAgentNode(
   BuildContext context, {
   required String label,
   required String? agentId,
   required List<AgentDefinition> agents,
   EdgeCondition? runWhen,
-}) => showDialog<({String label, String agentId, EdgeCondition? runWhen})>(
+  String? contract,
+  bool verifyContract = false,
+}) => showDialog<AgentEdit>(
   context: context,
   builder: (_) => _EditDialog(
     title: 'Edit agent',
@@ -30,6 +42,8 @@ Future<({String label, String agentId, EdgeCondition? runWhen})?> editAgentNode(
     agents: agents,
     agentId: agentId,
     runWhen: runWhen,
+    contract: contract,
+    verifyContract: verifyContract,
   ),
 );
 
@@ -92,12 +106,18 @@ class _EditDialog extends StatefulWidget {
   /// When null the run condition is not editable.
   final EdgeCondition? runWhen;
 
+  /// When null the input format is not editable.
+  final String? contract;
+  final bool verifyContract;
+
   const _EditDialog({
     required this.title,
     required this.label,
     required this.agents,
     this.agentId,
     this.runWhen,
+    this.contract,
+    this.verifyContract = false,
   });
 
   @override
@@ -108,8 +128,12 @@ class _EditDialogState extends State<_EditDialog> {
   late final TextEditingController _name = TextEditingController(
     text: widget.label,
   );
+  late final TextEditingController _contract = TextEditingController(
+    text: widget.contract,
+  );
   String? _agentId;
   EdgeCondition? _runWhen;
+  late bool _verify = widget.verifyContract;
 
   @override
   void initState() {
@@ -124,6 +148,7 @@ class _EditDialogState extends State<_EditDialog> {
   @override
   void dispose() {
     _name.dispose();
+    _contract.dispose();
     super.dispose();
   }
 
@@ -137,8 +162,13 @@ class _EditDialogState extends State<_EditDialog> {
     if (widget.agents == null) {
       Navigator.of(context).pop(name);
     } else {
-      Navigator.of(context)
-          .pop((label: name, agentId: _agentId!, runWhen: _runWhen));
+      Navigator.of(context).pop((
+        label: name,
+        agentId: _agentId!,
+        runWhen: _runWhen,
+        contract: widget.contract == null ? null : _contract.text,
+        verifyContract: _verify,
+      ));
     }
   }
 
@@ -182,6 +212,31 @@ class _EditDialogState extends State<_EditDialog> {
                     DropdownMenuItem(value: c, child: Text(_conditionLabel(c))),
                 ],
                 onChanged: (c) => setState(() => _runWhen = c),
+              ),
+            ],
+            if (widget.contract != null) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _contract,
+                minLines: 2,
+                maxLines: 5,
+                decoration: const InputDecoration(
+                  labelText: 'Input format',
+                  helperText:
+                      'What this agent expects from the previous one. '
+                      'Both agents are told.',
+                  helperMaxLines: 2,
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Check the format before handing over'),
+                value: _verify && _contract.text.trim().isNotEmpty,
+                onChanged: _contract.text.trim().isEmpty
+                    ? null
+                    : (v) => setState(() => _verify = v ?? false),
               ),
             ],
           ],

@@ -92,6 +92,7 @@ class RoutesBVT {
         sessionRepo = new SessionRepository(db);
         execRepo = new AgentExecutionRepository(db);
         knowledgeRepo = new WorkspaceKnowledgeRepository(db);
+        SessionMessageRepository messageRepo = new SessionMessageRepository(db);
 
         sseManager = new SSEManager();
         AgentNodeExecutor agentNodeExecutor =
@@ -115,7 +116,8 @@ class RoutesBVT {
                         workflowRepo,
                         execRepo,
                         sseManager,
-                        knowledgeRepo);
+                        knowledgeRepo,
+                        messageRepo);
 
         TOKEN = TokenGenerator.generateToken();
         server =
@@ -131,6 +133,7 @@ class RoutesBVT {
                         knowledgeRepo,
                         graphResolver);
         server.withSessionGit(sessionGit);
+        server.withMessageRepository(messageRepo);
         server.start(port);
 
         http = HttpClient.newHttpClient();
@@ -418,6 +421,31 @@ class RoutesBVT {
                     sessions.get(i - 1).path("startedAt").asLong()
                             >= sessions.get(i).path("startedAt").asLong());
         }
+    }
+
+    @Test
+    @Order(14)
+    @DisplayName(
+            "Supervisor log: readable; notes and decisions are 409 without a running supervisor")
+    void supervisorLogRoutes() throws Exception {
+        assertEquals("[]", get("/sessions/session-completed/messages").body());
+        assertEquals(404, get("/sessions/nope/messages").statusCode());
+        assertEquals(400, post("/sessions/session-completed/messages", "{}").statusCode());
+        assertEquals(
+                409,
+                post("/sessions/session-completed/messages", "{\"text\":\"hi\"}").statusCode());
+        assertEquals(
+                409,
+                post("/sessions/session-completed/decision/approve", "{\"reviewId\":\"r\"}")
+                        .statusCode());
+        assertEquals(
+                409,
+                post(
+                                "/sessions/session-completed/decision/override",
+                                "{\"reviewId\":\"r\",\"done\":true}")
+                        .statusCode());
+        assertEquals(
+                404, post("/sessions/nope/decision/approve", "{\"reviewId\":\"r\"}").statusCode());
     }
 
     @Test

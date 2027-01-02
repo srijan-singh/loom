@@ -39,15 +39,18 @@ import com.loom.domain.WorkflowDefinition;
 import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.agent.ApprovalLevel;
 import com.loom.engine.executor.ChainExecutor;
+import com.loom.engine.executor.SupervisorDesk;
 import com.loom.engine.executor.SupervisorExecutor;
 import com.loom.engine.graph.ExecutionPlan;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.engine.graph.InvalidWorkflowException;
+import com.loom.engine.graph.SupervisorCharter;
 import com.loom.engine.graph.SupervisorExecutionPlan;
 import com.loom.engine.node.NodeRunner;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 import com.loom.storage.repository.AgentExecutionRepository;
+import com.loom.storage.repository.SessionMessageRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
@@ -106,6 +109,7 @@ public class WorkflowEngine {
      * @param executionRepository repository for persisting agent execution records
      * @param sseManager manager used to broadcast SSE events
      * @param knowledgeRepository repository for fetching workspace knowledge by session
+     * @param messageRepository repository for the supervisor log
      */
     public WorkflowEngine(
             AgentNodeExecutor agentNodeExecutor,
@@ -115,7 +119,8 @@ public class WorkflowEngine {
             WorkflowRepository workflowRepository,
             AgentExecutionRepository executionRepository,
             SSEManager sseManager,
-            WorkspaceKnowledgeRepository knowledgeRepository) {
+            WorkspaceKnowledgeRepository knowledgeRepository,
+            SessionMessageRepository messageRepository) {
         this.graphResolver = graphResolver;
         this.sessionRepository = sessionRepository;
         this.workflowRepository = workflowRepository;
@@ -161,7 +166,30 @@ public class WorkflowEngine {
                         knowledgeRepository,
                         sessionRepository,
                         sseManager,
-                        runs);
+                        runs,
+                        messageRepository);
+    }
+
+    /** As above, with the supervisor log only broadcast, not stored. */
+    public WorkflowEngine(
+            AgentNodeExecutor agentNodeExecutor,
+            StateManager stateManager,
+            GraphResolver graphResolver,
+            SessionRepository sessionRepository,
+            WorkflowRepository workflowRepository,
+            AgentExecutionRepository executionRepository,
+            SSEManager sseManager,
+            WorkspaceKnowledgeRepository knowledgeRepository) {
+        this(
+                agentNodeExecutor,
+                stateManager,
+                graphResolver,
+                sessionRepository,
+                workflowRepository,
+                executionRepository,
+                sseManager,
+                knowledgeRepository,
+                null);
     }
 
     // ── constructor for testing: accepts pre-built executors ─────────────────
@@ -203,7 +231,14 @@ public class WorkflowEngine {
                 new ChainExecutor(stateManager, runner, sessionRepository, sseManager, runs);
         this.supervisorExecutor =
                 new SupervisorExecutor(
-                        stateManager, runner, executor, null, sessionRepository, sseManager, runs);
+                        stateManager,
+                        runner,
+                        executor,
+                        null,
+                        sessionRepository,
+                        sseManager,
+                        runs,
+                        null);
     }
 
     /**
@@ -241,7 +276,13 @@ public class WorkflowEngine {
                         knowledgeRepository,
                         sessionRepository,
                         sseManager,
-                        runs);
+                        runs,
+                        null);
+    }
+
+    /** Where the user talks to a running supervisor. */
+    public SupervisorDesk supervisorDesk() {
+        return supervisorExecutor.desk();
     }
 
     /**
@@ -313,11 +354,22 @@ public class WorkflowEngine {
                                 : workflow.getMetadata().get("autoApprove")));
         try {
             if (plan instanceof SupervisorExecutionPlan sup) {
-                supervisorExecutor.run(session, sup, inputContext, timeoutSeconds);
+                supervisorExecutor.run(
+                        session,
+                        sup,
+                        inputContext,
+                        timeoutSeconds,
+                        SupervisorCharter.from(workflow.getMetadata()));
             } else {
                 chainExecutor.run(session, plan, inputContext, timeoutSeconds);
             }
+        } catch (RuntimeException e) {
+            // An executor that dies (say, a review that cannot be stored) must not leave the
+            // session RUNNING with no event to tell the clients.
+            log.error("WorkflowEngine: run of session={} stopped", sessionId, e);
+            failSession(session, String.valueOf(e.getMessage()));
         } finally {
+            supervisorExecutor.desk().end(sessionId);
             nodeRunner.setAutoApprove(sessionId, null);
             // Normally the executor already closed it; if it died, the worktree is not left open.
             // Its branch holds the session's work, so it is recorded before anything else is lost.

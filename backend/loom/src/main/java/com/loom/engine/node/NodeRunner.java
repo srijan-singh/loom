@@ -44,6 +44,7 @@ import com.loom.engine.SessionWorkspaces;
 import com.loom.engine.StateManager;
 import com.loom.engine.agent.AgentNodeExecutor;
 import com.loom.engine.agent.ApprovalLevel;
+import com.loom.engine.agent.NodeBrief;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
 import com.loom.transport.SSEManager;
@@ -100,6 +101,17 @@ public class NodeRunner {
             String ctx,
             long timeoutSeconds,
             boolean isolated) {
+        return run(sessionId, node, ctx, timeoutSeconds, isolated, NodeBrief.NONE);
+    }
+
+    /** Same as above, with what the executor adds to the node's run (see {@link NodeBrief}). */
+    public NodeResult run(
+            String sessionId,
+            WorkflowNode node,
+            String ctx,
+            long timeoutSeconds,
+            boolean isolated,
+            NodeBrief brief) {
         stateManager.setStatus(sessionId, node.getId(), QUEUED);
         broadcast(sessionId, NODE_QUEUED, Map.of("nodeId", node.getId()));
         // prepare task
@@ -109,7 +121,7 @@ public class NodeRunner {
                     started.set(true);
                     stateManager.setStatus(sessionId, node.getId(), RUNNING);
                     broadcast(sessionId, NODE_RUNNING, Map.of("nodeId", node.getId()));
-                    return nodeExecutor.executeNode(sessionId, node, ctx, isolated);
+                    return nodeExecutor.executeNode(sessionId, node, ctx, isolated, brief);
                 };
         // run task
         Future<String> future = null;

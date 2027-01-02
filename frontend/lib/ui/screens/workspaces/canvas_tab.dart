@@ -20,6 +20,8 @@ import 'package:loom_ui/ui/screens/workspaces/canvas/edit_dialogs.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/execution_status_bar.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/live_output_panel.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/node_widget.dart';
+import 'package:loom_ui/ui/screens/workspaces/canvas/supervisor_dialog.dart';
+import 'package:loom_ui/ui/screens/workspaces/canvas/supervisor_log.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/permission_request_banner.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/workflow_graph_painter.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
@@ -341,15 +343,23 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
       return;
     }
     if (!mounted) return;
+    final format = inputContract(workflow, node.id);
     final edited = await editAgentNode(
       context,
       label: node.label,
       agentId: node.agentDefinitionId,
       agents: agents,
       runWhen: runCondition(workflow, node.id),
+      contract: canSetContract(workflow, node.id) ? format.contract : null,
+      verifyContract: format.verify,
     );
     if (edited == null || !mounted || _isBusy(notifier)) return;
     if (notifier.value.activeWorkflow?.id != workflow.id) return;
+    // The dialog shows one combined value; if the operator left it alone, the
+    // edges keep the contract and check each of them has.
+    final contractChanged =
+        (edited.contract ?? '').trim() != format.contract.trim() ||
+        edited.verifyContract != format.verify;
     await _saveGraph(
       workspaceId,
       workflow,
@@ -359,6 +369,8 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
         label: edited.label,
         agentId: edited.agentId,
         runWhen: edited.runWhen,
+        contract: contractChanged ? edited.contract : null,
+        verifyContract: edited.verifyContract,
       ),
       'Could not update the agent',
     );
@@ -474,6 +486,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
         body = {
           'name': '${copyOf.name} (copy)',
           'type': copyOf.type,
+          if (copyOf.metadata != null) 'metadata': copyOf.metadata,
           ..._graphBody((nodes: copyOf.nodes, edges: copyOf.edges)),
         };
       } else {
@@ -548,6 +561,22 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
   ) => _saveWorkflow(workspaceId, workflow, {
     'metadata': {...?workflow.metadata, 'autoApprove': level},
   }, 'Could not update auto-approve');
+
+  /// Saves what the supervisor supervises and enforces; like auto-approve,
+  /// the engine reads it when a session starts.
+  Future<void> _handleSupervisor(
+    String workspaceId,
+    WorkflowDefinition workflow,
+  ) async {
+    final charter = await editSupervisorCharter(
+      context,
+      workflow.metadata?['supervisor'] as Map<String, dynamic>?,
+    );
+    if (charter == null || !mounted) return;
+    await _saveWorkflow(workspaceId, workflow, {
+      'metadata': {...?workflow.metadata, 'supervisor': charter},
+    }, 'Could not update the supervisor');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -695,6 +724,21 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                             : () => _handleUndo(workspaceId),
                       ),
                       const SizedBox(width: 16),
+                      if (activeWorkflow.type == 'SUPERVISOR') ...[
+                        LoomButton(
+                          label: 'Supervisor rules',
+                          compact: true,
+                          variant: LoomButtonVariant.secondary,
+                          icon: const Icon(Icons.policy_outlined, size: 14),
+                          onPressed: busy || canvasState.isRunning
+                              ? null
+                              : () => _handleSupervisor(
+                                  workspaceId,
+                                  activeWorkflow,
+                                ),
+                        ),
+                        const SizedBox(width: 16),
+                      ],
                       // MapEntry, not String: other menus here are
                       // PopupMenuButton<String> and tests find them by type.
                       PopupMenuButton<MapEntry<String, String>>(
@@ -924,6 +968,21 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                                           _answerPermission(permission, true),
                                       onDeny: () =>
                                           _answerPermission(permission, false),
+                                    ),
+                                  if (activeWorkflow.type == 'SUPERVISOR' &&
+                                      canvasState.activeSessionId != null)
+                                    SupervisorLogPanel(
+                                      sessionId: canvasState.activeSessionId!,
+                                      running: canvasState.isRunning,
+                                      workers: {
+                                        for (final n in activeWorkflow.nodes)
+                                          if (n.nodeType == NodeType.worker)
+                                            n.id: n.label,
+                                      },
+                                      names: {
+                                        for (final n in activeWorkflow.nodes)
+                                          n.id: n.label,
+                                      },
                                     ),
                                   if (canvasState.activeNodeId != null)
                                     Flexible(

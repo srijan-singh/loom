@@ -25,4 +25,10 @@ public class WorkflowEdge {
     private String fromNodeId;
     private String toNodeId;
     private EdgeCondition condition;
+
+    /** Format the target node expects its input in; the source node is told to produce it. */
+    private String contract;
+
+    /** Before the source's session ends, it checks its result against {@link #contract}. */
+    private boolean verifyContract;
 }

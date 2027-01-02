@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -270,6 +271,18 @@ public class AgentNodeExecutor {
      */
     public String executeNode(
             String sessionId, WorkflowNode node, String inputContext, boolean isolated) {
+        return executeNode(sessionId, node, inputContext, isolated, NodeBrief.NONE);
+    }
+
+    /**
+     * As {@link #executeNode(String, WorkflowNode, String, boolean)}, with the executor's brief.
+     */
+    public String executeNode(
+            String sessionId,
+            WorkflowNode node,
+            String inputContext,
+            boolean isolated,
+            NodeBrief brief) {
         Session session =
                 sessionRepository
                         .findById(sessionId)
@@ -297,7 +310,8 @@ public class AgentNodeExecutor {
         try {
             AgentExecution execution = startExecution(session, node, agent, inputContext);
             try {
-                Result result = prompt(session, node, agent, execution, inputContext, isolated);
+                Result result =
+                        prompt(session, node, agent, execution, inputContext, isolated, brief);
                 String output = result.text();
                 // The timeout decision (abortNode) and this result must not both take effect.
                 if (!attempt.claim() || Thread.currentThread().isInterrupted()) {
@@ -442,7 +456,8 @@ public class AgentNodeExecutor {
             AgentDefinition agent,
             AgentExecution execution,
             String inputContext,
-            boolean isolated) {
+            boolean isolated,
+            NodeBrief brief) {
         // The path is recorded as soon as the directory exists, so startup recovery can find it
         // even if initialization fails or the engine stops before the agent session exists.
         String worktreePath =
@@ -457,7 +472,7 @@ public class AgentNodeExecutor {
                                 })
                         : null;
         try {
-            return promptIn(session, node, agent, execution, inputContext, worktreePath);
+            return promptIn(session, node, agent, execution, inputContext, worktreePath, brief);
         } finally {
             if (worktreePath != null) {
                 workspaces.removeNodeWorktree(session.getId(), node.getId(), worktreePath);
@@ -472,8 +487,10 @@ public class AgentNodeExecutor {
             AgentDefinition agent,
             AgentExecution execution,
             String inputContext,
-            String worktreePath) {
-        String backendSessionId = createBackendSession(agent, session.getId(), worktreePath);
+            String worktreePath,
+            NodeBrief brief) {
+        String backendSessionId =
+                createBackendSession(agent, session.getId(), worktreePath, brief.autoApprove());
         String activeKey = key(session.getId(), node.getId());
         activeBackendSessions.put(activeKey, backendSessionId);
         try {
@@ -490,16 +507,43 @@ public class AgentNodeExecutor {
             StringBuilder transcript = new StringBuilder();
             AtomicReference<String> error = new AtomicReference<>();
             try {
-                backend.sendPrompt(
-                        backendSessionId,
-                        buildPrompt(agent, session, inputContext),
-                        event -> onEvent(event, session, node, output, transcript, error));
-
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new IllegalStateException("cancelled");
-                }
-                if (error.get() != null) {
-                    throw new IllegalStateException(error.get());
+                Consumer<String> turn =
+                        text -> {
+                            backend.sendPrompt(
+                                    backendSessionId,
+                                    text,
+                                    event ->
+                                            onEvent(
+                                                    event,
+                                                    session,
+                                                    node,
+                                                    output,
+                                                    transcript,
+                                                    error));
+                            if (Thread.currentThread().isInterrupted()) {
+                                throw new IllegalStateException("cancelled");
+                            }
+                            if (error.get() != null) {
+                                throw new IllegalStateException(error.get());
+                            }
+                        };
+                turn.accept(buildPrompt(agent, session, inputContext, brief));
+                if (brief.verifyPrompt() != null) {
+                    // The session is still open: the check turn's reply is the result.
+                    String firstAnswer = output.toString();
+                    output.setLength(0);
+                    appendLine(transcript, "[format check]");
+                    // The live stream gets the boundary too, but it is not part of the result.
+                    broadcast(
+                            eventTranslator.translate(
+                                    AgentBackendEvent.token("\n[format check]\n"),
+                                    node.getId(),
+                                    session.getId()));
+                    turn.accept(brief.verifyPrompt());
+                    if (output.toString().isBlank()) {
+                        output.setLength(0);
+                        output.append(firstAnswer);
+                    }
                 }
                 return new Result(output.toString(), transcript.toString());
             } catch (RuntimeException e) {
@@ -511,11 +555,12 @@ public class AgentNodeExecutor {
         } finally {
             activeBackendSessions.remove(activeKey);
             pendingPermissions.remove(activeKey);
+            backend.endSession(backendSessionId);
         }
     }
 
     private String createBackendSession(
-            AgentDefinition agent, String sessionId, String worktreePath) {
+            AgentDefinition agent, String sessionId, String worktreePath, ApprovalLevel override) {
         String directory = worktreePath;
         if (directory == null) {
             directory = workspaces.directoryFor(sessionId);
@@ -535,7 +580,7 @@ public class AgentNodeExecutor {
                             .agentId(agent.getId())
                             .worktreePath(directory)
                             .model(agent.getModel())
-                            .autoApprove(autoApprovals.get(sessionId))
+                            .autoApprove(override != null ? override : autoApprovals.get(sessionId))
                             .build());
         } catch (AgentBackendException e) {
             throw new IllegalStateException(e.getMessage(), e);
@@ -543,7 +588,8 @@ public class AgentNodeExecutor {
     }
 
     /** Role description, then input context, then the workspace's accumulated knowledge. */
-    private String buildPrompt(AgentDefinition agent, Session session, String inputContext) {
+    private String buildPrompt(
+            AgentDefinition agent, Session session, String inputContext, NodeBrief brief) {
         StringBuilder prompt = new StringBuilder();
         if (agent.getRoleDescription() != null) {
             prompt.append(agent.getRoleDescription());
@@ -562,6 +608,12 @@ public class AgentNodeExecutor {
                     .append(" tools and skills: ")
                     .append(String.join(", ", agent.getSuggestedTools()))
                     .append(". These are suggestions, not restrictions.");
+        }
+        if (brief.promptNote() != null) {
+            if (prompt.length() > 0) {
+                prompt.append("\n\n");
+            }
+            prompt.append(brief.promptNote());
         }
         if (inputContext != null && !inputContext.isBlank()) {
             if (prompt.length() > 0) {

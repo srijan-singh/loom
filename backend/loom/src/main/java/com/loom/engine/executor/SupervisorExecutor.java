@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -45,12 +46,15 @@ import com.loom.domain.WorkflowNode;
 import com.loom.domain.WorkspaceKnowledge;
 import com.loom.engine.SessionRuns;
 import com.loom.engine.StateManager;
+import com.loom.engine.agent.NodeBrief;
+import com.loom.engine.graph.SupervisorCharter;
 import com.loom.engine.graph.SupervisorExecutionPlan;
 import com.loom.engine.graph.SupervisorResponse;
 import com.loom.engine.node.NodeResult;
 import com.loom.engine.node.NodeRunner;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
+import com.loom.storage.repository.SessionMessageRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
 import com.loom.transport.SSEManager;
@@ -73,6 +77,7 @@ public class SupervisorExecutor {
     private final SessionRepository sessionRepository;
     private final SSEManager sseManager;
     private final SessionRuns runs;
+    private final SupervisorDesk desk;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public SupervisorExecutor(
@@ -82,7 +87,8 @@ public class SupervisorExecutor {
             WorkspaceKnowledgeRepository knowledgeRepository,
             SessionRepository sessionRepository,
             SSEManager sseManager,
-            SessionRuns runs) {
+            SessionRuns runs,
+            SessionMessageRepository messages) {
         this.stateManager = stateManager;
         this.nodeRunner = nodeRunner;
         this.workerExecutor = workerExecutor;
@@ -90,13 +96,20 @@ public class SupervisorExecutor {
         this.sessionRepository = sessionRepository;
         this.sseManager = sseManager;
         this.runs = runs;
+        this.desk = new SupervisorDesk(messages, sseManager);
+    }
+
+    /** Where the user talks to a running supervisor. */
+    public SupervisorDesk desk() {
+        return desk;
     }
 
     public void run(
             Session session,
             SupervisorExecutionPlan plan,
             String inputContext,
-            long timeoutSeconds) {
+            long timeoutSeconds,
+            SupervisorCharter charter) {
 
         String sessionId = session.getId();
         WorkflowNode supervisorNode = plan.getSupervisorNode();
@@ -129,6 +142,7 @@ public class SupervisorExecutor {
             return;
         }
 
+        desk.begin(sessionId); // the engine ends it, whichever way the run stops
         List<WorkspaceKnowledge> workerReports = Collections.EMPTY_LIST;
         int iteration = 0;
         boolean done = false;
@@ -140,13 +154,16 @@ public class SupervisorExecutor {
                 && !done
                 && !Thread.currentThread().isInterrupted()) {
             // --- SUPERVISOR TURN ---
+            List<String> userNotes = desk.takeNotes(sessionId);
             String supervisorCtx =
                     buildSupervisorContext(
                             inputContext,
                             workerReports,
                             iteration,
                             plan.getWorkerNodes(),
-                            mergeNotes);
+                            mergeNotes,
+                            charter,
+                            userNotes);
             NodeResult supResult =
                     nodeRunner.run(sessionId, supervisorNode, supervisorCtx, timeoutSeconds);
 
@@ -165,7 +182,38 @@ public class SupervisorExecutor {
             }
 
             SupervisorResponse supervisorResponse = parsedOpt.get();
+            if (charter.reviewDecisions()) {
+                try {
+                    supervisorResponse =
+                            desk.review(sessionId, supervisorNode.getId(), supervisorResponse)
+                                    .orElse(supervisorResponse);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt(); // cancelled while the user was deciding
+                    break;
+                }
+            }
+            desk.post(
+                    sessionId,
+                    supervisorNode.getId(),
+                    supervisorResponse.isDone()
+                            ? "user"
+                            : String.valueOf(supervisorResponse.getDispatchTo()),
+                    "decision",
+                    SupervisorDesk.describe(supervisorResponse));
             if (supervisorResponse.isDone()) {
+                if (desk.hasNotes(sessionId)) {
+                    // The user spoke while this turn ran: give the supervisor a turn to read it.
+                    if (iteration + 1 < plan.getMaxIterations()) {
+                        iteration++;
+                        continue;
+                    }
+                    desk.post(
+                            sessionId,
+                            supervisorNode.getId(),
+                            "user",
+                            "note",
+                            "Your last note came too late and was not delivered.");
+                }
                 done = true;
                 break;
             }
@@ -205,9 +253,14 @@ public class SupervisorExecutor {
                             sessionId,
                             toDispatch,
                             plan,
-                            buildWorkerContext(inputContext, supervisorResponse.getMessage()),
+                            buildWorkerContext(
+                                    inputContext,
+                                    supervisorResponse.getMessage(),
+                                    charter,
+                                    userNotes),
                             timeoutSeconds,
-                            workerFailed);
+                            workerFailed,
+                            workerBrief(charter));
             anyWorkersFailed |= joinWorkerBatch(sessionId, workers);
 
             if (workerFailed[0]) {
@@ -285,7 +338,8 @@ public class SupervisorExecutor {
             SupervisorExecutionPlan plan,
             String inputContext,
             long timeoutSeconds,
-            boolean[] workerFailedRef) {
+            boolean[] workerFailedRef,
+            NodeBrief brief) {
         List<Worker> workers = new ArrayList<>();
         for (String nodeId : toDispatch) {
             WorkflowNode workerNode = plan.getNode(nodeId);
@@ -301,10 +355,17 @@ public class SupervisorExecutor {
                                             workerNode,
                                             inputContext,
                                             timeoutSeconds,
-                                            true);
+                                            true,
+                                            brief);
                             if (r.status() != AgentExecutionStatus.COMPLETED) {
                                 workerFailedRef[0] = true;
                             }
+                            desk.post(
+                                    sessionId,
+                                    nodeId,
+                                    plan.getSupervisorNode().getId(),
+                                    "answer",
+                                    answerText(r));
                         } finally {
                             ended.countDown();
                         }
@@ -397,12 +458,56 @@ public class SupervisorExecutor {
         return last != null ? Optional.of(last) : Optional.empty();
     }
 
-    /** What a worker is given: the goal, plus the supervisor's instructions when it sent any. */
-    private static String buildWorkerContext(String goal, String instructions) {
-        if (instructions == null || instructions.isBlank()) {
-            return goal;
+    /**
+     * What a worker is given: the goal, plus the supervisor's instructions, what it supervises, its
+     * guardrails and the user's notes when there are any.
+     */
+    private static String buildWorkerContext(
+            String goal, String instructions, SupervisorCharter charter, List<String> userNotes) {
+        StringBuilder sb = new StringBuilder();
+        boolean plain = true;
+        if (instructions != null && !instructions.isBlank()) {
+            sb.append("\n\nSUPERVISOR INSTRUCTIONS:\n").append(instructions);
+            plain = false;
         }
-        return "GOAL: " + goal + "\n\nSUPERVISOR INSTRUCTIONS:\n" + instructions;
+        if (charter.scope() != null) {
+            sb.append("\n\nWHAT THE SUPERVISOR SUPERVISES:\n").append(charter.scope());
+            plain = false;
+        }
+        if (charter.guardrails() != null) {
+            sb.append("\n\nGUARDRAILS (you must follow them):\n").append(charter.guardrails());
+            plain = false;
+        }
+        if (!userNotes.isEmpty()) {
+            sb.append("\n\nNOTES FROM THE USER:\n").append(String.join("\n", userNotes));
+            plain = false;
+        }
+        return plain ? goal : "GOAL: " + goal + sb;
+    }
+
+    /** The privileges the supervisor grants, and the check a worker makes before it answers. */
+    private static NodeBrief workerBrief(SupervisorCharter charter) {
+        String verify = null;
+        if (charter.verifyWorkers()) {
+            verify =
+                    "Before your answer goes to the supervisor, check it against the supervisor's"
+                            + " instructions"
+                            + (charter.guardrails() == null
+                                    ? ""
+                                    : " and these guardrails:\n" + charter.guardrails())
+                            + "\nFix whatever breaks them. Reply with your final answer and"
+                            + " nothing else.";
+        }
+        return new NodeBrief(null, verify, charter.privileges());
+    }
+
+    /** A worker's answer for the log; shortcut: cut at 4000 characters, the report keeps all. */
+    private static String answerText(NodeResult r) {
+        String text =
+                r.status() == AgentExecutionStatus.COMPLETED
+                        ? String.valueOf(r.output())
+                        : "Failed (" + r.status() + (r.output() == null ? ")" : "): " + r.output());
+        return text.length() > 4000 ? text.substring(0, 4000) + "\n[cut]" : text;
     }
 
     private String buildSupervisorContext(
@@ -410,10 +515,30 @@ public class SupervisorExecutor {
             List<WorkspaceKnowledge> reports,
             int iteration,
             List<WorkflowNode> workers,
-            String mergeNotes) {
+            String mergeNotes,
+            SupervisorCharter charter,
+            List<String> userNotes) {
         StringBuilder sb = new StringBuilder();
         sb.append("GOAL: ").append(goal).append("\n\n");
         sb.append("ITERATION: ").append(iteration).append("\n\n");
+        if (charter.scope() != null) {
+            sb.append("WHAT YOU SUPERVISE:\n").append(charter.scope()).append("\n\n");
+        }
+        if (charter.guardrails() != null) {
+            sb.append("GUARDRAILS you give the workers and must enforce on their answers:\n")
+                    .append(charter.guardrails())
+                    .append("\n\n");
+        }
+        if (charter.privileges() != null) {
+            sb.append("PRIVILEGES you grant the workers: they may act without asking up to '")
+                    .append(charter.privileges().name().toLowerCase(Locale.ROOT))
+                    .append("'.\n\n");
+        }
+        if (!userNotes.isEmpty()) {
+            sb.append("NOTES FROM THE USER (they override the above):\n")
+                    .append(String.join("\n", userNotes))
+                    .append("\n\n");
+        }
         sb.append("WORKERS YOU CAN DISPATCH TO:\n");
         for (WorkflowNode worker : workers) {
             sb.append("- ").append(worker.getId());

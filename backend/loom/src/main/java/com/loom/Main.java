@@ -39,6 +39,7 @@ import com.loom.storage.DatabaseManager;
 import com.loom.storage.LegacyDatabaseImport;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
+import com.loom.storage.repository.SessionMessageRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
@@ -93,6 +94,7 @@ public class Main {
         SessionRepository sessionRepo = new SessionRepository(db);
         AgentExecutionRepository execRepo = new AgentExecutionRepository(db);
         WorkspaceKnowledgeRepository knowledgeRepo = new WorkspaceKnowledgeRepository(db);
+        SessionMessageRepository messageRepo = new SessionMessageRepository(db);
 
         // Coding agent: built here, connected in the background once the server is up;
         // progress is reported on /health.
@@ -144,7 +146,8 @@ public class Main {
                         workflowRepo,
                         execRepo,
                         sseManager,
-                        knowledgeRepo);
+                        knowledgeRepo,
+                        messageRepo);
 
         // Auth - one token per launch, handed to Flutter via stdout
         String token = TokenGenerator.generateToken();
@@ -163,6 +166,7 @@ public class Main {
                         knowledgeRepo,
                         graphResolver);
 
+        localServer.withMessageRepository(messageRepo);
         if (repoRoot != null) {
             localServer.withSessionGit(new RepoSessionGit(worktreeManager, repoRoot));
         }

@@ -31,6 +31,7 @@ import com.loom.engine.template.TemplateEngine;
 import com.loom.engine.template.TemplateLoader;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
+import com.loom.storage.repository.SessionMessageRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
@@ -74,6 +75,7 @@ public class LocalServer {
     private AgentConnection agentConnection;
     private AgentBackend agentBackend;
     private SessionGit sessionGit;
+    private SessionMessageRepository messageRepository;
     private Javalin app;
 
     public LocalServer(
@@ -126,6 +128,12 @@ public class LocalServer {
         return this;
     }
 
+    /** Sets where the supervisor log is read from. Optional; call before {@link #start}. */
+    public LocalServer withMessageRepository(SessionMessageRepository repository) {
+        this.messageRepository = repository;
+        return this;
+    }
+
     public void start(int port) {
         AgentBackend effectiveBackend =
                 agentBackend != null
@@ -154,7 +162,8 @@ public class LocalServer {
                         executionRepository,
                         permissionStore,
                         sseManager,
-                        cleanup);
+                        cleanup,
+                        messageRepository);
         WorkspaceRoutes workspaceRoutes =
                 new WorkspaceRoutes(
                         workspaceRepository,

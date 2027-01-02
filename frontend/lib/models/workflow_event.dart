@@ -16,6 +16,7 @@ enum WorkflowEventType {
   agentPermissionsSync,
   agentReportWritten,
   workflowStateChange,
+  supervisorMessage,
   unknown,
 }
 
@@ -53,6 +54,8 @@ WorkflowEventType _typeFromString(String? s) {
       return WorkflowEventType.agentReportWritten;
     case 'WORKFLOW_STATE_CHANGE':
       return WorkflowEventType.workflowStateChange;
+    case 'SUPERVISOR_MESSAGE':
+      return WorkflowEventType.supervisorMessage;
     default:
       return WorkflowEventType.unknown;
   }

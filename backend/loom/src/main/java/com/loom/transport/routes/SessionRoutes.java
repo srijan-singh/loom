@@ -29,12 +29,15 @@ import java.util.concurrent.TimeUnit;
 
 import com.loom.domain.AgentExecution;
 import com.loom.domain.Session;
+import com.loom.domain.SessionMessage;
 import com.loom.domain.SessionStatus;
 import com.loom.engine.SessionCleanup;
 import com.loom.engine.WorkflowEngine;
 import com.loom.engine.agent.PermissionDecision;
 import com.loom.engine.agent.PermissionStore;
+import com.loom.engine.graph.SupervisorResponse;
 import com.loom.storage.repository.AgentExecutionRepository;
+import com.loom.storage.repository.SessionMessageRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.transport.SSEManager;
 
@@ -56,6 +59,12 @@ import com.loom.transport.SSEManager;
  *   <li>{@code POST /sessions/{id}/run} — start async execution of a CREATED session; 202 on
  *       acceptance, 409 if already run, already running or overloaded
  *   <li>{@code POST /sessions/{id}/cancel} — stop a running session; 202, or 409 if not running
+ *   <li>{@code GET /sessions/{id}/messages} — the supervisor log, oldest first
+ *   <li>{@code POST /sessions/{id}/messages} — {@code {"text"}}: a note to the running supervisor;
+ *       201, or 409 if none is running
+ *   <li>{@code POST /sessions/{id}/decision/approve} and {@code /decision/override} ({@code
+ *       {"reviewId"}}, plus {@code done}, {@code dispatchTo} and {@code message} to override) —
+ *       answer the decision the supervisor holds; 200, or 409 if none, or another, is held
  * </ul>
  */
 @Slf4j
@@ -67,6 +76,7 @@ public class SessionRoutes {
     private final PermissionStore permissionStore;
     private final SSEManager sseManager;
     private final SessionCleanup cleanup;
+    private final SessionMessageRepository messageRepository;
 
     /**
      * Constructs a SessionRoutes with the required collaborators.
@@ -77,6 +87,7 @@ public class SessionRoutes {
      * @param permissionStore store for pending agent permission request futures
      * @param sseManager knows which session announced each pending permission request
      * @param cleanup deletes a session together with its merged git branch
+     * @param messageRepository the supervisor log; {@code null} if nothing is stored
      */
     public SessionRoutes(
             SessionRepository sessionRepository,
@@ -84,7 +95,9 @@ public class SessionRoutes {
             AgentExecutionRepository executionRepository,
             PermissionStore permissionStore,
             SSEManager sseManager,
-            SessionCleanup cleanup) {
+            SessionCleanup cleanup,
+            SessionMessageRepository messageRepository) {
+        this.messageRepository = messageRepository;
         this.sessionRepository = sessionRepository;
         this.workflowEngine = workflowEngine;
         this.executionRepository = executionRepository;
@@ -261,6 +274,8 @@ public class SessionRoutes {
                     ctx.status(202).json(Map.of("status", "stopping", "sessionId", sessionId));
                 });
 
+        registerSupervisorLog(router);
+
         router.post(
                 "/sessions/{id}/run",
                 ctx -> {
@@ -308,6 +323,74 @@ public class SessionRoutes {
                     }
                     ctx.status(202).json(Map.of("status", "started", "sessionId", sessionId));
                 });
+    }
+
+    /** The supervisor log, the user's notes to it, and the user's answer to a held decision. */
+    private void registerSupervisorLog(JavalinDefaultRoutingApi router) {
+        router.get(
+                "/sessions/{id}/messages",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (sessionRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                    } else {
+                        ctx.json(
+                                messageRepository == null
+                                        ? List.of()
+                                        : messageRepository.findBySessionId(id));
+                    }
+                });
+
+        router.post(
+                "/sessions/{id}/messages",
+                ctx -> {
+                    String id = ctx.pathParam("id");
+                    if (sessionRepository.findById(id).isEmpty()) {
+                        ctx.status(404).json(RouteHelper.notFound());
+                        return;
+                    }
+                    SessionNoteRequest body = ctx.bodyAsClass(SessionNoteRequest.class);
+                    if (body.text == null || body.text.isBlank()) {
+                        ctx.status(400).json(RouteHelper.error("text is required"));
+                        return;
+                    }
+                    Optional<SessionMessage> sent =
+                            workflowEngine.supervisorDesk().note(id, body.text.trim());
+                    if (sent.isEmpty()) {
+                        ctx.status(409).json(Map.of("status", "no supervisor running"));
+                        return;
+                    }
+                    ctx.status(201).json(sent.get());
+                });
+
+        router.post("/sessions/{id}/decision/approve", ctx -> answerDecision(ctx, false));
+
+        router.post("/sessions/{id}/decision/override", ctx -> answerDecision(ctx, true));
+    }
+
+    /**
+     * Approves, or replaces ({@code override}), the decision the supervisor holds. The body names
+     * the {@code reviewId} the user saw; another (or no) held decision is 409.
+     */
+    private void answerDecision(Context ctx, boolean override) {
+        String id = ctx.pathParam("id");
+        if (sessionRepository.findById(id).isEmpty()) {
+            ctx.status(404).json(RouteHelper.notFound());
+            return;
+        }
+        DecisionRequest body = ctx.bodyAsClass(DecisionRequest.class);
+        SupervisorResponse replacement = null;
+        if (override) {
+            replacement = new SupervisorResponse();
+            replacement.setDone(body.done);
+            replacement.setDispatchTo(body.dispatchTo);
+            replacement.setMessage(body.message);
+        }
+        if (workflowEngine.supervisorDesk().decide(id, body.reviewId, replacement)) {
+            ctx.json(Map.of("status", override ? "overridden" : "approved"));
+        } else {
+            ctx.status(409).json(Map.of("status", "no decision held"));
+        }
     }
 
     /**
@@ -431,6 +514,24 @@ public class SessionRoutes {
     @SuppressWarnings("checkstyle:VisibilityModifier")
     public static final class SessionRenameRequest {
         public String name;
+    }
+
+    /** Request body for POST /sessions/{id}/messages. */
+    @SuppressWarnings("checkstyle:VisibilityModifier")
+    public static final class SessionNoteRequest {
+        public String text;
+    }
+
+    /**
+     * Request body for POST /sessions/{id}/decision/approve and /override; the decision fields
+     * apply to an override only.
+     */
+    @SuppressWarnings("checkstyle:VisibilityModifier")
+    public static final class DecisionRequest {
+        public String reviewId;
+        public boolean done;
+        public List<String> dispatchTo;
+        public String message;
     }
 
     /** Request body for POST /sessions/{id}/run. Fields are public for Jackson deserialisation. */

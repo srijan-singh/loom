@@ -116,8 +116,11 @@ com.loom
  │    └── routes
  │         ├── AgentRoutes.java
  │         ├── WorkflowRoutes.java
- │         ├── SessionRoutes.java
- │         └── WorkspaceRoutes.java
+ │         ├── SessionRoutes.java    → sessions, permissions, and the supervisor log, notes
+ │         │                           and decisions (D-020)
+ │         ├── WorkspaceRoutes.java
+ │         ├── TemplateRoutes.java   → /templates and /agent/capabilities
+ │         └── RouteHelper.java
  │
  ├── engine
  │    ├── WorkflowEngine.java     → Entry point: loads session/workflow, resolves plan,
@@ -125,13 +128,21 @@ com.loom
  │    │                              owns runAsync/run/isActive and the active-session guard
  │    ├── StateManager.java       → In-memory + persisted node status tracking;
  │    │                              used by WorkflowEngine and all executors
+ │    ├── SessionRuns.java        → The thread running each active session, so it can be cancelled
+ │    ├── StartupReconciler.java  → On boot, settles executions and sessions a dead engine left
+ │    │                              RUNNING
+ │    ├── SessionCleanup.java     → Plans and performs session deletion (D-017); SessionGit is its
+ │    │                              git port, RepoSessionGit the implementation over WorktreeManager
  │    │
  │    ├── executor/               → One class per workflow execution strategy
  │    │    ├── ChainExecutor.java      → Topological node loop, activatedNodes tracking,
- │    │    │                             nodeContextMap, terminal status for CHAIN workflows
- │    │    └── SupervisorExecutor.java → Iteration loop, worker batch dispatch,
- │    │                                  supervisor response parsing, terminal status
- │    │                                  for SUPERVISOR workflows
+ │    │    │                             nodeContextMap, terminal status for CHAIN workflows;
+ │    │    │                             briefFor() turns edge contracts into a NodeBrief (D-020)
+ │    │    ├── SupervisorExecutor.java → Iteration loop, worker batch dispatch,
+ │    │    │                             supervisor response parsing, terminal status
+ │    │    │                             for SUPERVISOR workflows; applies the SupervisorCharter
+ │    │    └── SupervisorDesk.java     → The supervisor log, the user's notes, and the hold on a
+ │    │                                  decision until the user approves or overrides it (D-020)
  │    │
  │    ├── graph/                  → Graph validation and execution plan production
  │    │    ├── GraphResolver.java           → Validates workflow graph, topological sort,
@@ -142,6 +153,9 @@ com.loom
  │    │    │                                  reportBackEdges, maxIterations
  │    │    ├── SupervisorResponse.java      → Jackson DTO parsed from supervisor LLM output:
  │    │    │                                  {done, dispatchTo, message}
+ │    │    ├── SupervisorCharter.java       → What a supervisor supervises, its guardrails, the
+ │    │    │                                  privileges it gives, worker check and decision
+ │    │    │                                  review; read from workflow metadata.supervisor
  │    │    └── InvalidWorkflowException.java → Typed exception thrown by GraphResolver
  │    │
  │    ├── node/                   → Single-node execution primitives
@@ -151,10 +165,17 @@ com.loom
  │    │                                  used by ChainExecutor and SupervisorExecutor
  │    │
  │    └── agent/                  → Agent-level: execution port, event translation, reporting
- │         ├── AgentBackend.java       → Port interface: createSession / sendPrompt / abort /
- │         │                             persistExecution; AgentNodeExecutor is the only caller
- │         ├── AgentSessionRequest.java→ Immutable value: agentId,
- │         │                             worktreePath
+ │         ├── AgentBackend.java       → Port interface: createSession / sendPrompt / endSession /
+ │         │                             abort / persistExecution; AgentNodeExecutor is the only
+ │         │                             caller. One session can take several prompts.
+ │         ├── AgentSessionRequest.java→ Immutable value: agentId, worktreePath, model,
+ │         │                             autoApprove
+ │         ├── ApprovalLevel.java      → ASK < READ < WRITE < COMMANDS: what a request may do
+ │         │                             before a person must answer it (D-019)
+ │         ├── NodeBrief.java          → Per-node extras for one run: a prompt note, a follow-up
+ │         │                             check turn, an auto-approve override (D-020)
+ │         ├── AgentCapabilities.java, AgentCapabilityProbe.java
+ │         │                           → Live capabilities of the connected agent (D-015)
  │         ├── AgentEventSubscriber.java → @FunctionalInterface; receives AgentBackendEvents
  │         ├── AgentBackendEvent.java  → Raw event emitted by any AgentBackend impl;
  │         │                             Type enum: TOKEN | TOOL_CALL | TOOL_RESULT |
@@ -199,9 +220,10 @@ com.loom
  │    ├── AgentDefinition.java
  │    ├── WorkflowDefinition.java
  │    ├── WorkflowNode.java
- │    ├── WorkflowEdge.java
+ │    ├── WorkflowEdge.java            → also contract + verifyContract (D-020)
  │    ├── Workspace.java
  │    ├── Session.java
+ │    ├── SessionMessage.java          → one entry of the supervisor log
  │    └── AgentExecution.java          → carries backendSessionId + worktreePath for crash
  │                                       recovery
  │
@@ -212,9 +234,12 @@ com.loom
  │         ├── AgentRepository.java
  │         ├── WorkflowRepository.java
  │         ├── SessionRepository.java
+ │         ├── SessionMessageRepository.java
+ │         ├── AgentExecutionRepository.java
+ │         ├── WorkspaceKnowledgeRepository.java
  │         └── WorkspaceRepository.java
  │
- └── events
+ └── event
       ├── WorkflowEvent.java      → Event model
       └── EventType.java          → Enum of all event types
 ```
@@ -231,15 +256,19 @@ The internal DTO for a workflow. The canvas serializes to this format; the engin
 |-------|------|-------|
 | `id` | string | |
 | `name` | string | |
-| `type` | enum | `CHAIN \| SUPERVISOR \| PARALLEL` |
+| `type` | enum | `CHAIN \| SUPERVISOR` |
 | `createdBy` | enum | `TEMPLATE \| USER` |
 | `nodes` | `Node[]` | See below |
 | `edges` | `Edge[]` | See below |
-| `metadata` | object | Arbitrary key-value store |
+| `metadata` | object | Replaced as a whole on update. Known keys: `autoApprove` (D-019), `supervisor` (D-020), `agentRoles` (templates) |
 
 **Node fields:** `id`, `label`, `nodeType` (`SUPERVISOR \| WORKER \| START \| END`), `agentDefinitionId` (nullable), `position` `{x, y}`
 
-**Edge fields:** `id`, `fromNodeId`, `toNodeId`, `condition` (`ON_SUCCESS \| ON_FAILURE \| ALWAYS`)
+**Edge fields:** `id`, `fromNodeId`, `toNodeId`, `condition` (`ON_SUCCESS \| ON_FAILURE \| ALWAYS`), `contract` (text, nullable), `verifyContract` (bool)
+
+**Chain contract (D-020):** `contract` is the format the edge's target expects its input in. The source agent is told to produce it and the target is told to expect it. If `verifyContract` is set, the source gets one more prompt in the same agent session, asking it to check its result against the format only (not whether it is correct) and to reply with the final result, before its session ends and the next one starts. An `ON_FAILURE` edge is never checked, as it is followed only when there is no result.
+
+**`metadata.supervisor` (D-020):** `scope` (what it supervises), `guardrails`, `privileges` (`ask \| read \| write \| commands`: the auto-approve level its workers get instead of the workflow's `autoApprove`), `verifyWorkers` (a worker checks its answer against the guardrails before giving it), `reviewDecisions` (each decision waits for the user). All optional. It is read when a session starts.
 
 ---
 
@@ -273,7 +302,7 @@ Deleting a workflow deletes its sessions the same way (D-017).
 
 ```text
           ┌─────────┐
-          │ WAITING │  ← dependencies not yet complete
+          │ PENDING │  ← dependencies not yet complete
           └────┬────┘
                │ dependencies resolved
           ┌────▼────┐
@@ -292,7 +321,6 @@ Deleting a workflow deletes its sessions the same way (D-017).
      └─────────▼─────────┘
           writes report
           to workspace
-          then TERMINATED
 ```
 
 ---
@@ -334,6 +362,18 @@ The sequence through the `AgentBackend` port (see D-009):
       └── Emits AGENT_REPORT_WRITTEN SSE
 ```
 
+### Extra turns, contracts and supervisor control (D-020)
+
+`AgentNodeExecutor.executeNode(..., NodeBrief)` can add to a run without a new concept in the port:
+
+- `promptNote` is put in the prompt before the input (the contract text for chain nodes, the charter for supervisor workers).
+- `verifyPrompt` is sent as a second `sendPrompt` in the **same** backend session once the first turn has ended. The reply to that turn becomes the node's result (the first answer if the reply is blank). `AgentBackend.endSession` is called after the last turn, not after each one.
+- `autoApprove` replaces the workflow's level for that node.
+
+`ChainExecutor.briefFor` builds the brief from the node's edges. `SupervisorExecutor` builds the worker brief from the `SupervisorCharter`, writes every decision and answer to the supervisor log (`SupervisorDesk`, table `session_messages`, event `SUPERVISOR_MESSAGE`), hands the supervisor the user's notes at the start of each round, and, if `reviewDecisions` is set, holds each decision until `POST /sessions/{id}/decision/approve` or `/override` answers it.
+
+Routes: `GET /sessions/{id}/messages`, `POST /sessions/{id}/messages` (`{text}`, 201; 409 if no supervisor runs), `POST /sessions/{id}/decision/approve` and `/override` (`{reviewId}`, the id of the `review` entry the user saw, plus `{done, dispatchTo, message}` to override; 409 if no decision, or a different one, is held).
+
 ---
 
 ## 8. SSE Event Stream
@@ -357,18 +397,20 @@ Flutter opens a single SSE connection and reacts to all events on it. Every sign
 | `AGENT_TOOL_RESULT` | EventTranslator | Tool returned its result |
 | `AGENT_PERMISSION_REQUEST` | EventTranslator | Backend requests user permission before proceeding |
 | `AGENT_PERMISSION_RESOLVED` | EventTranslator | Permission decision (allow/deny) confirmed |
+| `AGENT_PERMISSIONS_SYNC` | SSEManager | Sent on every (re)connection: the client re-reads pending permission requests |
 | `AGENT_REPORT_WRITTEN` | ReportWriter | Death report saved to workspace knowledge |
 | `WORKFLOW_STATE_CHANGE` | WorkflowEngine | General workflow state update |
+| `SUPERVISOR_MESSAGE` | SupervisorDesk | An entry was added to the supervisor log (D-020) |
 
 ### Event Payload Shape
 
 ```text
 eventType
 sessionId
-nodeId              (nullable)
-agentExecutionId    (nullable)
-timestamp
-data                (event-specific payload)
+timestampMs
+data                (event-specific payload; holds nodeId when the event is about a node)
+
+Null fields are left out of events.
 ```
 
 ---
@@ -431,11 +473,12 @@ agent_definitions
 workflow_definitions
   id          TEXT PRIMARY KEY
   name        TEXT
-  type        TEXT    -- CHAIN | SUPERVISOR | PARALLEL
+  type        TEXT    -- CHAIN | SUPERVISOR
   created_by  TEXT    -- TEMPLATE | USER
   graph       TEXT    -- full workflow JSON
   created_at  INTEGER
   updated_at  INTEGER
+  metadata    TEXT    -- JSON object: autoApprove, supervisor, agentRoles
 
 workspaces
   id          TEXT PRIMARY KEY
@@ -444,9 +487,9 @@ workspaces
   created_at  INTEGER
 
 workspace_workflows
-  workspace_id            TEXT    -- FK → workspaces(id) ON DELETE CASCADE
-  workflow_definition_id  TEXT    -- FK → workflow_definitions(id) ON DELETE CASCADE
-  PRIMARY KEY (workspace_id, workflow_definition_id)
+  workspace_id            TEXT    -- FK → workspaces(id)
+  workflow_definition_id  TEXT    -- FK → workflow_definitions(id)
+  UNIQUE (workspace_id, workflow_definition_id)
 
 sessions
   id                      TEXT PRIMARY KEY
@@ -482,6 +525,15 @@ workspace_knowledge
   content               TEXT    -- report content
   tags                  TEXT
   created_at            INTEGER
+
+session_messages                  -- the supervisor log (D-020)
+  id          TEXT PRIMARY KEY
+  session_id  TEXT    -- FK → sessions(id) ON DELETE CASCADE
+  created_at  INTEGER
+  sender      TEXT    -- a node id, or "user"
+  recipient   TEXT    -- "user"; "supervisor" for a user note, an approval and an override; the supervisor's node id for a worker's answer; for a dispatch decision, the worker list as text, e.g. "[worker-a]"
+  kind        TEXT    -- decision | answer | note | review | approved | override
+  text        TEXT
 ```
 
 ---
@@ -500,10 +552,15 @@ App
  ├── Library
  │    └── Agent Definitions
  │
+ ├── Sessions  (all sessions, grouped by workflow)
+ │
+ ├── Templates  (pick a template when creating a workflow)
+ │
  ├── Workspaces
  │    ├── Workspace List
  │    └── Workspace Detail
- │         ├── Canvas  (workflow builder + live execution)
+ │         ├── Canvas  (workflow builder + live execution; input format and check on an agent,
+ │    │                  Supervisor rules dialog, supervisor log with notes, approve and override)
  │         ├── Sessions (history)
  │         └── Knowledge (reports browser)
  │

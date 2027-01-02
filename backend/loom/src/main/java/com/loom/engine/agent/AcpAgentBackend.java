@@ -341,12 +341,16 @@ public class AcpAgentBackend implements AgentBackend, AutoCloseable {
             subscriber.onEvent(AgentBackendEvent.sessionEndError(String.valueOf(e.getMessage())));
         } finally {
             subscribers.remove(sessionId);
-            autoApprovals.remove(sessionId);
-            sessionRoots.remove(sessionId);
             toolNames.remove(sessionId);
             revokePermissionRequests(sessionId);
             abortedSessions.remove(sessionId);
         }
+    }
+
+    @Override
+    public void endSession(String sessionId) {
+        autoApprovals.remove(sessionId);
+        sessionRoots.remove(sessionId);
     }
 
     @Override

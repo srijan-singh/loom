@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loom_ui/models/agent_definition.dart';
+import 'package:loom_ui/models/supervisor_message.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
 import 'package:loom_ui/models/workflow_event.dart';
 import 'package:loom_ui/providers/canvas_providers.dart';
@@ -12,12 +13,14 @@ import 'package:loom_ui/providers/workspace_providers.dart';
 import 'package:loom_ui/services/api_client.dart';
 import 'package:loom_ui/services/engine_process_service.dart';
 import 'package:loom_ui/services/sse_service.dart';
+import 'package:loom_ui/utils/workflow_editor.dart';
 import 'package:loom_ui/ui/components/loom_button.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/canvas_toolbar.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/execution_status_bar.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/live_output_panel.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/node_widget.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas/permission_request_banner.dart';
+import 'package:loom_ui/ui/screens/workspaces/canvas/supervisor_log.dart';
 import 'package:loom_ui/ui/screens/workspaces/canvas_tab.dart';
 import 'package:loom_ui/ui/theme/loom_theme.dart';
 
@@ -792,6 +795,90 @@ void main() {
   });
 
 
+
+  testWidgets('Supervisor charter is saved in the workflow metadata',
+      (tester) async {
+    final supervisor = newSupervisorGraph('ag-1');
+    await tester.pumpWidget(_buildCanvas(
+      sse: sse,
+      api: api,
+      workflows: [
+        WorkflowDefinition(
+          id: 'wf-1',
+          name: 'Supervised',
+          type: 'SUPERVISOR',
+          nodes: supervisor.nodes,
+          edges: supervisor.edges,
+        ),
+      ],
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Supervisor rules'));
+    await tester.tap(find.widgetWithText(LoomButton, 'Supervisor rules'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextField, 'What it supervises'), 'The API');
+    await tester.tap(find.text('I review each decision'));
+    await tester.tap(find.widgetWithText(LoomButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    final sent = api.putCalls['/workflows/wf-1'] as Map<String, dynamic>;
+    final charter = (sent['metadata'] as Map)['supervisor'] as Map;
+    expect(charter['scope'], 'The API');
+    expect(charter['reviewDecisions'], true);
+    expect(charter['verifyWorkers'], false);
+  });
+
+  testWidgets('A held decision can be approved and a note sent',
+      (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        apiClientProvider.overrideWithValue(api),
+        supervisorMessagesProvider('sess-1').overrideWith((_) async => [
+              const SupervisorMessage(
+                id: 'm1',
+                sender: 'supervisor',
+                recipient: 'user',
+                kind: 'review',
+                text: 'Dispatch to [agent-1]',
+                createdAt: 1,
+              ),
+              // A note sent while the decision is held does not answer it.
+              const SupervisorMessage(
+                id: 'm2',
+                sender: 'user',
+                recipient: 'supervisor',
+                kind: 'note',
+                text: 'wait',
+                createdAt: 2,
+              ),
+            ]),
+      ],
+      child: MaterialApp(
+        theme: ThemeData(extensions: const [LoomColors.light]),
+        home: const Scaffold(
+          body: SupervisorLogPanel(
+            running: true,
+            sessionId: 'sess-1',
+            workers: {'agent-1': 'Coder'},
+            names: {'supervisor': 'Lead', 'agent-1': 'Coder'},
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Lead → You (review)'), findsOneWidget);
+    await tester.tap(find.widgetWithText(LoomButton, 'Approve'));
+    await tester.enterText(find.byType(TextField), 'use tests');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(api.postCalls['/sessions/sess-1/decision/approve'],
+        {'reviewId': 'm1'});
+    expect(api.postCalls['/sessions/sess-1/messages'], {'text': 'use tests'});
+  });
 
   testWidgets('Delete workflow asks first, then removes it', (tester) async {
     await tester.pumpWidget(_buildCanvas(sse: sse, api: api));

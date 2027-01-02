@@ -19,6 +19,7 @@ package com.loom.engine.executor;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -29,12 +30,15 @@ import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loom.domain.AgentExecutionStatus;
+import com.loom.domain.EdgeCondition;
 import com.loom.domain.NodeType;
 import com.loom.domain.Session;
 import com.loom.domain.SessionStatus;
+import com.loom.domain.WorkflowEdge;
 import com.loom.domain.WorkflowNode;
 import com.loom.engine.SessionRuns;
 import com.loom.engine.StateManager;
+import com.loom.engine.agent.NodeBrief;
 import com.loom.engine.graph.ExecutionPlan;
 import com.loom.engine.node.NodeResult;
 import com.loom.engine.node.NodeRunner;
@@ -148,7 +152,9 @@ public class ChainExecutor {
             String ctx = joinInputs(nodeInputs.get(nodeId), inputContext);
 
             // Delegate single-node execution to NodeRunner
-            NodeResult result = nodeRunner.run(sessionId, node, ctx, timeoutSeconds);
+            NodeResult result =
+                    nodeRunner.run(
+                            sessionId, node, ctx, timeoutSeconds, false, briefFor(plan, node));
 
             // A timed-out node that has not stopped may still be writing to the session's
             // checkout: no successor may start on, or read, a state it is still changing.
@@ -235,6 +241,60 @@ public class ChainExecutor {
         }
         branch.ifPresent(b -> terminalData.put("branch", b));
         broadcast(sessionId, terminalEvent, terminalData);
+    }
+
+    /**
+     * Tells the node what the edges around it agree on: the format it gets its input in, and the
+     * format its successors expect from it. If such an edge is set to verify, the node checks its
+     * result against that format before its session ends.
+     */
+    static NodeBrief briefFor(ExecutionPlan plan, WorkflowNode node) {
+        List<String> notes = new ArrayList<>();
+        List<String> checks = new ArrayList<>();
+        for (WorkflowNode from : plan.getOrderedNodes()) {
+            for (WorkflowEdge e : plan.getOutgoingEdges(from.getId())) {
+                if (node.getId().equals(e.getToNodeId()) && hasContract(e)) {
+                    notes.add(
+                            "Your input comes from \"%s\" in this format:\n%s"
+                                    .formatted(nameOf(from), e.getContract().strip()));
+                }
+            }
+        }
+        for (WorkflowEdge e : plan.getOutgoingEdges(node.getId())) {
+            if (!hasContract(e)) {
+                continue;
+            }
+            String to = nameOf(plan.getNode(e.getToNodeId()));
+            String format = e.getContract().strip();
+            notes.add(
+                    "Your result goes to \"%s\", which expects it in this format:\n%s"
+                            .formatted(to, format));
+            // An ON_FAILURE edge is followed only when this node failed, so there is no result to
+            // check.
+            if (e.isVerifyContract() && e.getCondition() != EdgeCondition.ON_FAILURE) {
+                checks.add("\"%s\" expects:\n%s".formatted(to, format));
+            }
+        }
+        String note = notes.isEmpty() ? null : "## Hand-over\n" + String.join("\n\n", notes);
+        String verify =
+                checks.isEmpty()
+                        ? null
+                        : ("Before your result is handed over, check that it is in the format"
+                                + " the next agent expects. Check the format only: whether"
+                                + " the content is right or wrong does not matter, and you"
+                                + " must not change it. If the format is not followed, put"
+                                + " the same content into it. Reply with the final result"
+                                + " and nothing else.\n\n"
+                                + String.join("\n\n", checks));
+        return new NodeBrief(note, verify, null);
+    }
+
+    private static boolean hasContract(WorkflowEdge e) {
+        return e.getContract() != null && !e.getContract().isBlank();
+    }
+
+    private static String nameOf(WorkflowNode n) {
+        return n.getLabel() != null && !n.getLabel().isBlank() ? n.getLabel() : n.getId();
     }
 
     private static void addInput(

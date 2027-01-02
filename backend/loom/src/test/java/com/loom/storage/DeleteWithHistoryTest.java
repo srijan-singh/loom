@@ -27,10 +27,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import com.loom.domain.Session;
+import com.loom.domain.SessionMessage;
 import com.loom.storage.repository.AgentExecutionRepository;
 import com.loom.storage.repository.AgentRepository;
+import com.loom.storage.repository.SessionMessageRepository;
 import com.loom.storage.repository.SessionRepository;
 import com.loom.storage.repository.WorkflowRepository;
 import com.loom.storage.repository.WorkspaceKnowledgeRepository;
@@ -47,6 +50,7 @@ class DeleteWithHistoryTest {
     private AgentRepository agents;
     private WorkflowRepository workflows;
     private WorkspaceKnowledgeRepository knowledge;
+    private SessionMessageRepository messages;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -58,6 +62,7 @@ class DeleteWithHistoryTest {
         agents = new AgentRepository(db);
         workflows = new WorkflowRepository(db);
         knowledge = new WorkspaceKnowledgeRepository(db);
+        messages = new SessionMessageRepository(db);
     }
 
     @AfterEach
@@ -72,6 +77,27 @@ class DeleteWithHistoryTest {
         assertTrue(sessions.findById(SESSION_ID).isEmpty());
         assertTrue(executions.findById(EXEC_ID).isEmpty());
         assertNull(knowledge.findById(KNOWLEDGE_ID).orElseThrow().getSourceExecutionId());
+    }
+
+    @Test
+    void supervisorLogIsKeptInOrderAndGoesWithItsSession() {
+        for (String text : new String[] {"first", "second"}) {
+            SessionMessage m = new SessionMessage();
+            m.setSessionId(SESSION_ID);
+            m.setSender("user");
+            m.setRecipient("supervisor");
+            m.setKind("note");
+            m.setText(text);
+            messages.save(m);
+        }
+
+        assertEquals(
+                List.of("first", "second"),
+                messages.findBySessionId(SESSION_ID).stream()
+                        .map(SessionMessage::getText)
+                        .toList());
+        sessions.delete(SESSION_ID);
+        assertTrue(messages.findBySessionId(SESSION_ID).isEmpty());
     }
 
     @Test

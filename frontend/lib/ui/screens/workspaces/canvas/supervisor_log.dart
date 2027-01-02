@@ -1,0 +1,245 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:loom_ui/models/supervisor_message.dart';
+import 'package:loom_ui/providers/canvas_providers.dart';
+import 'package:loom_ui/services/api_client.dart';
+import 'package:loom_ui/ui/components/loom_button.dart';
+import 'package:loom_ui/ui/theme/loom_theme.dart';
+
+/// What the user may answer a held decision with: who to hand work to, what
+/// to tell them, or that the goal is met.
+typedef DecisionOverride = ({
+  bool done,
+  List<String> dispatchTo,
+  String message,
+});
+
+/// The supervisor's conversation with its workers and the user. The user can
+/// add a note, and approve or override a decision the supervisor holds.
+class SupervisorLogPanel extends ConsumerStatefulWidget {
+  final String sessionId;
+
+  /// Workers by node id, for names and for choosing whom to dispatch to.
+  final Map<String, String> workers;
+
+  /// Node id to name, for the supervisor and the workers.
+  final Map<String, String> names;
+
+  const SupervisorLogPanel({
+    required this.sessionId,
+    required this.workers,
+    required this.names,
+    super.key,
+  });
+
+  @override
+  ConsumerState<SupervisorLogPanel> createState() => _SupervisorLogPanelState();
+}
+
+class _SupervisorLogPanelState extends ConsumerState<SupervisorLogPanel> {
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  String _who(String id) => id == 'user' ? 'You' : widget.names[id] ?? id;
+
+  Future<void> _send(String path, Object? data) async {
+    try {
+      await ref.read(apiClientProvider).post(path, data: data);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text('Could not send it: $e')));
+      }
+    }
+  }
+
+  Future<void> _sendNote() async {
+    final text = _note.text.trim();
+    if (text.isEmpty) return;
+    _note.clear();
+    await _send('/sessions/${widget.sessionId}/messages', {'text': text});
+  }
+
+  Future<void> _override() async {
+    final choice = await showDialog<DecisionOverride>(
+      context: context,
+      builder: (_) => _OverrideDialog(workers: widget.workers),
+    );
+    if (choice == null) return;
+    await _send('/sessions/${widget.sessionId}/decision/override', {
+      'done': choice.done,
+      'dispatchTo': choice.dispatchTo,
+      'message': choice.message,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LoomColors.of(context);
+    final messages =
+        ref.watch(supervisorMessagesProvider(widget.sessionId)).value ??
+        const <SupervisorMessage>[];
+    final held = messages.isNotEmpty && messages.last.kind == 'review';
+
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 240),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.lineStrong)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Supervisor log',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: colors.ink,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              reverse: true,
+              children: [
+                for (final m in messages.reversed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      '${_who(m.sender)} → ${_who(m.recipient)} '
+                      '(${m.kind}): ${m.text}',
+                      style: TextStyle(fontSize: 12, color: colors.ink),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (held)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  Text(
+                    'The supervisor waits for your decision.',
+                    style: TextStyle(fontSize: 12, color: colors.ink),
+                  ),
+                  const Spacer(),
+                  LoomButton(
+                    label: 'Override',
+                    compact: true,
+                    variant: LoomButtonVariant.secondary,
+                    onPressed: _override,
+                  ),
+                  const SizedBox(width: 8),
+                  LoomButton(
+                    label: 'Approve',
+                    compact: true,
+                    onPressed: () => _send(
+                      '/sessions/${widget.sessionId}/decision/approve',
+                      null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          TextField(
+            controller: _note,
+            style: const TextStyle(fontSize: 12),
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Tell the supervisor something',
+            ),
+            onSubmitted: (_) => _sendNote(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OverrideDialog extends StatefulWidget {
+  final Map<String, String> workers;
+
+  const _OverrideDialog({required this.workers});
+
+  @override
+  State<_OverrideDialog> createState() => _OverrideDialogState();
+}
+
+class _OverrideDialogState extends State<_OverrideDialog> {
+  final _message = TextEditingController();
+  final _chosen = <String>{};
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _message.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Override the decision'),
+    content: SizedBox(
+      width: 360,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('The goal is met: finish'),
+            value: _done,
+            onChanged: (v) => setState(() => _done = v ?? false),
+          ),
+          if (!_done)
+            for (final w in widget.workers.entries)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text('Dispatch to ${w.value}'),
+                value: _chosen.contains(w.key),
+                onChanged: (v) => setState(
+                  () => v == true ? _chosen.add(w.key) : _chosen.remove(w.key),
+                ),
+              ),
+          TextField(
+            controller: _message,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(labelText: 'Message'),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      LoomButton(
+        label: 'Cancel',
+        variant: LoomButtonVariant.secondary,
+        compact: true,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+      LoomButton(
+        label: 'Override',
+        compact: true,
+        onPressed: _done || _chosen.isNotEmpty
+            ? () => Navigator.of(context).pop((
+                done: _done,
+                dispatchTo: _done ? <String>[] : _chosen.toList(),
+                message: _message.text.trim(),
+              ))
+            : null,
+      ),
+    ],
+  );
+}

@@ -180,6 +180,42 @@ class AgentNodeExecutorTest {
     }
 
     @Test
+    void formatCheckIsASecondTurnInTheSameSessionAndItsReplyIsTheResult() {
+        List<String> prompts = new ArrayList<>();
+        List<String> sessions = new ArrayList<>();
+        MockAgentBackend twoTurns =
+                new MockAgentBackend() {
+                    @Override
+                    public void sendPrompt(
+                            String sessionId, String prompt, AgentEventSubscriber subscriber) {
+                        prompts.add(prompt);
+                        sessions.add(sessionId);
+                        setEventSequence(
+                                List.of(
+                                        AgentBackendEvent.token(
+                                                prompts.size() == 1 ? "draft" : "{\"a\":1}"),
+                                        AgentBackendEvent.sessionEndSuccess()));
+                        super.sendPrompt(sessionId, prompt, subscriber);
+                    }
+                };
+
+        String output =
+                executor(twoTurns)
+                        .executeNode(
+                                "s1",
+                                node,
+                                "topic",
+                                false,
+                                new NodeBrief("## Hand-over\nJSON", "Check the format.", null));
+
+        assertThat(output).isEqualTo("{\"a\":1}");
+        assertThat(prompts).hasSize(2);
+        assertThat(prompts.get(0)).contains("## Hand-over\nJSON");
+        assertThat(prompts.get(1)).isEqualTo("Check the format.");
+        assertThat(sessions).containsOnly(sessions.get(0));
+    }
+
+    @Test
     void outputKeepsToolActivityWhileTheReportIsOnlyTheAgentsText() {
         backend.setEventSequence(
                 List.of(

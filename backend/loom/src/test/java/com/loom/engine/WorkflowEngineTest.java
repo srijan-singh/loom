@@ -50,6 +50,7 @@ import com.loom.domain.WorkflowEdge;
 import com.loom.domain.WorkflowNode;
 import com.loom.domain.WorkflowType;
 import com.loom.engine.agent.AgentNodeExecutor;
+import com.loom.engine.agent.NodeBrief;
 import com.loom.engine.graph.GraphResolver;
 import com.loom.event.EventType;
 import com.loom.event.WorkflowEvent;
@@ -213,7 +214,11 @@ class WorkflowEngineTest {
         when(workflowRepository.findById("wf1")).thenReturn(Optional.of(wf));
         // agentNodeExecutor.executeNode returns empty string by default (does nothing for the mock)
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn("");
 
         engine.run("s1", "input");
@@ -255,7 +260,12 @@ class WorkflowEngineTest {
 
         // agentNodeExecutor.executeNode should never be called (no worker nodes)
         verify(agentNodeExecutor, never())
-                .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class));
         // isActive returns false after completion
         assertThat(engine.isActive("s2")).isFalse();
     }
@@ -345,7 +355,12 @@ class WorkflowEngineTest {
         when(workflowRepository.findById("wf4")).thenReturn(Optional.of(wf));
         doThrow(new RuntimeException("w1 exploded"))
                 .when(agentNodeExecutor)
-                .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class));
 
         engine.run("s5", "input");
 
@@ -382,7 +397,12 @@ class WorkflowEngineTest {
         doThrow(new RuntimeException("w1 failed"))
                 .doReturn("")
                 .when(agentNodeExecutor)
-                .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class));
 
         engine.run("s6", "input");
 
@@ -419,7 +439,12 @@ class WorkflowEngineTest {
                             return null;
                         })
                 .when(agentNodeExecutor)
-                .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class));
 
         when(agentNodeExecutor.abortNode(anyString(), anyString())).thenReturn(true);
 
@@ -474,7 +499,12 @@ class WorkflowEngineTest {
         when(workflowRepository.findById("wf-npe")).thenReturn(Optional.of(wf));
         doThrow(new NullPointerException())
                 .when(agentNodeExecutor)
-                .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class));
 
         engine.run("s-npe", "input");
 
@@ -521,7 +551,11 @@ class WorkflowEngineTest {
 
         // Supervisor returns done=true on first call
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn("{\"done\":true,\"dispatchTo\":[],\"message\":\"all done\"}");
 
         WorkflowEngine supEngine = supervisorEngine();
@@ -575,7 +609,11 @@ class WorkflowEngineTest {
                         syncExecutor);
 
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn("{\"done\":true,\"dispatchTo\":[],\"message\":\"done\"}");
 
         supEngine.run("sup-iter-s1", "goal");
@@ -603,7 +641,11 @@ class WorkflowEngineTest {
 
         // Supervisor always dispatches to w1 but never returns done
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn(
                         "{\"done\":false,\"dispatchTo\":[\"w1-max\"],\"message\":\"keep going\"}");
 
@@ -640,7 +682,11 @@ class WorkflowEngineTest {
 
         // Supervisor outputs garbage — no JSON
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn("I don't know what to do");
 
         WorkflowEngine supEngine = supervisorEngine();
@@ -679,7 +725,11 @@ class WorkflowEngineTest {
 
         // First call: dispatch to w1; second call: done=true
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn(
                         "{\"done\":false,\"dispatchTo\":[\"w1-sc\"],\"message\":\"dispatch\"}",
                         "{\"done\":true,\"dispatchTo\":[],\"message\":\"done\"}");
@@ -741,7 +791,12 @@ class WorkflowEngineTest {
                             throw new RuntimeException("worker exploded");
                         })
                 .when(agentNodeExecutor)
-                .executeNode(anyString(), any(WorkflowNode.class), anyString(), anyBoolean());
+                .executeNode(
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class));
 
         WorkflowEngine supEngine = supervisorEngine();
         supEngine.run("sup-fw-s1", "goal");
@@ -771,7 +826,11 @@ class WorkflowEngineTest {
                 .thenReturn(Optional.of(singleWorkerWorkflow("wf-perm")));
         when(agentNodeExecutor.isAwaitingPermission(anyString(), anyString())).thenReturn(true);
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenAnswer(
                         inv -> {
                             Thread.sleep(1500); // longer than the 1s node timeout
@@ -791,7 +850,11 @@ class WorkflowEngineTest {
         when(workflowRepository.findById("wf-queue"))
                 .thenReturn(Optional.of(singleWorkerWorkflow("wf-queue")));
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenReturn("done");
         ExecutorService busyPool = Executors.newSingleThreadExecutor();
         // Occupy the only thread for longer than the 1s node timeout, so the node starts late.
@@ -838,7 +901,11 @@ class WorkflowEngineTest {
         when(agentNodeExecutor.isAwaitingPermission(anyString(), anyString()))
                 .thenAnswer(inv -> checks.getAndIncrement() % 2 == 0);
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenAnswer(
                         inv -> {
                             Thread.sleep(2500); // far longer than the 1s node timeout
@@ -859,7 +926,11 @@ class WorkflowEngineTest {
                 .thenReturn(Optional.of(singleWorkerWorkflow("wf-cancel")));
         java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenAnswer(
                         inv -> {
                             started.countDown();
@@ -904,7 +975,11 @@ class WorkflowEngineTest {
         when(sessionRepository.findById("s-join")).thenReturn(Optional.of(s));
         when(workflowRepository.findById("wf-join")).thenReturn(Optional.of(wf));
         when(agentNodeExecutor.executeNode(
-                        anyString(), any(WorkflowNode.class), anyString(), anyBoolean()))
+                        anyString(),
+                        any(WorkflowNode.class),
+                        anyString(),
+                        anyBoolean(),
+                        any(NodeBrief.class)))
                 .thenAnswer(inv -> "output of " + ((WorkflowNode) inv.getArgument(1)).getId());
 
         engine.run("s-join", "input");
@@ -915,7 +990,8 @@ class WorkflowEngineTest {
                         anyString(),
                         org.mockito.ArgumentMatchers.eq(j),
                         ctx.capture(),
-                        anyBoolean());
+                        anyBoolean(),
+                        any(NodeBrief.class));
         assertThat(ctx.getValue()).contains("output of a").contains("output of b");
         assertThat(s.getStatus()).isEqualTo(SessionStatus.COMPLETED);
     }

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loom_ui/models/session.dart';
+import 'package:loom_ui/models/supervisor_message.dart';
 import 'package:loom_ui/models/workflow_definition.dart';
 import 'package:loom_ui/models/workflow_event.dart';
 import 'package:loom_ui/providers/permission_providers.dart';
@@ -18,6 +19,19 @@ final workspaceWorkflowsProvider = FutureProvider.autoDispose
               as List<dynamic>;
       return raw
           .map((j) => WorkflowDefinition.fromJson(j as Map<String, dynamic>))
+          .toList();
+    });
+
+/// The supervisor log of a session; refreshed when the engine adds to it.
+final supervisorMessagesProvider = FutureProvider.autoDispose
+    .family<List<SupervisorMessage>, String>((ref, sessionId) async {
+      final raw =
+          await ref
+                  .watch(apiClientProvider)
+                  .get('/sessions/$sessionId/messages')
+              as List<dynamic>;
+      return raw
+          .map((j) => SupervisorMessage.fromJson(j as Map<String, dynamic>))
           .toList();
     });
 
@@ -218,6 +232,10 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     if (activeId == null || event.sessionId != activeId) return;
 
     switch (event.type) {
+      case WorkflowEventType.supervisorMessage:
+        ref.invalidate(supervisorMessagesProvider(activeId));
+        break;
+
       case WorkflowEventType.sessionStarted:
         _unconfirmedSessionId = null;
         final initialStatuses = <String, AgentExecutionStatus>{};

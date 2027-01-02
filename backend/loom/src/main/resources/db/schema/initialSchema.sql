@@ -77,3 +77,15 @@ CREATE TABLE IF NOT EXISTS workspace_knowledge (
     created_at           INTEGER,
     source_session_label TEXT
 );
+
+-- Supervisor log: what the supervisor, its workers and the user said to each other
+CREATE TABLE IF NOT EXISTS session_messages (
+    id         TEXT    PRIMARY KEY,
+    session_id TEXT    NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    sender     TEXT,
+    recipient  TEXT,
+    kind       TEXT,
+    text       TEXT
+);
+

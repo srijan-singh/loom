@@ -458,3 +458,27 @@ Every agent permission request waited for the operator. Read-only steps interrup
 **Consequences**
 - The kind and the locations are reported by the agent; Loom cannot check that an `edit` is not really a command. `write` is bounded by the session worktree (enforced on the reported locations), `commands` is not. The log is what lets the operator check afterwards.
 - The policy is per workflow, not per agent or per node.
+
+---
+
+## D-020 — Chain edges carry a format contract; a supervisor has a charter, a log and a hold on its decisions
+
+**Status:** Accepted
+**Related:** D-009, D-010, D-011, D-019
+
+**Context**
+Agents in a chain pass text to each other with no agreed shape, and a supervisor ran with nothing but its role text. Users asked for a format both sides know about, a check before the result moves on, a way to set what a supervisor supervises before a run, a check by workers before they answer, and a log the user can read, join and override.
+
+**Decision**
+1. **Contract (chain).** `WorkflowEdge.contract` is the format the edge's target expects its input in. `ChainExecutor.briefFor` tells the source ("Your result goes to X, which expects it in this format") and the target ("Your input comes from Y in this format") in a `## Hand-over` part of the prompt. The canvas sets it on the incoming edges of the edited agent; an agent that follows Start has none, as Start hands over the prompt.
+2. **Format check (chain).** `WorkflowEdge.verifyContract` makes the source take one more turn, in the **same** agent session, before its session ends and the next agent starts: check the result against the format only, whether or not the content is right, and reply with the final result. The reply is the result that is handed on (the first answer if the reply is blank). The check is an agent turn, not a validator in Loom, so it is an instruction to the coding agent and can be ignored (D-009). An `ON_FAILURE` edge is not checked: it is followed only when there is no result.
+3. **Charter (supervisor).** `metadata.supervisor` is `{scope, guardrails, privileges, verifyWorkers, reviewDecisions}`. Like `autoApprove` it is saved through `PUT /workflows/{id}` and read when a session starts. Scope and guardrails go into the supervisor's and the workers' prompts. `privileges` is an auto-approve level (D-019) that replaces the workflow's level for the workers. Guardrails are prompt text; what enforces them is the worker's check (below) and the user's ability to override, not Loom.
+4. **Worker check.** With `verifyWorkers`, a worker takes a second turn in its session, before it answers the supervisor, to check its answer against the guardrails and the task and to reply with the final answer.
+5. **Log, notes and override.** `SupervisorDesk` writes each decision, worker answer, user note and user answer to `session_messages` and announces it as `SUPERVISOR_MESSAGE`. `POST /sessions/{id}/messages` adds a user note, which the supervisor gets at the start of its next round. With `reviewDecisions` the supervisor's decision is held until `POST /sessions/{id}/decision/approve` or `/override` (which replaces `{done, dispatchTo, message}`). Cancelling the session releases the hold. Without the flag, decisions are logged but run at once, so there is nothing to override.
+6. **Port change.** A backend session can now take several prompts. `AgentBackend.endSession` (default no-op) is called once after the last turn, and `AcpAgentBackend` cleans its per-session state there instead of at the end of each `sendPrompt`. `AgentNodeExecutor.executeNode` takes a `NodeBrief` (prompt note, follow-up check, auto-approve override); the shorter overloads pass `NodeBrief.NONE`.
+
+**Consequences**
+- Schema: new table `session_messages` (no migration needed). `workflow_edges` are stored in the workflow graph JSON, so the two new edge fields need none either.
+- Every check costs one more agent turn per checked node, and a checked result is the check turn's reply, not the first answer.
+- A user note reaches the supervisor only at the start of a round, not in the middle of one.
+- Only one decision is held at a time per session. If the app is closed while it is held, the run waits until it is cancelled or the engine restarts.

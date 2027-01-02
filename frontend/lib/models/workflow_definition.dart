@@ -78,11 +78,21 @@ class WorkflowEdge {
   final String toNodeId;
   final EdgeCondition condition;
 
+  /// The format the target expects its input in; the source is told to
+  /// produce it.
+  final String? contract;
+
+  /// Whether the source checks its result against [contract] before its
+  /// session ends.
+  final bool verifyContract;
+
   const WorkflowEdge({
     required this.id,
     required this.fromNodeId,
     required this.toNodeId,
     this.condition = EdgeCondition.always,
+    this.contract,
+    this.verifyContract = false,
   });
 
   factory WorkflowEdge.fromJson(Map<String, dynamic> json) => WorkflowEdge(
@@ -90,6 +100,8 @@ class WorkflowEdge {
     fromNodeId: json['fromNodeId'] as String? ?? '',
     toNodeId: json['toNodeId'] as String? ?? '',
     condition: _edgeConditionFromString(json['condition'] as String?),
+    contract: json['contract'] as String?,
+    verifyContract: json['verifyContract'] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson() => {
@@ -97,6 +109,8 @@ class WorkflowEdge {
     'fromNodeId': fromNodeId,
     'toNodeId': toNodeId,
     'condition': _edgeConditionToString(condition),
+    'contract': contract,
+    'verifyContract': verifyContract,
   };
 }
 
@@ -129,11 +143,13 @@ class WorkflowDefinition {
         name: json['name'] as String? ?? '',
         type: json['type'] as String? ?? 'CHAIN',
         createdBy: json['createdBy'] as String?,
-        nodes: (json['nodes'] as List<dynamic>?)
+        nodes:
+            (json['nodes'] as List<dynamic>?)
                 ?.map((e) => WorkflowNode.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             const [],
-        edges: (json['edges'] as List<dynamic>?)
+        edges:
+            (json['edges'] as List<dynamic>?)
                 ?.map((e) => WorkflowEdge.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             const [],

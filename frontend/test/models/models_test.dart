@@ -195,6 +195,16 @@ void main() {
       expect(wf.nodes[1].agentDefinitionId, 'ag-1');
       expect(wf.edges.length, 1);
       expect(wf.edges[0].condition, EdgeCondition.always);
+      expect(wf.edges[0].contract, isNull);
+      expect(wf.edges[0].verifyContract, isFalse);
+
+      final contracted = WorkflowEdge.fromJson({
+        ...(json['edges'] as List).first as Map<String, dynamic>,
+        'contract': 'JSON',
+        'verifyContract': true,
+      });
+      expect(contracted.toJson()['contract'], 'JSON');
+      expect(contracted.toJson()['verifyContract'], true);
 
       final outJson = wf.toJson();
       expect(outJson['name'], 'Test Workflow');

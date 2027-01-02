@@ -50,6 +50,14 @@ public interface AgentBackend {
     void sendPrompt(String sessionId, String prompt, AgentEventSubscriber subscriber);
 
     /**
+     * The caller will send no more prompts to the session: release what it kept for further turns.
+     * {@link #sendPrompt} may be called several times before this.
+     *
+     * @param sessionId backend session id returned by {@link #createSession}
+     */
+    default void endSession(String sessionId) {}
+
+    /**
      * Abort a running session. Must be safe to call from any thread and must not throw.
      *
      * @param sessionId backend session id to abort

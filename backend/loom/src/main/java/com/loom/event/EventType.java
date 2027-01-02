@@ -33,5 +33,7 @@ public enum EventType {
     /** Sent to each newly attached client: every permission request still pending. */
     AGENT_PERMISSIONS_SYNC,
     AGENT_REPORT_WRITTEN,
+    /** One entry of a supervisor workflow's log: see {@code SessionMessage}. */
+    SUPERVISOR_MESSAGE,
     WORKFLOW_STATE_CHANGE
 }

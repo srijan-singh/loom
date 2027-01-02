@@ -246,27 +246,72 @@ EdgeCondition? runCondition(WorkflowDefinition wf, String nodeId) {
   return first;
 }
 
+bool _fromStart(WorkflowDefinition wf, WorkflowEdge e) =>
+    wf.nodes.any((n) => n.id == e.fromNodeId && n.nodeType == NodeType.start);
+
+/// Whether [nodeId] can be given an input format: an agent of a chain that
+/// follows another agent (Start hands over the prompt, not a result).
+bool canSetContract(WorkflowDefinition wf, String nodeId) =>
+    !_isSupervisor(wf) &&
+    wf.nodes.any((n) => n.id == nodeId && n.nodeType == NodeType.worker) &&
+    wf.edges.any((e) => e.toNodeId == nodeId && !_fromStart(wf, e));
+
+/// The format [nodeId] expects its input in, and whether the previous
+/// agents check their result against it. Taken from the first such edge.
+({String contract, bool verify}) inputContract(
+  WorkflowDefinition wf,
+  String nodeId,
+) {
+  final into = wf.edges.where(
+    (e) => e.toNodeId == nodeId && !_fromStart(wf, e),
+  );
+  final set = into.where((e) => (e.contract ?? '').trim().isNotEmpty);
+  if (set.isEmpty) return (contract: '', verify: false);
+  return (
+    contract: set.first.contract!,
+    verify: set.any((e) => e.verifyContract),
+  );
+}
+
 /// Renames a node, changes the agent it runs and, if [runWhen] is given,
-/// when it runs.
+/// when it runs. If [contract] is given (see [canSetContract]) it becomes
+/// the format of the node's input, blank clearing it, and [verifyContract]
+/// says whether the previous agents check their result against it.
 WorkflowGraph editAgent(
   WorkflowDefinition wf,
   String nodeId, {
   required String label,
   required String agentId,
   EdgeCondition? runWhen,
-}) => (
-  nodes: [
-    for (final n in wf.nodes)
-      if (n.id == nodeId) _at(n, label: label, agentId: agentId) else n,
-  ],
-  edges: [
-    for (final e in wf.edges)
-      if (runWhen != null && e.toNodeId == nodeId)
-        _edge(e.fromNodeId, e.toNodeId, runWhen)
-      else
-        e,
-  ],
-);
+  String? contract,
+  bool verifyContract = false,
+}) {
+  final format = (contract ?? '').trim();
+  return (
+    nodes: [
+      for (final n in wf.nodes)
+        if (n.id == nodeId) _at(n, label: label, agentId: agentId) else n,
+    ],
+    edges: [
+      for (final e in wf.edges)
+        if (e.toNodeId != nodeId)
+          e
+        else
+          WorkflowEdge(
+            id: e.id,
+            fromNodeId: e.fromNodeId,
+            toNodeId: e.toNodeId,
+            condition: runWhen ?? e.condition,
+            contract: contract == null || _fromStart(wf, e)
+                ? e.contract
+                : (format.isEmpty ? null : format),
+            verifyContract: contract == null || _fromStart(wf, e)
+                ? e.verifyContract
+                : format.isNotEmpty && verifyContract,
+          ),
+    ],
+  );
+}
 
 /// Why [graph] should not replace [wf]'s graph, or null if it is fine.
 /// The engine checks structure; this checks that the workflow can do its job.

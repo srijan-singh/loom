@@ -844,6 +844,15 @@ void main() {
                 text: 'Dispatch to [agent-1]',
                 createdAt: 1,
               ),
+              // A note sent while the decision is held does not answer it.
+              const SupervisorMessage(
+                id: 'm2',
+                sender: 'user',
+                recipient: 'supervisor',
+                kind: 'note',
+                text: 'wait',
+                createdAt: 2,
+              ),
             ]),
       ],
       child: MaterialApp(
@@ -865,8 +874,8 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
-    expect(
-        api.postCalls.containsKey('/sessions/sess-1/decision/approve'), isTrue);
+    expect(api.postCalls['/sessions/sess-1/decision/approve'],
+        {'reviewId': 'm1'});
     expect(api.postCalls['/sessions/sess-1/messages'], {'text': 'use tests'});
   });
 

@@ -47,35 +47,61 @@ class _SupervisorLogPanelState extends ConsumerState<SupervisorLogPanel> {
 
   String _who(String id) => id == 'user' ? 'You' : widget.names[id] ?? id;
 
-  Future<void> _send(String path, Object? data) async {
+  /// Whether the server took it.
+  Future<bool> _send(String path, Object? data) async {
     try {
       await ref.read(apiClientProvider).post(path, data: data);
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)
             ?.showSnackBar(SnackBar(content: Text('Could not send it: $e')));
       }
+      return false;
     }
   }
 
   Future<void> _sendNote() async {
     final text = _note.text.trim();
     if (text.isEmpty) return;
-    _note.clear();
-    await _send('/sessions/${widget.sessionId}/messages', {'text': text});
+    final sent = await _send('/sessions/${widget.sessionId}/messages', {
+      'text': text,
+    });
+    // A failed note stays to be sent again, and so does a newer one.
+    if (sent && mounted && _note.text.trim() == text) _note.clear();
   }
 
-  Future<void> _override() async {
+  /// The decision is bound to the review the user saw, not to whichever is
+  /// held when the request arrives.
+  Future<void> _approve(String reviewId) => _send(
+    '/sessions/${widget.sessionId}/decision/approve',
+    {'reviewId': reviewId},
+  );
+
+  Future<void> _override(String reviewId) async {
     final choice = await showDialog<DecisionOverride>(
       context: context,
       builder: (_) => _OverrideDialog(workers: widget.workers),
     );
     if (choice == null) return;
     await _send('/sessions/${widget.sessionId}/decision/override', {
+      'reviewId': reviewId,
       'done': choice.done,
       'dispatchTo': choice.dispatchTo,
       'message': choice.message,
     });
+  }
+
+  /// The last review nothing has answered since, whatever the user has said
+  /// in the meantime.
+  SupervisorMessage? _unanswered(List<SupervisorMessage> messages) {
+    for (final m in messages.reversed) {
+      if (m.kind == 'review') return m;
+      if (m.kind == 'approved' || m.kind == 'override' || m.kind == 'decision') {
+        return null;
+      }
+    }
+    return null;
   }
 
   @override
@@ -84,7 +110,7 @@ class _SupervisorLogPanelState extends ConsumerState<SupervisorLogPanel> {
     final messages =
         ref.watch(supervisorMessagesProvider(widget.sessionId)).value ??
         const <SupervisorMessage>[];
-    final held = messages.isNotEmpty && messages.last.kind == 'review';
+    final held = _unanswered(messages);
 
     return Container(
       constraints: const BoxConstraints(maxHeight: 240),
@@ -123,7 +149,7 @@ class _SupervisorLogPanelState extends ConsumerState<SupervisorLogPanel> {
               ],
             ),
           ),
-          if (held)
+          if (held != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Row(
@@ -137,16 +163,13 @@ class _SupervisorLogPanelState extends ConsumerState<SupervisorLogPanel> {
                     label: 'Override',
                     compact: true,
                     variant: LoomButtonVariant.secondary,
-                    onPressed: _override,
+                    onPressed: () => _override(held.id),
                   ),
                   const SizedBox(width: 8),
                   LoomButton(
                     label: 'Approve',
                     compact: true,
-                    onPressed: () => _send(
-                      '/sessions/${widget.sessionId}/decision/approve',
-                      null,
-                    ),
+                    onPressed: () => _approve(held.id),
                   ),
                 ],
               ),

@@ -533,6 +533,12 @@ public class AgentNodeExecutor {
                     String firstAnswer = output.toString();
                     output.setLength(0);
                     appendLine(transcript, "[format check]");
+                    // The live stream gets the boundary too, but it is not part of the result.
+                    broadcast(
+                            eventTranslator.translate(
+                                    AgentBackendEvent.token("\n[format check]\n"),
+                                    node.getId(),
+                                    session.getId()));
                     turn.accept(brief.verifyPrompt());
                     if (output.toString().isBlank()) {
                         output.append(firstAnswer);

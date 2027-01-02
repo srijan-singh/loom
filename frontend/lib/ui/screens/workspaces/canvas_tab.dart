@@ -481,6 +481,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
         body = {
           'name': '${copyOf.name} (copy)',
           'type': copyOf.type,
+          if (copyOf.metadata != null) 'metadata': copyOf.metadata,
           ..._graphBody((nodes: copyOf.nodes, edges: copyOf.edges)),
         };
       } else {

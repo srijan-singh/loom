@@ -53,8 +53,10 @@ public class SupervisorDesk {
     private final Set<String> open = ConcurrentHashMap.newKeySet();
 
     private final Map<String, Queue<String>> notes = new ConcurrentHashMap<>();
-    private final Map<String, CompletableFuture<Optional<SupervisorResponse>>> holds =
-            new ConcurrentHashMap<>();
+    private final Map<String, Hold> holds = new ConcurrentHashMap<>();
+
+    /** A decision held for the user; {@code reviewId} is the id of the review entry it logged. */
+    private record Hold(String reviewId, CompletableFuture<Optional<SupervisorResponse>> answer) {}
 
     /** {@code messages} may be {@code null}: entries are then only broadcast, not stored. */
     public SupervisorDesk(SessionMessageRepository messages, SSEManager sseManager) {
@@ -72,7 +74,10 @@ public class SupervisorDesk {
         holds.remove(sessionId);
     }
 
-    /** Adds an entry to the session's log, stores it and tells the clients. */
+    /**
+     * Adds an entry to the session's log, stores it and tells the clients. A log that cannot be
+     * written does not stop the run, except for a {@code review}: the user could never answer it.
+     */
     public SessionMessage post(
             String sessionId, String sender, String recipient, String kind, String text) {
         SessionMessage m = new SessionMessage();
@@ -81,6 +86,10 @@ public class SupervisorDesk {
         m.setRecipient(recipient);
         m.setKind(kind);
         m.setText(text);
+        return publish(m);
+    }
+
+    private SessionMessage publish(SessionMessage m) {
         try {
             if (messages != null) {
                 messages.save(m);
@@ -88,12 +97,14 @@ public class SupervisorDesk {
             sseManager.broadcast(
                     WorkflowEvent.builder()
                             .eventType(EventType.SUPERVISOR_MESSAGE)
-                            .sessionId(sessionId)
+                            .sessionId(m.getSessionId())
                             .data(mapper.valueToTree(m))
                             .build());
         } catch (RuntimeException e) {
-            // A log that cannot be written must not stop the run.
-            log.error("Failed to log {} for session={}", kind, sessionId, e);
+            if ("review".equals(m.getKind())) {
+                throw e;
+            }
+            log.error("Failed to log {} for session={}", m.getKind(), m.getSessionId(), e);
         }
         return m;
     }
@@ -126,11 +137,17 @@ public class SupervisorDesk {
     public Optional<SupervisorResponse> review(
             String sessionId, String supervisorId, SupervisorResponse proposed)
             throws InterruptedException {
-        CompletableFuture<Optional<SupervisorResponse>> hold = new CompletableFuture<>();
+        SessionMessage entry = new SessionMessage();
+        entry.setSessionId(sessionId);
+        entry.setSender(supervisorId);
+        entry.setRecipient("user");
+        entry.setKind("review");
+        entry.setText(describe(proposed));
+        Hold hold = new Hold(entry.getId(), new CompletableFuture<>());
         holds.put(sessionId, hold);
-        post(sessionId, supervisorId, "user", "review", describe(proposed));
         try {
-            return hold.get();
+            publish(entry);
+            return hold.answer().get();
         } catch (ExecutionException e) {
             throw new IllegalStateException(e.getCause());
         } finally {
@@ -141,11 +158,14 @@ public class SupervisorDesk {
     /**
      * The user answers the held decision: {@code null} approves it, anything else replaces it.
      *
-     * @return {@code false} if no decision is being held
+     * @param reviewId the id of the review entry the user saw
+     * @return {@code false} if no decision is held, or the one held is not {@code reviewId}
      */
-    public boolean decide(String sessionId, SupervisorResponse replacement) {
-        CompletableFuture<Optional<SupervisorResponse>> hold = holds.get(sessionId);
-        if (hold == null || !hold.complete(Optional.ofNullable(replacement))) {
+    public boolean decide(String sessionId, String reviewId, SupervisorResponse replacement) {
+        Hold hold = holds.get(sessionId);
+        if (hold == null
+                || !hold.reviewId().equals(reviewId)
+                || !hold.answer().complete(Optional.ofNullable(replacement))) {
             return false;
         }
         post(

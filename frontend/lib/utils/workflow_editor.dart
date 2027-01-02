@@ -7,13 +7,21 @@ typedef WorkflowGraph = ({List<WorkflowNode> nodes, List<WorkflowEdge> edges});
 
 bool _isSupervisor(WorkflowDefinition wf) => wf.type == 'SUPERVISOR';
 
-WorkflowEdge _edge(String from, String to, EdgeCondition condition) =>
-    WorkflowEdge(
-      id: '$from->$to',
-      fromNodeId: from,
-      toNodeId: to,
-      condition: condition,
-    );
+/// [target], if given, is the edge the new one takes the place of towards
+/// [to]: the format it asks of its input, and whether that is checked, stay.
+WorkflowEdge _edge(
+  String from,
+  String to,
+  EdgeCondition condition, {
+  WorkflowEdge? target,
+}) => WorkflowEdge(
+  id: '$from->$to',
+  fromNodeId: from,
+  toNodeId: to,
+  condition: condition,
+  contract: target?.contract,
+  verifyContract: target?.verifyContract ?? false,
+);
 
 WorkflowNode _worker(int number, String agentId, double x, double y) =>
     WorkflowNode(
@@ -129,7 +137,8 @@ WorkflowGraph addAgent(
         for (final e in wf.edges)
           if (e.toNodeId == after.id) _edge(e.fromNodeId, id, e.condition),
         for (final e in wf.edges)
-          if (e.fromNodeId == after.id) _edge(id, e.toNodeId, e.condition),
+          if (e.fromNodeId == after.id)
+            _edge(id, e.toNodeId, e.condition, target: e),
       ],
     );
   }
@@ -145,7 +154,7 @@ WorkflowGraph addAgent(
         for (final e in wf.edges)
           if (e.fromNodeId == after.id &&
               e.condition != EdgeCondition.onFailure)
-            _edge(id, e.toNodeId, e.condition)
+            _edge(id, e.toNodeId, e.condition, target: e)
           else
             e,
         _edge(
@@ -203,7 +212,7 @@ WorkflowGraph removeAgent(WorkflowDefinition wf, String nodeId) {
       for (final i in into)
         for (final o in out)
           if (stranded(i) || unreached(o.toNodeId))
-            _edge(i.fromNodeId, o.toNodeId, i.condition),
+            _edge(i.fromNodeId, o.toNodeId, i.condition, target: o),
     ];
     for (final joined in joins) {
       if (!edges.any((e) => e.id == joined.id)) edges.add(joined);

@@ -372,7 +372,7 @@ The sequence through the `AgentBackend` port (see D-009):
 
 `ChainExecutor.briefFor` builds the brief from the node's edges. `SupervisorExecutor` builds the worker brief from the `SupervisorCharter`, writes every decision and answer to the supervisor log (`SupervisorDesk`, table `session_messages`, event `SUPERVISOR_MESSAGE`), hands the supervisor the user's notes at the start of each round, and, if `reviewDecisions` is set, holds each decision until `POST /sessions/{id}/decision/approve` or `/override` answers it.
 
-Routes: `GET /sessions/{id}/messages`, `POST /sessions/{id}/messages` (`{text}`, 201; 409 if no supervisor runs), `POST /sessions/{id}/decision/approve` and `/override` (`{done, dispatchTo, message}`; 409 if no decision is held).
+Routes: `GET /sessions/{id}/messages`, `POST /sessions/{id}/messages` (`{text}`, 201; 409 if no supervisor runs), `POST /sessions/{id}/decision/approve` and `/override` (`{reviewId}`, the id of the `review` entry the user saw, plus `{done, dispatchTo, message}` to override; 409 if no decision, or a different one, is held).
 
 ---
 
@@ -531,7 +531,7 @@ session_messages                  -- the supervisor log (D-020)
   session_id  TEXT    -- FK → sessions(id) ON DELETE CASCADE
   created_at  INTEGER
   sender      TEXT    -- a node id, or "user"
-  recipient   TEXT    -- a node id, or "user"
+  recipient   TEXT    -- "user"; "supervisor" for a user note; for a dispatch decision, the worker list as text, e.g. "[worker-a]"
   kind        TEXT    -- decision | answer | note | review | approved | override
   text        TEXT
 ```

@@ -224,6 +224,8 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
     // Sent on every (re)connection: events may have been missed meanwhile.
     if (event.type == WorkflowEventType.agentPermissionsSync) {
       _syncStatus();
+      final activeId = value.activeSessionId;
+      if (activeId != null) ref.invalidate(supervisorMessagesProvider(activeId));
       return;
     }
 
@@ -483,13 +485,15 @@ class CanvasNotifier extends ValueNotifier<CanvasState> {
 
   /// Ignored while a run is starting, executing or unconfirmed: its workflow
   /// stays shown and this returns false. Output of an earlier run is not
-  /// carried over to the new one.
+  /// carried over to the new one, nor is its session when the workflow changes.
   bool setWorkflow(WorkflowDefinition workflow) {
     if (isWorkflowBusy) {
       return false;
     }
+    final changed = value.activeWorkflow?.id != workflow.id;
     value = value.copyWith(
       activeWorkflow: () => workflow,
+      activeSessionId: changed ? () => null : null,
       nodeTokens: {},
       activeNodeId: () => null,
       nodeStatuses: {

@@ -62,9 +62,9 @@ import com.loom.transport.SSEManager;
  *   <li>{@code GET /sessions/{id}/messages} — the supervisor log, oldest first
  *   <li>{@code POST /sessions/{id}/messages} — {@code {"text"}}: a note to the running supervisor;
  *       201, or 409 if none is running
- *   <li>{@code POST /sessions/{id}/decision/approve} and {@code /decision/override} (a {@code
- *       SupervisorResponse} body) — answer the decision the supervisor holds; 200, or 409 if none
- *       is held
+ *   <li>{@code POST /sessions/{id}/decision/approve} and {@code /decision/override} ({@code
+ *       {"reviewId"}}, plus {@code done}, {@code dispatchTo} and {@code message} to override) —
+ *       answer the decision the supervisor holds; 200, or 409 if none, or another, is held
  * </ul>
  */
 @Slf4j
@@ -363,20 +363,31 @@ public class SessionRoutes {
                     ctx.status(201).json(sent.get());
                 });
 
-        router.post("/sessions/{id}/decision/approve", ctx -> answerDecision(ctx, null));
+        router.post("/sessions/{id}/decision/approve", ctx -> answerDecision(ctx, false));
 
-        router.post(
-                "/sessions/{id}/decision/override",
-                ctx -> answerDecision(ctx, ctx.bodyAsClass(SupervisorResponse.class)));
+        router.post("/sessions/{id}/decision/override", ctx -> answerDecision(ctx, true));
     }
 
-    /** Approves ({@code replacement == null}) or replaces the decision the supervisor holds. */
-    private void answerDecision(Context ctx, SupervisorResponse replacement) {
+    /**
+     * Approves, or replaces ({@code override}), the decision the supervisor holds. The body names
+     * the {@code reviewId} the user saw; another (or no) held decision is 409.
+     */
+    private void answerDecision(Context ctx, boolean override) {
         String id = ctx.pathParam("id");
         if (sessionRepository.findById(id).isEmpty()) {
             ctx.status(404).json(RouteHelper.notFound());
-        } else if (workflowEngine.supervisorDesk().decide(id, replacement)) {
-            ctx.json(Map.of("status", replacement == null ? "approved" : "overridden"));
+            return;
+        }
+        DecisionRequest body = ctx.bodyAsClass(DecisionRequest.class);
+        SupervisorResponse replacement = null;
+        if (override) {
+            replacement = new SupervisorResponse();
+            replacement.setDone(body.done);
+            replacement.setDispatchTo(body.dispatchTo);
+            replacement.setMessage(body.message);
+        }
+        if (workflowEngine.supervisorDesk().decide(id, body.reviewId, replacement)) {
+            ctx.json(Map.of("status", override ? "overridden" : "approved"));
         } else {
             ctx.status(409).json(Map.of("status", "no decision held"));
         }
@@ -509,6 +520,18 @@ public class SessionRoutes {
     @SuppressWarnings("checkstyle:VisibilityModifier")
     public static final class SessionNoteRequest {
         public String text;
+    }
+
+    /**
+     * Request body for POST /sessions/{id}/decision/approve and /override; the decision fields
+     * apply to an override only.
+     */
+    @SuppressWarnings("checkstyle:VisibilityModifier")
+    public static final class DecisionRequest {
+        public String reviewId;
+        public boolean done;
+        public List<String> dispatchTo;
+        public String message;
     }
 
     /** Request body for POST /sessions/{id}/run. Fields are public for Jackson deserialisation. */

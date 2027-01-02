@@ -434,12 +434,18 @@ class RoutesBVT {
         assertEquals(
                 409,
                 post("/sessions/session-completed/messages", "{\"text\":\"hi\"}").statusCode());
-        assertEquals(409, post("/sessions/session-completed/decision/approve", "").statusCode());
         assertEquals(
                 409,
-                post("/sessions/session-completed/decision/override", "{\"done\":true}")
+                post("/sessions/session-completed/decision/approve", "{\"reviewId\":\"r\"}")
                         .statusCode());
-        assertEquals(404, post("/sessions/nope/decision/approve", "").statusCode());
+        assertEquals(
+                409,
+                post(
+                                "/sessions/session-completed/decision/override",
+                                "{\"reviewId\":\"r\",\"done\":true}")
+                        .statusCode());
+        assertEquals(
+                404, post("/sessions/nope/decision/approve", "{\"reviewId\":\"r\"}").statusCode());
     }
 
     @Test

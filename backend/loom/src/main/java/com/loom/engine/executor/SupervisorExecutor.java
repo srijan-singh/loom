@@ -446,8 +446,8 @@ public class SupervisorExecutor {
     }
 
     /**
-     * What a worker is given: the goal, plus the supervisor's instructions, its guardrails and the
-     * user's notes when there are any.
+     * What a worker is given: the goal, plus the supervisor's instructions, what it supervises, its
+     * guardrails and the user's notes when there are any.
      */
     private static String buildWorkerContext(
             String goal, String instructions, SupervisorCharter charter, List<String> userNotes) {
@@ -455,6 +455,10 @@ public class SupervisorExecutor {
         boolean plain = true;
         if (instructions != null && !instructions.isBlank()) {
             sb.append("\n\nSUPERVISOR INSTRUCTIONS:\n").append(instructions);
+            plain = false;
+        }
+        if (charter.scope() != null) {
+            sb.append("\n\nWHAT THE SUPERVISOR SUPERVISES:\n").append(charter.scope());
             plain = false;
         }
         if (charter.guardrails() != null) {

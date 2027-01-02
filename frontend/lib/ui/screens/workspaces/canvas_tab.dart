@@ -355,6 +355,11 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
     );
     if (edited == null || !mounted || _isBusy(notifier)) return;
     if (notifier.value.activeWorkflow?.id != workflow.id) return;
+    // The dialog shows one combined value; if the operator left it alone, the
+    // edges keep the contract and check each of them has.
+    final contractChanged =
+        (edited.contract ?? '').trim() != format.contract.trim() ||
+        edited.verifyContract != format.verify;
     await _saveGraph(
       workspaceId,
       workflow,
@@ -364,7 +369,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
         label: edited.label,
         agentId: edited.agentId,
         runWhen: edited.runWhen,
-        contract: edited.contract,
+        contract: contractChanged ? edited.contract : null,
         verifyContract: edited.verifyContract,
       ),
       'Could not update the agent',
@@ -968,6 +973,7 @@ class _CanvasTabState extends ConsumerState<CanvasTab>
                                       canvasState.activeSessionId != null)
                                     SupervisorLogPanel(
                                       sessionId: canvasState.activeSessionId!,
+                                      running: canvasState.isRunning,
                                       workers: {
                                         for (final n in activeWorkflow.nodes)
                                           if (n.nodeType == NodeType.worker)

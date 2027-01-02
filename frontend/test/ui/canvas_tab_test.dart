@@ -859,6 +859,7 @@ void main() {
         theme: ThemeData(extensions: const [LoomColors.light]),
         home: const Scaffold(
           body: SupervisorLogPanel(
+            running: true,
             sessionId: 'sess-1',
             workers: {'agent-1': 'Coder'},
             names: {'supervisor': 'Lead', 'agent-1': 'Coder'},

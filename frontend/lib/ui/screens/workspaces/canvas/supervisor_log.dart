@@ -25,10 +25,14 @@ class SupervisorLogPanel extends ConsumerStatefulWidget {
   /// Node id to name, for the supervisor and the workers.
   final Map<String, String> names;
 
+  /// Whether the session is running: only then can a decision be answered.
+  final bool running;
+
   const SupervisorLogPanel({
     required this.sessionId,
     required this.workers,
     required this.names,
+    required this.running,
     super.key,
   });
 
@@ -110,7 +114,8 @@ class _SupervisorLogPanelState extends ConsumerState<SupervisorLogPanel> {
     final messages =
         ref.watch(supervisorMessagesProvider(widget.sessionId)).value ??
         const <SupervisorMessage>[];
-    final held = _unanswered(messages);
+    // After the run ends an unanswered review stays in the log as history.
+    final held = widget.running ? _unanswered(messages) : null;
 
     return Container(
       constraints: const BoxConstraints(maxHeight: 240),

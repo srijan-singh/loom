@@ -118,6 +118,12 @@ public class SupervisorDesk {
         return Optional.of(post(sessionId, "user", "supervisor", "note", text));
     }
 
+    /** Whether the user has sent a note that no call of {@link #takeNotes} has returned yet. */
+    public boolean hasNotes(String sessionId) {
+        Queue<String> queue = notes.get(sessionId);
+        return queue != null && !queue.isEmpty();
+    }
+
     /** The notes the user has sent since the last call, oldest first. */
     public List<String> takeNotes(String sessionId) {
         List<String> taken = new ArrayList<>();

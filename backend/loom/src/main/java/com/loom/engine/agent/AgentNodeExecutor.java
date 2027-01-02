@@ -541,6 +541,7 @@ public class AgentNodeExecutor {
                                     session.getId()));
                     turn.accept(brief.verifyPrompt());
                     if (output.toString().isBlank()) {
+                        output.setLength(0);
                         output.append(firstAnswer);
                     }
                 }

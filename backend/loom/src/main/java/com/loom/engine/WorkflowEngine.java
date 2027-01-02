@@ -363,6 +363,11 @@ public class WorkflowEngine {
             } else {
                 chainExecutor.run(session, plan, inputContext, timeoutSeconds);
             }
+        } catch (RuntimeException e) {
+            // An executor that dies (say, a review that cannot be stored) must not leave the
+            // session RUNNING with no event to tell the clients.
+            log.error("WorkflowEngine: run of session={} stopped", sessionId, e);
+            failSession(session, String.valueOf(e.getMessage()));
         } finally {
             supervisorExecutor.desk().end(sessionId);
             nodeRunner.setAutoApprove(sessionId, null);

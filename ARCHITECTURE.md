@@ -531,7 +531,7 @@ session_messages                  -- the supervisor log (D-020)
   session_id  TEXT    -- FK → sessions(id) ON DELETE CASCADE
   created_at  INTEGER
   sender      TEXT    -- a node id, or "user"
-  recipient   TEXT    -- "user"; "supervisor" for a user note; for a dispatch decision, the worker list as text, e.g. "[worker-a]"
+  recipient   TEXT    -- "user"; "supervisor" for a user note, an approval and an override; the supervisor's node id for a worker's answer; for a dispatch decision, the worker list as text, e.g. "[worker-a]"
   kind        TEXT    -- decision | answer | note | review | approved | override
   text        TEXT
 ```

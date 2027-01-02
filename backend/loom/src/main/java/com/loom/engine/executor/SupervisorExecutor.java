@@ -201,6 +201,19 @@ public class SupervisorExecutor {
                     "decision",
                     SupervisorDesk.describe(supervisorResponse));
             if (supervisorResponse.isDone()) {
+                if (desk.hasNotes(sessionId)) {
+                    // The user spoke while this turn ran: give the supervisor a turn to read it.
+                    if (iteration + 1 < plan.getMaxIterations()) {
+                        iteration++;
+                        continue;
+                    }
+                    desk.post(
+                            sessionId,
+                            supervisorNode.getId(),
+                            "user",
+                            "note",
+                            "Your last note came too late and was not delivered.");
+                }
                 done = true;
                 break;
             }
